@@ -168,7 +168,7 @@ public final class HanakoApiConfig {
             String key = "inited_" + account;
             if (signature.equals(p.getString(key, null))) return;
             p.edit().putString(key, signature).apply();
-            if (userId != 0) cm.rotateTempAuthKeys();
+            if (userId != 0) cm.forceInitConnection();
         } catch (Throwable t) {
             FileLog.e(t);
         }

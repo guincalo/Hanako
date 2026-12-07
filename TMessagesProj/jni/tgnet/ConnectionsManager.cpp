@@ -3743,6 +3743,19 @@ void ConnectionsManager::setDelegate(ConnectiosManagerDelegate *connectiosManage
     delegate = connectiosManagerDelegate;
 }
 
+// hanako: forget which DCs got initConnection, so the next request re-sends it with the current api_id
+void ConnectionsManager::forceInitConnection() {
+    scheduleTask([&] {
+        for (auto &iter : datacenters) {
+            Datacenter *datacenter = iter.second;
+            if (datacenter == nullptr) continue;
+            datacenter->lastInitVersion = 0;
+            datacenter->lastInitMediaVersion = 0;
+        }
+        saveConfig();
+    });
+}
+
 void ConnectionsManager::setPushConnectionEnabled(bool value) {
     pushConnectionEnabled = value;
     Datacenter *datacenter = getDatacenterWithId(currentDatacenterId);

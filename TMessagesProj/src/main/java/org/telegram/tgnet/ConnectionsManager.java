@@ -270,6 +270,7 @@ public class ConnectionsManager extends BaseController {
             userPremium = getUserConfig().getCurrentUser().premium;
         }
         init(SharedConfig.buildVersion(), TLRPC.LAYER, BuildVars.APP_ID, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, FileLog.getNetworkLogPath(), pushString, fingerprint, timezoneOffset, getUserConfig().getClientUserId(), userPremium, enablePushConnection);
+        it.belloworld.mercurygram.HanakoApiConfig.afterNativeInit(this, currentAccount, getUserConfig().getClientUserId()); // hanako: push a changed api_id to the server
     }
 
     private String getRegId() {
@@ -669,6 +670,11 @@ public class ConnectionsManager extends BaseController {
 
     public void setPushConnectionEnabled(boolean value) {
         native_setPushConnectionEnabled(currentAccount, value);
+    }
+
+    /** hanako: next request on every DC is wrapped in initConnection again (api_id switch). */
+    public void forceInitConnection() {
+        native_forceInitConnection(currentAccount);
     }
 
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
@@ -1470,6 +1476,7 @@ public class ConnectionsManager extends BaseController {
     public static native void native_setJava(boolean useJavaByteBuffers);
     public static native void native_setRustEngine(int currentAccount, boolean value);
     public static native void native_setPushConnectionEnabled(int currentAccount, boolean value);
+    public static native void native_forceInitConnection(int currentAccount);
     public static native void native_applyDnsConfig(int currentAccount, long address, String phone, int date);
     public static native long native_checkProxy(int currentAccount, String address, int port, String username, String password, String secret, RequestTimeDelegate requestTimeDelegate);
     public static native void native_onHostNameResolved(String host, long address, String ip);
