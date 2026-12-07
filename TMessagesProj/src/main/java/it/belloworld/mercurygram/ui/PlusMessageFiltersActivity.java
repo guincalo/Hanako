@@ -58,7 +58,7 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
                 .setChecked(PlusMessageFilters.isHideBlocked()).setEnabled(on));
         items.add(UItem.asCheck(ID_USERS_COLLAPSE, LocaleController.getString(R.string.PlusF04UsersCollapse))
                 .setChecked(PlusMessageFilters.isUsersCollapse()).setEnabled(on));
-        items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(LocaleController.getString(R.string.PlusF04EnableInfo))));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF04EnableInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.PlusF04RegexHeader)));
         shownFilters = PlusMessageFilters.getFilters();

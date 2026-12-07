@@ -32,7 +32,7 @@ public final class MgFolders {
         if (isMercurygram(filter)) {
             return premium ? mc.maxFolderPinnedDialogsCountPremium : mc.maxFolderPinnedDialogsCountDefault;
         }
-        final int chatsLimit = premium ? mc.dialogFiltersChatsLimitPremium : mc.dialogFiltersChatsLimitDefault;
+        final int chatsLimit = premium ? mc.config.dialogFiltersChatsLimitPremium.get() : mc.config.dialogFiltersChatsLimitDefault.get();
         return chatsLimit - filter.alwaysShow.size() + pinnedCount;
     }
 
@@ -112,7 +112,7 @@ public final class MgFolders {
         }
         MessagesController mc = accountInstance.getMessagesController();
         boolean premium = accountInstance.getUserConfig().isPremium();
-        int chatsLimit = premium ? mc.dialogFiltersChatsLimitPremium : mc.dialogFiltersChatsLimitDefault;
+        int chatsLimit = premium ? mc.config.dialogFiltersChatsLimitPremium.get() : mc.config.dialogFiltersChatsLimitDefault.get();
         ArrayList<DialogFilter> local = mercurygram(mc.getDialogFilters());
         for (int i = 0; i < local.size(); i++) {
             DialogFilter candidate = local.get(i);
@@ -135,8 +135,8 @@ public final class MgFolders {
     public static boolean serverFull(AccountInstance accountInstance) {
         final MessagesController messagesController = accountInstance.getMessagesController();
         final int count = remoteCount(messagesController.getDialogFilters());
-        return count - 1 >= messagesController.dialogFiltersLimitDefault && !accountInstance.getUserConfig().isPremium() ||
-            count >= messagesController.dialogFiltersLimitPremium;
+        return count - 1 >= messagesController.config.dialogFiltersLimitDefault.get() && !accountInstance.getUserConfig().isPremium() ||
+            count >= messagesController.config.dialogFiltersLimitPremium.get();
     }
 
     public static int remoteCount(List<DialogFilter> filters) {

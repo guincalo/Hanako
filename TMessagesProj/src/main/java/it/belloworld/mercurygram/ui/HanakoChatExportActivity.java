@@ -305,16 +305,6 @@ public class HanakoChatExportActivity extends UniversalFragment {
                 toast(HanakoBackup.describeError(e));
             }
         };
-        Runnable pick = () -> {
-            askNotificationPermission();
-            try {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                startActivityForResult(intent, REQ_TREE);
-            } catch (Exception e) {
-                FileLog.e(e);
-                toast(HanakoBackup.describeError(e));
-            }
-        };
         pick.run();
     }
 

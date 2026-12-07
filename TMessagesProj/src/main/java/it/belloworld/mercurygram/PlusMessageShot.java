@@ -157,7 +157,6 @@ public final class PlusMessageShot {
                 cell.isChat = DialogObject.isChatDialog(fragment.getDialogId());
             }
             cell.isPinned = false;
-            cell.plusShot = true; // names and titles follow streamer mode (f10)
             cell.setFullyDraw(true);
             cell.setMessageObject(copyOf(account, original), null, pinnedBottom, pinnedTop, false);
             shot.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));

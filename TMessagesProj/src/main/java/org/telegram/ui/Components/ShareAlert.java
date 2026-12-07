@@ -222,6 +222,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     RecyclerItemsEnterAnimator recyclerItemsEnterAnimator;
     SearchField searchView;
+    private TextView accountSwitchView;
     ActionBar topicsBackActionBar;
     private boolean updateSearchAdapter;
 
@@ -374,7 +375,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         private ImageView clearSearchImageView;
         private CloseProgressDrawable2 progressDrawable;
         private EditTextBoldCursor searchEditText;
-        private TextView accountSwitchView;
         private View backgroundView;
 
         public SearchField(Context context) {
@@ -1830,7 +1830,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     for (int a = 0; a < selectedDialogs.size(); a++) {
                         long key = selectedDialogs.keyAt(a);
                         TLRPC.TL_forumTopic keyTopic = selectedDialogTopics.get(selectedDialogs.valueAt(a));
-                        sendCrossAccount(key, keyTopic, commentText, null, nonText, notify);
+                        sendCrossAccount(key, keyTopic, commentText, null, nonText, notify, groupAnyItems);
                     }
                     onSend(selectedDialogs, selectedDialogs.size(), selectedDialogTopics.get(selectedDialogs.valueAt(0)), info);
                     if (delegate != null) {
@@ -2674,7 +2674,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     for (int a = 0; a < selectedDialogs.size(); a++) {
                         long key = selectedDialogs.keyAt(a);
                         TLRPC.TL_forumTopic keyTopic = selectedDialogTopics.get(selectedDialogs.get(key));
-                        sendCrossAccount(key, keyTopic, commentText, entities, false, withSound);
+                        sendCrossAccount(key, keyTopic, commentText, entities, false, withSound, false);
                     }
                     if (!selectedDialogs.isEmpty()) {
                         onSend(selectedDialogs, sendingMessageObjects.size(), selectedDialogs.size() == 1 ? selectedDialogTopics.get(selectedDialogs.valueAt(0)) : null, !hadPaid);
@@ -4207,7 +4207,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         b.show();
     }
 
-    private void sendCrossAccount(long key, TLRPC.TL_forumTopic keyTopic, String commentText, ArrayList<TLRPC.MessageEntity> commentEntities, boolean nonText, boolean notify) {
+    private void sendCrossAccount(long key, TLRPC.TL_forumTopic keyTopic, String commentText, ArrayList<TLRPC.MessageEntity> commentEntities, boolean nonText, boolean notify, boolean groupItems) {
         if (key == 0 || sendingMessageObjects == null || sendingMessageObjects.isEmpty()) {
             return;
         }
@@ -4245,7 +4245,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     info.caption = msg.caption.toString();
                 }
                 album.add(info);
-                if (!groupAnyItems || album.size() == 10) {
+                if (!groupItems || album.size() == 10) {
                     flushAlbum.run();
                 }
                 continue;

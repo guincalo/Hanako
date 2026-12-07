@@ -469,7 +469,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     public ChatActivityFragmentView contentView;
     private ChatBigEmptyView bigEmptyView;
     private ArrayList<View> actionModeViews = new ArrayList<>();
-    private final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
+    public final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
     private boolean hanakoOfflineArchive;
     private String hanakoOfflineTitle;
     public ChatAvatarContainer avatarContainer;
@@ -4294,7 +4294,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else if (id == hanako_send_read) {
                     it.belloworld.mercurygram.PlusGhostQuick.sendReadReceipt(ChatActivity.this);
                 } else if (id == hanako_ghost_exc) {
-                    presentFragment(new it.belloworld.mercurygram.ui.PlusGhostExceptionsActivity(dialog_id));
+                    it.belloworld.mercurygram.PlusGhostExceptions.showDialog(ChatActivity.this, dialog_id, null);
                 } else if (id == hanako_keep_rule) {
                     View anchor = headerItem != null ? headerItem : actionBar;
                     it.belloworld.mercurygram.ui.HanakoKeepDeletedActivity.showChatMenu(ChatActivity.this, anchor, currentAccount, dialog_id);

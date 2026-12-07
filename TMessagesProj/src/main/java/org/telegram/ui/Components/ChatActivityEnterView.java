@@ -2894,7 +2894,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                 }
                                 if (it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND)) {
                                     delegate.toggleVideoRecordingPause();
-                                    final int eff = effectId;
+                                    final long eff = effectId;
                                     final boolean vo = voiceOnce;
                                     sendButton.setEffect(effectId = 0);
                                     it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,
@@ -3034,7 +3034,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                 CameraController.getInstance().cancelOnInitRunnable(onFinishInitCameraRunnable);
                                 if (it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND)) {
                                     delegate.toggleVideoRecordingPause();
-                                    final int eff = effectId;
+                                    final long eff = effectId;
                                     final boolean vo = voiceOnce;
                                     sendButton.setEffect(effectId = 0);
                                     it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,

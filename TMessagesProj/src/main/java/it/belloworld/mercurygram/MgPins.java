@@ -34,8 +34,8 @@ public final class MgPins {
     public static int serverMaxPinned(int currentAccount) {
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
         return UserConfig.getInstance(currentAccount).isPremium()
-            ? messagesController.maxPinnedDialogsCountPremium
-            : messagesController.maxPinnedDialogsCountDefault;
+            ? messagesController.config.maxPinnedDialogsCountPremium.get()
+            : messagesController.config.maxPinnedDialogsCountDefault.get();
     }
 
     public static boolean isLocalOnly(int currentAccount, long dialogId) {

@@ -1157,8 +1157,8 @@ public class MgMessageHistory {
      */
     public void mergeIntoLoadedMessages(int account, long dialogId, long threadMessageId,
                                         int mode, int loadType, int offsetDate, int maxId, boolean isEnd,
-                                        TLRPC.messages_Messages res, LongSparseArray<TLRPC.User> usersDict,
-                                        LongSparseArray<TLRPC.Chat> chatsDict, MessagesStorage storage) {
+                                        TLRPC.messages_Messages res, androidx.collection.LongSparseArray<TLRPC.User> usersDict,
+                                        androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict, MessagesStorage storage) {
         if (mode != 0 || res == null || !PlusUtil.validAccount(account)
                 || !UserConfig.getInstance(account).mg.savedMessagesHistory
                 || DialogObject.isEncryptedDialog(dialogId)) {
@@ -1223,7 +1223,7 @@ public class MgMessageHistory {
     }
 
     private static void resolvePeers(int account, List<TLRPC.Message> msgs, TLRPC.messages_Messages res,
-                                     LongSparseArray<TLRPC.User> usersDict, LongSparseArray<TLRPC.Chat> chatsDict,
+                                     androidx.collection.LongSparseArray<TLRPC.User> usersDict, androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict,
                                      MessagesStorage storage) {
         HashSet<Long> needUsers = new HashSet<>();
         HashSet<Long> needChats = new HashSet<>();
@@ -1281,7 +1281,7 @@ public class MgMessageHistory {
     }
 
     private static void collectOnePeer(MessagesController mc, long peerId,
-                                       LongSparseArray<TLRPC.User> usersDict, LongSparseArray<TLRPC.Chat> chatsDict,
+                                       androidx.collection.LongSparseArray<TLRPC.User> usersDict, androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict,
                                        TLRPC.messages_Messages res, Set<Long> needUsers, Set<Long> needChats) {
         if (peerId > 0) {
             if (usersDict.get(peerId) == null) {
