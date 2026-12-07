@@ -395,6 +395,7 @@ public class ApplicationLoader extends Application {
         }
 
         it.belloworld.mercurygram.HanakoBackup.applyPendingAtStartup(applicationContext);
+        it.belloworld.mercurygram.HanakoApiConfig.applyAtStartup(applicationContext); // hanako: api_id switcher, before tgnet reads BuildVars.APP_ID
         it.belloworld.mercurygram.HanakoTelemetry.init();
 
         NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);

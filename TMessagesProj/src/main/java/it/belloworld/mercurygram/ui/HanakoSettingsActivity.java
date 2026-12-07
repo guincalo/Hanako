@@ -59,6 +59,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_TELEMETRY = 111;
     private static final int ID_FEEDBACK = 112;
     private static final int ID_FLOOD_LOG = 113;
+    private static final int ID_API = 114;
 
     // Ghost
     private static final int ID_GHOST_ON = 200;
@@ -187,6 +188,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
         items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoHubAdvanced)));
         items.add(UItem.asButton(ID_BACKUP, R.drawable.msg_download,
                 LocaleController.getString(R.string.HanakoBackupTitle)));
+        items.add(UItem.asButton(ID_API, R.drawable.msg_link,
+                LocaleController.getString(R.string.HanakoApiTitle), it.belloworld.mercurygram.HanakoApiConfig.summary()));
         items.add(UItem.asButton(ID_TELEMETRY, R.drawable.msg_stats,
                 LocaleController.getString(R.string.HanakoTelemetryTitle), onOff(HanakoTelemetry.isEnabled())));
         items.add(UItem.asButton(ID_FEEDBACK, R.drawable.msg_edit,
@@ -381,6 +384,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
         switch (item.id) {
             case ID_BACKUP: presentFragment(new HanakoBackupActivity()); break;
+            case ID_API: presentFragment(new HanakoApiActivity()); break;
             case ID_TELEMETRY: presentFragment(new HanakoTelemetryActivity()); break;
             case ID_FEEDBACK: HanakoTelemetryActivity.askFeedback(this, "hanako_settings", () -> Toast.makeText(getParentActivity(), LocaleController.getString(R.string.HanakoTelemetrySending), Toast.LENGTH_SHORT).show()); break;
             case ID_FLOOD_LOG: showFloodLog(); break;

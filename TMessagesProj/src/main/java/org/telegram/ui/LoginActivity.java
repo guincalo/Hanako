@@ -2552,6 +2552,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 qrLoginButton.setOnClickListener(v -> setPage(VIEW_QR_LOGIN, true, null, false));
                 addView(qrLoginButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 16, 0, 0));
                 it.belloworld.mercurygram.HanakoBackup.addLoginButton(this, LoginActivity.this);
+                it.belloworld.mercurygram.HanakoApiConfig.addLoginButton(this, LoginActivity.this); // hanako: api_id switcher
             }
 
             HashMap<String, String> languageMap = new HashMap<>();
