@@ -469,6 +469,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     public ChatActivityFragmentView contentView;
     private ChatBigEmptyView bigEmptyView;
     private ArrayList<View> actionModeViews = new ArrayList<>();
+    private final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
+    private boolean hanakoOfflineArchive;
+    private String hanakoOfflineTitle;
     public ChatAvatarContainer avatarContainer;
     private NumberTextView selectedMessagesCountTextView;
     private RecyclerListView.OnItemClickListener mentionsOnItemClickListener;
@@ -1276,6 +1279,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     public final static int OPTION_SUGGESTION_EDIT_TIME = 112;
     public final static int OPTION_SUGGESTION_EDIT_MESSAGE = 113;
     public final static int OPTION_SUGGESTION_ADD_OFFER = 114;
+    private final static int OPTION_EDIT_HISTORY = 9201;
+    private final static int OPTION_MSG_DETAILS = 9202;
+    private final static int OPTION_MSG_FILTER = 9203;
+    private final static int OPTION_KEEP_RULE = 9204;
+    private final static int OPTION_COPY_PATH = 9205;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1797,6 +1805,12 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private final static int bot_settings = 31;
     private final static int call = 32;
     private final static int video_call = 33;
+    private final static int hanako_ghost_exc = 9101;
+    private final static int hanako_send_read = 9102;
+    private final static int hanako_keep_rule = 9103;
+    private final static int hanako_export_chat = 9104;
+    private final static int hanako_deleted_media = 9105;
+    private final static int hanako_msg_shot = 9301;
 
     private final static int attach_photo = 0;
     private final static int attach_gallery = 1;
@@ -1911,11 +1925,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         return;
                     }
                     if (messageObject.contentType == 0) {
-                        if (selected && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 100) {
-                            limitReached = true;
-                        } else {
-                            limitReached = false;
-                        }
+                        limitReached = false;
                         RecyclerView.ViewHolder holder = chatListView.findViewHolderForAdapterPosition(position);
                         if (holder != null && holder.itemView instanceof ChatMessageCell) {
                             processRowSelect(holder.itemView, false, x, y);
@@ -2768,6 +2778,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         dialogFolderId = arguments.getInt("dialog_folder_id", 0);
         dialogFilterId = arguments.getInt("dialog_filter_id", 0);
         chatMode = arguments.getInt("chatMode", 0);
+        hanakoOfflineArchive = arguments.getBoolean("hanako_offline_archive", false);
+        hanakoOfflineTitle = arguments.getString("hanako_offline_title", null);
         quickReplyShortcut = arguments.getString("quick_reply", null);
         voiceChatHash = arguments.getString("voicechat", null);
         openVideoChat = arguments.getBoolean("videochat", false);
@@ -2826,6 +2838,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 if (currentChat != null) {
                     getMessagesController().putChat(currentChat, true);
+                } else if (hanakoOfflineArchive) {
+                    currentChat = new TLRPC.TL_channelForbidden();
+                    currentChat.id = chatId;
+                    currentChat.title = !TextUtils.isEmpty(hanakoOfflineTitle) ? hanakoOfflineTitle : ("Chat " + chatId);
                 } else {
                     return false;
                 }
@@ -2835,7 +2851,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 isSubscriberSuggestions = !ChatObject.canManageMonoForum(currentAccount, currentChat);
             }
             dialog_id = -chatId;
-            if (ChatObject.isChannel(currentChat)) {
+            if (!hanakoOfflineArchive && ChatObject.isChannel(currentChat)) {
                 if (ChatObject.isNotInChat(currentChat) && !ChatObject.isMonoForum(currentChat) && !isThreadChat() && !isInScheduleMode()) {
                     waitingForGetDifference = true;
                     getMessagesController().startShortPoll(currentChat, classGuid, false, isGettingDifference -> {
@@ -2864,6 +2880,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 if (currentUser != null) {
                     getMessagesController().putUser(currentUser, true);
+                } else if (hanakoOfflineArchive) {
+                    currentUser = new TLRPC.TL_user();
+                    currentUser.id = userId;
+                    currentUser.first_name = !TextUtils.isEmpty(hanakoOfflineTitle) ? hanakoOfflineTitle : ("User " + userId);
                 } else {
                     return false;
                 }
@@ -3369,11 +3389,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     getMessagesController().loadMessages(dialog_id, mergeDialogId, loadInfo, initialMessagesSize, startLoadFromMessageId, 0, true, 0, classGuid, 2, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                 }
             }
-            if ((chatMode == 0 || chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId()) && (!isThreadChat() || isTopic)) {
+            if (!hanakoOfflineArchive && (chatMode == 0 || chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId()) && (!isThreadChat() || isTopic)) {
                 waitingForLoad.add(lastLoadIndex);
                 getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 1, 0, 0, true, 0, classGuid, 2, 0, MODE_SCHEDULED, chatMode == MODE_SAVED ? 0 : threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
             }
         };
+        if (hanakoOfflineArchive) {
+            load.run();
+            return;
+        }
         getMessagesController().checkSensitive(this, dialog_id, load, this::finishFragment);
     }
 
@@ -3954,6 +3978,25 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     openForward(true);
                 } else if (id == forward_anonym) {
                     showAnonymShareAlert(false);
+                } else if (id == hanako_msg_shot) {
+                    ArrayList<MessageObject> shotMessages = new ArrayList<>();
+                    for (int a = 1; a >= 0; a--) {
+                        ArrayList<Integer> ids = new ArrayList<>();
+                        for (int b = 0; b < selectedMessagesIds[a].size(); b++) {
+                            ids.add(selectedMessagesIds[a].keyAt(b));
+                        }
+                        Collections.sort(ids);
+                        for (int b = 0; b < ids.size(); b++) {
+                            MessageObject mo = selectedMessagesIds[a].get(ids.get(b));
+                            if (mo != null) {
+                                shotMessages.add(mo);
+                            }
+                        }
+                    }
+                    clearSelectionMode();
+                    if (!shotMessages.isEmpty()) {
+                        it.belloworld.mercurygram.PlusMessageShot.show(ChatActivity.this, shotMessages);
+                    }
                 } else if (id == share) {
                     share();
                 } else if (id == open_subscriber_suggestions) {
@@ -4248,6 +4291,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     updateTopPanel(true);
                 } else if (id == open_forum) {
                     TopicsFragment.prepareToSwitchAnimation(ChatActivity.this);
+                } else if (id == hanako_send_read) {
+                    it.belloworld.mercurygram.PlusGhostQuick.sendReadReceipt(ChatActivity.this);
+                } else if (id == hanako_ghost_exc) {
+                    presentFragment(new it.belloworld.mercurygram.ui.PlusGhostExceptionsActivity(dialog_id));
+                } else if (id == hanako_keep_rule) {
+                    View anchor = headerItem != null ? headerItem : actionBar;
+                    it.belloworld.mercurygram.ui.HanakoKeepDeletedActivity.showChatMenu(ChatActivity.this, anchor, currentAccount, dialog_id);
+                } else if (id == hanako_deleted_media) {
+                    presentFragment(new it.belloworld.mercurygram.ui.PlusDeletedMediaActivity(dialog_id));
+                } else if (id == hanako_export_chat) {
+                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(dialog_id));
 //                    Bundle bundle = new Bundle();
 //                    bundle.putLong("chat_id", -dialog_id);
 //                    presentFragment(new TopicsFragment(bundle));
@@ -4695,6 +4749,19 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (currentChat != null && forumTopic != null && chatMode == 0) {
             closeTopicItem = headerItem.lazilyAddSubItem(topic_close, R.drawable.msg_topic_close, LocaleController.getString(R.string.CloseTopic));
             closeTopicItem.setVisibility(currentChat != null && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic) && forumTopic != null && !forumTopic.closed ? View.VISIBLE : View.GONE);
+        }
+        if (headerItem != null && chatMode == 0 && !isReport()) {
+            if (it.belloworld.mercurygram.PlusGhostQuick.canSendReadReceipt(this)) {
+                headerItem.lazilyAddSubItem(hanako_send_read, R.drawable.msg_markread, it.belloworld.mercurygram.PlusGhostQuick.sendReadReceiptLabel());
+            }
+            headerItem.lazilyAddSubItem(hanako_ghost_exc, R.drawable.plus_ghost, LocaleController.getString(R.string.PlusGhostExcMenu));
+            if (it.belloworld.mercurygram.ui.HanakoKeepDeletedActivity.showChatMenuItem(currentAccount, dialog_id, chatMode)) {
+                headerItem.lazilyAddSubItem(hanako_keep_rule, R.drawable.msg_archive, LocaleController.getString(R.string.HanakoRuleChatMenu));
+            }
+            headerItem.lazilyAddSubItem(hanako_deleted_media, R.drawable.msg_gallery, LocaleController.getString(R.string.PlusF20Title));
+            if (it.belloworld.mercurygram.ui.HanakoChatExportActivity.showChatMenu(dialog_id)) {
+                headerItem.lazilyAddSubItem(hanako_export_chat, R.drawable.msg_folders, LocaleController.getString(R.string.HanakoChatExportTitle));
+            }
         }
         menu.setVisibility(inMenuMode ? View.GONE : View.VISIBLE);
 
@@ -7557,14 +7624,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 Object parent = mentionContainer.getAdapter().getItemParent(position);
                 String query = MessageObject.findAnimatedEmojiEmoticon(document);
                 AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, price -> {
-                    if (chatMode == MODE_SCHEDULED) {
-                        AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), dialog_id, (notify, scheduleDate, scheduleRepeatPeriod) -> SendMessagesHelper.getInstance(currentAccount).sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, null, notify, scheduleDate, 0, false, parent, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams()), themeDelegate);
-                    } else {
-                        getSendMessagesHelper().sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, sendAnimationData, true, 0, 0, false, parent, getMessageChatSendParams(), price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
-                    }
-                    hideFieldPanel(false);
-                    chatActivityEnterView.addStickerToRecent(document);
-                    chatActivityEnterView.setFieldText("");
+                    Runnable sendAction = () -> {
+                        if (chatMode == MODE_SCHEDULED) {
+                            AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), dialog_id, (notify, scheduleDate, scheduleRepeatPeriod) -> SendMessagesHelper.getInstance(currentAccount).sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, null, notify, scheduleDate, 0, false, parent, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams()), themeDelegate);
+                        } else {
+                            getSendMessagesHelper().sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, sendAnimationData, true, 0, 0, false, parent, getMessageChatSendParams(), price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+                        }
+                        hideFieldPanel(false);
+                        chatActivityEnterView.addStickerToRecent(document);
+                        chatActivityEnterView.setFieldText("");
+                    };
+                    it.belloworld.mercurygram.PlusSendPrompts.runSend(getParentActivity(), it.belloworld.mercurygram.PlusSendPrompts.stickerKind(document), chatMode == MODE_SCHEDULED ? 1 : 0, price, themeDelegate, sendAction);
                 });
             } else if (object instanceof TLRPC.Chat) {
                 TLRPC.Chat chat = (TLRPC.Chat) object;
@@ -9038,6 +9108,12 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         bottomOverlayChat.addView(bottomOverlayChatText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, 0, 0, 1.5f, 0, 0));
         bottomOverlayChatText.setOnClickListener(view -> {
             if (getParentActivity() == null || pullingDownOffset != 0) {
+                return;
+            }
+            if (hanakoOfflineArchive) {
+                if (it.belloworld.mercurygram.HanakoChatExport.canExport(dialog_id)) {
+                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(dialog_id));
+                }
                 return;
             }
             if (chatMode == MODE_SAVED) {
@@ -10817,12 +10893,14 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             actionModeViews.add(actionMode.addItemWithWidth(copy, R.drawable.msg_copy, AndroidUtilities.dp(54), LocaleController.getString(R.string.Copy)));
             actionModeViews.add(actionMode.addItemWithWidth(delete, R.drawable.msg_delete, AndroidUtilities.dp(54), LocaleController.getString(R.string.Delete)));
         }
+        actionModeViews.add(actionMode.addItemWithWidth(hanako_msg_shot, R.drawable.msg_gallery, AndroidUtilities.dp(54), LocaleController.getString(R.string.PlusMessageShot)));
         actionMode.setItemVisibility(edit, canEditMessagesCount == 1 && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() == 1 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(copy, !getMessagesController().isChatNoForwards(currentChat) && selectedMessagesCanCopyIds[0].size() + selectedMessagesCanCopyIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(star, selectedMessagesCanStarIds[0].size() + selectedMessagesCanStarIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(delete, cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(tag_message, getUserConfig().isPremium() ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(share, View.GONE);
+        actionMode.setItemVisibility(hanako_msg_shot, it.belloworld.mercurygram.PlusMessageShot.isEnabled() && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() > 0 ? View.VISIBLE : View.GONE);
         updateMultipleSelection(actionMode);
     }
 
@@ -13666,6 +13744,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             setClearingHistory(threadId, false);
             if (threadId == getThreadId()) {
+                mgGhost.clearChat();
                 clearHistory(false, null);
                 chatAdapter.notifyDataSetChanged();
             }
@@ -17358,7 +17437,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else {
                     inlineUpdate1();
                 }
-                getMessagesController().markDialogAsRead(dialog_id, maxPositiveUnreadId, maxNegativeUnreadId, maxUnreadDate, false, threadId, counterDecrement, maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0], scheduledRead);
+                if (!hanakoOfflineArchive) {
+                    getMessagesController().markDialogAsRead(dialog_id, maxPositiveUnreadId, maxNegativeUnreadId, maxUnreadDate, false, threadId, counterDecrement, maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0], scheduledRead);
+                }
                 firstUnreadSent = true;
             } else if (!firstUnreadSent && currentEncryptedChat == null) {
                 if (chatLayoutManager.findFirstVisibleItemPosition() == 0) {
@@ -17368,7 +17449,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     } else {
                         inlineUpdate2();
                     }
-                    getMessagesController().markDialogAsRead(dialog_id, minMessageId[0], minMessageId[0], maxDate[0], false, threadId, 0, true, scheduledRead);
+                    if (!hanakoOfflineArchive) {
+                        getMessagesController().markDialogAsRead(dialog_id, minMessageId[0], minMessageId[0], maxDate[0], false, threadId, 0, true, scheduledRead);
+                    }
                     if (isTopic && replyOriginalChat != null) {
                         getMessagesStorage().updateRepliesMaxReadId(replyOriginalChat.id, replyOriginalMessageId, Math.max(maxPositiveUnreadId, replyMaxReadId), 0, true);
                     }
@@ -20115,14 +20198,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                 }
             } else {
-                if (selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 100) {
-                    AndroidUtilities.shakeView(selectedMessagesCountTextView);
-                    Vibrator vibrator = (Vibrator) ApplicationLoader.applicationContext.getSystemService(Context.VIBRATOR_SERVICE);
-                    if (vibrator != null) {
-                        vibrator.vibrate(200);
-                    }
-                    return;
-                }
                 selectedMessagesIds[index].put(messageObject.getId(), messageObject);
                 if (!isReport()) {
                     if ((messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.caption != null) && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) {
@@ -20250,6 +20325,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
                 if (deleteItem != null) {
                     deleteItem.setVisibility(cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
+                }
+                View shotItem = actionBar.createActionMode().getItem(hanako_msg_shot);
+                if (shotItem != null) {
+                    shotItem.setVisibility(it.belloworld.mercurygram.PlusMessageShot.isEnabled() && selectedCount > 0 ? View.VISIBLE : View.GONE);
                 }
                 hasUnfavedSelected = false;
                 for (int a = 0; a < 2; a++) {
@@ -23401,7 +23480,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 scheduleNowDialog.dismiss();
                 scheduleNowDialog = null;
             }
-            processDeletedMessages(markAsDeletedMessages, channelId, sent, !movedToScheduled);
+            markAsDeletedMessages = mgGhost.divertDeletes(markAsDeletedMessages, messages, channelId, movedToScheduled);
+            if (!markAsDeletedMessages.isEmpty() || conversion) {
+                processDeletedMessages(markAsDeletedMessages, channelId, sent, !movedToScheduled);
+            }
+            mgGhost.updateDivertedRows();
             if (movedToScheduled && chatMode != ChatActivity.MODE_SCHEDULED) {
                 getMessagesController().forceNoReload(dialog_id, ChatActivity.MODE_SCHEDULED);
                 openScheduledMessages(scheduledMessageId, true);
@@ -23801,6 +23884,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     builder.setMessage(LocaleController.getString(R.string.JoinByPeekChannelText));
                 }
                 builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
+                builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (dialogInterface, whichButton) -> {
+                    hanakoOfflineArchive = true;
+                    updateBottomOverlay(true);
+                });
                 if (showDialog(closeChatDialog = builder.create()) == null) {
                     showCloseChatDialogLater = true;
                 }
@@ -24417,6 +24504,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             int loadIndex = did == dialog_id ? 0 : 1;
             doOnIdle(() -> {
                 replaceMessageObjects(messageObjects, loadIndex, false);
+                mgGhost.onReplaceMessages(did, messageObjects);
             });
         } else if (id == NotificationCenter.notificationsSettingsUpdated) {
             updateTitleIcons();
@@ -26304,7 +26392,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                                     }
                                 }
                             }
-                            getMessagesController().loadFullChat(currentChat.id, 0, true);
+                            if (!hanakoOfflineArchive) {
+                                getMessagesController().loadFullChat(currentChat.id, 0, true);
+                            }
                         }
                     }
                 }
@@ -26937,7 +27027,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             updateTitle(false);
             checkAndUpdateAvatar();
         }
-        if (reloadMegagroup) {
+        if (reloadMegagroup && !hanakoOfflineArchive) {
             getMessagesController().loadFullChat(currentChat.id, 0, true);
         }
         checkWaitingForReplies();
@@ -27771,7 +27861,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 lastFragment.finishFragment();
             });
         }
-        AndroidUtilities.runOnUIThread(() -> getMessagesController().loadFullChat(channelId, 0, true), 1000);
+        if (!hanakoOfflineArchive) {
+            AndroidUtilities.runOnUIThread(() -> getMessagesController().loadFullChat(channelId, 0, true), 1000);
+        }
     }
 
     private void addToPolls(MessageObject obj, MessageObject old) {
@@ -28433,13 +28525,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     @Override
     protected void onDialogDismiss(Dialog dialog) {
         if (closeChatDialog != null && dialog == closeChatDialog) {
-            getMessagesController().deleteDialog(dialog_id, 0);
-            if (parentLayout != null && !parentLayout.getFragmentStack().isEmpty() && parentLayout.getFragmentStack().get(parentLayout.getFragmentStack().size() - 1) != this) {
-                BaseFragment fragment = parentLayout.getFragmentStack().get(parentLayout.getFragmentStack().size() - 1);
-                removeSelfFromStack();
-                fragment.finishFragment();
-            } else {
-                finishFragment();
+            if (!hanakoOfflineArchive) {
+                getMessagesController().deleteDialog(dialog_id, 0);
+                if (parentLayout != null && !parentLayout.getFragmentStack().isEmpty() && parentLayout.getFragmentStack().get(parentLayout.getFragmentStack().size() - 1) != this) {
+                    BaseFragment fragment = parentLayout.getFragmentStack().get(parentLayout.getFragmentStack().size() - 1);
+                    removeSelfFromStack();
+                    fragment.finishFragment();
+                } else {
+                    finishFragment();
+                }
             }
         }
     }
@@ -28547,7 +28641,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         boolean showSuggestButton = false;
         // [classic] #129: same condition as the 13.1 capsule's showSearchButton.
         boolean showSearchButton = chatMode == MODE_DEFAULT && ChatObject.isChannelOrGiga(currentChat);
-        if (chatMode == MODE_DEFAULT && getMessagesController().isFrozen() && !AccountFrozenAlert.isSpamBot(currentAccount, currentUser)) {
+        if (hanakoOfflineArchive) {
+            forceVisible = true;
+            bottomOverlayChatText.setVisibility(View.VISIBLE);
+            bottomOverlayChatText.setText(LocaleController.getString(R.string.HanakoOfflineBanner));
+            bottomOverlayChatText.setEnabled(true);
+            showBottomOverlayProgress(false, false);
+        } else if (chatMode == MODE_DEFAULT && getMessagesController().isFrozen() && !AccountFrozenAlert.isSpamBot(currentAccount, currentUser)) {
             if (bottomOverlayStartButton != null) {
                 bottomOverlayStartButton.setVisibility(View.GONE);
             }
@@ -32026,6 +32126,22 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (finalSelectedObject == null && (selectedMessagesIds[0].size() + selectedMessagesIds[1].size()) == 0) {
             return;
         }
+        if (mgGhost.deleteGhosts(finalSelectedObject, finalSelectedGroup, selectedMessagesIds)) {
+            hideActionMode();
+            updatePinnedMessageView(true);
+            if (hideDimAfter) {
+                dimBehindView(false);
+            }
+            return;
+        }
+        if (finalSelectedObject == null) {
+            for (int i = selectedMessagesIds[0].size() - 1; i >= 0; i--) {
+                MessageObject mo = selectedMessagesIds[0].valueAt(i);
+                if (mo != null && mo.mgDeletedGhost) {
+                    selectedMessagesIds[0].removeAt(i);
+                }
+            }
+        }
         AlertsCreator.createDeleteMessagesAlert(this, currentUser, currentChat, currentEncryptedChat, chatInfo, mergeDialogId, finalSelectedObject, selectedMessagesIds, finalSelectedGroup, (int) getTopicId(), chatMode, null, () -> {
             hideActionMode();
             updatePinnedMessageView(true);
@@ -32267,11 +32383,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (UserObject.isReplyUser(dialog_id) || dialog_id == UserObject.VERIFY) {
             allowPin = false;
         }
-        allowPin = allowPin && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
+        allowPin = !message.mgDeletedGhost && allowPin && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
         boolean noforwards = getMessagesController().isChatNoForwards(currentChat) || message.messageOwner.noforwards || getDialogId() == UserObject.VERIFY;
         boolean noforwardsOrPaidMedia = noforwards || message.type == MessageObject.TYPE_PAID_MEDIA;
         boolean allowUnpin = message.getDialogId() != mergeDialogId && allowPin && (pinnedMessageObjects.containsKey(message.getId()) || groupedMessages != null && !groupedMessages.messages.isEmpty() && pinnedMessageObjects.containsKey(groupedMessages.messages.get(0).getId())) && !message.isExpiredStory();
-        boolean allowEdit = message.canEditMessage(currentChat) && !chatActivityEnterView.hasAudioToSend() && message.getDialogId() != mergeDialogId && message.type != MessageObject.TYPE_STORY && message.type != MessageObject.TYPE_POLL;
+        boolean allowEdit = !message.mgDeletedGhost && message.canEditMessage(currentChat) && !chatActivityEnterView.hasAudioToSend() && message.getDialogId() != mergeDialogId && message.type != MessageObject.TYPE_STORY && message.type != MessageObject.TYPE_POLL;
         if (allowEdit && groupedMessages != null) {
             int captionsCount = 0;
             for (int a = 0, N = groupedMessages.messages.size(); a < N; a++) {
@@ -32285,7 +32401,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             allowEdit = captionsCount < 2;
         }
-        if (message.isExpiredStory() || chatMode == MODE_SCHEDULED || threadMessageObjects != null && threadMessageObjects.contains(message) ||
+        if (message.mgDeletedGhost || message.isExpiredStory() || chatMode == MODE_SCHEDULED || threadMessageObjects != null && threadMessageObjects.contains(message) ||
                 message.isSponsored() || type == 1 && message.getDialogId() == mergeDialogId ||
                 message.messageOwner.action instanceof TLRPC.TL_messageActionSecureValuesSent ||
                 currentEncryptedChat == null && message.getId() < 0 ||
@@ -34046,6 +34162,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (isInScheduleMode() || primaryMessage == null) {
             return;
         }
+        if (it.belloworld.mercurygram.PlusDeletedReactions.blockInteraction(getContext(), primaryMessage)) {
+            return;
+        }
         if (getMessagesController().isFrozen()) {
             AccountFrozenAlert.show(currentAccount);
             return;
@@ -34801,7 +34920,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 break;
             }
             case OPTION_REPLY: {
-                if (selectedObject != null && selectedObject.messageOwner != null && selectedObject.messageOwner.noforwards) {
+                if (selectedObject != null && (selectedObject.mgDeletedGhost || selectedObject.messageOwner != null && selectedObject.messageOwner.noforwards)) {
                     return;
                 }
                 if (selectedObject != null && currentChat != null && (ChatObject.isNotInChat(currentChat) && !ChatObject.isMonoForum(currentChat) && !isThreadChat() || ChatObject.isChannel(currentChat) && !ChatObject.canPost(currentChat) && !currentChat.megagroup || !ChatObject.canSendMessages(currentChat))) {
@@ -34930,10 +35049,23 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             case OPTION_SUGGESTION_EDIT_MESSAGE:
             case OPTION_EDIT: {
-                if (selectedObjectToEditCaption != null) {
-                    startEditingMessageObject(selectedObjectToEditCaption, option == OPTION_SUGGESTION_EDIT_MESSAGE);
+                final MessageObject editTarget = selectedObjectToEditCaption != null ? selectedObjectToEditCaption : selectedObject;
+                if (editTarget != null && editTarget.getId() < 0 && editTarget.isSending()) {
+                    final CharSequence restoreText = editTarget.type == MessageObject.TYPE_TEXT ? editTarget.messageText : editTarget.caption;
+                    final MessageObject replyTarget = editTarget.replyMessageObject;
+                    getSendMessagesHelper().cancelSendingMessage(editTarget);
+                    if (chatActivityEnterView != null) {
+                        chatActivityEnterView.setVisibility(View.VISIBLE);
+                        if (!TextUtils.isEmpty(restoreText)) {
+                            chatActivityEnterView.setFieldText(restoreText);
+                        }
+                        chatActivityEnterView.openKeyboard();
+                    }
+                    if (replyTarget != null) {
+                        showFieldPanelForReply(replyTarget);
+                    }
                 } else {
-                    startEditingMessageObject(selectedObject, option == OPTION_SUGGESTION_EDIT_MESSAGE);
+                    startEditingMessageObject(editTarget, option == OPTION_SUGGESTION_EDIT_MESSAGE);
                 }
                 selectedObject = null;
                 selectedObjectGroup = null;
@@ -35420,6 +35552,45 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         }
                     }
                 }, getResourceProvider(), AlertsCreator.SUGGEST_DATE_PICKER_MODE_EDIT).show(), AmountUtils.Amount.of(suggestedPost != null ? suggestedPost.price : null), !ChatObject.canManageMonoForum(currentAccount, getDialogId()));
+                break;
+            }
+            case OPTION_EDIT_HISTORY: {
+                if (selectedObject != null) {
+                    presentFragment(new it.belloworld.mercurygram.ui.MgMessageEditHistoryActivity(selectedObject));
+                }
+                break;
+            }
+            case OPTION_MSG_DETAILS: {
+                if (selectedObject != null) {
+                    presentFragment(new it.belloworld.mercurygram.ui.MessageDetailsActivity(selectedObject));
+                }
+                break;
+            }
+            case OPTION_MSG_FILTER: {
+                if (selectedObject != null) {
+                    it.belloworld.mercurygram.PlusMessageFilters.showChatMenu(ChatActivity.this, selectedObject, dialog_id, () -> {
+                        if (chatAdapter != null) {
+                            chatAdapter.notifyDataSetChanged();
+                        }
+                    });
+                }
+                break;
+            }
+            case OPTION_KEEP_RULE: {
+                if (selectedObject != null) {
+                    presentFragment(it.belloworld.mercurygram.ui.HanakoKeepRuleActivity.forMessage(currentAccount, dialog_id, selectedObject));
+                }
+                break;
+            }
+            case OPTION_COPY_PATH: {
+                java.io.File cf = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                if (cf != null) {
+                    AndroidUtilities.addToClipboard(cf.getAbsolutePath());
+                    createUndoView();
+                    if (undoView != null) {
+                        undoView.showWithAction(0, UndoView.ACTION_TEXT_COPIED, null);
+                    }
+                }
                 break;
             }
         }
@@ -38016,7 +38187,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view = null;
-            if (viewType == 0) {
+            if (it.belloworld.mercurygram.PlusMessageFilters.isOwnViewType(viewType)) {
+                view = it.belloworld.mercurygram.PlusMessageFilters.createView(mContext, viewType, themeDelegate);
+            } else if (viewType == 0) {
                 ArrayList<ChatMessageCell> chatMessagesCache = chatMessageCellsCache.get(currentAccount);
                 if (chatMessagesCache != null && !chatMessagesCache.isEmpty()) {
                     view = chatMessagesCache.get(0);
@@ -38464,6 +38637,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 MessageObject message = messages.get(position - messagesStartRow);
                 View view = holder.itemView;
 
+                if (it.belloworld.mercurygram.PlusMessageFilters.isOwnViewType(holder.getItemViewType())) {
+                    it.belloworld.mercurygram.PlusMessageFilters.bindView(view, message, () -> chatAdapter.notifyDataSetChanged());
+                    return;
+                }
                 if (view instanceof ChatMessageCell) {
                     final ChatMessageCell messageCell = (ChatMessageCell) view;
                     MessageObject.GroupedMessages groupedMessages = getValidGroupedMessage(message);
@@ -38987,6 +39164,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     messages = filteredMessages;
                 } else {
                     messages = ChatActivity.this.messages;
+                }
+                final int mgVt = it.belloworld.mercurygram.PlusMessageFilters.getViewType(messages.get(position - messagesStartRow), getValidGroupedMessage(messages.get(position - messagesStartRow)));
+                if (mgVt != 0) {
+                    return mgVt;
                 }
                 return messages.get(position - messagesStartRow).contentType;
             } else if (position == botInfoRow) {
@@ -46307,11 +46488,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (UserObject.isReplyUser(dialog_id) || dialog_id == UserObject.VERIFY) {
             allowPin = false;
         }
-        allowPin = allowPin && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
+        allowPin = !message.mgDeletedGhost && allowPin && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
         boolean noforwards = getMessagesController().isChatNoForwards(currentChat) || message.messageOwner.noforwards || getDialogId() == UserObject.VERIFY;
         boolean noforwardsOrPaidMedia = noforwards || message.type == MessageObject.TYPE_PAID_MEDIA;
         boolean allowUnpin = message.getDialogId() != mergeDialogId && allowPin && (pinnedMessageObjects.containsKey(message.getId()) || groupedMessages != null && !groupedMessages.messages.isEmpty() && pinnedMessageObjects.containsKey(groupedMessages.messages.get(0).getId())) && !message.isExpiredStory();
-        boolean allowEdit = message.canEditMessage(currentChat) && !chatActivityEnterView.hasAudioToSend() && message.getDialogId() != mergeDialogId && message.type != MessageObject.TYPE_STORY && message.type != MessageObject.TYPE_POLL;
+        boolean allowEdit = !message.mgDeletedGhost && message.canEditMessage(currentChat) && !chatActivityEnterView.hasAudioToSend() && message.getDialogId() != mergeDialogId && message.type != MessageObject.TYPE_STORY && message.type != MessageObject.TYPE_POLL;
         if (allowEdit && groupedMessages != null) {
             int captionsCount = 0;
             for (int a = 0, N = groupedMessages.messages.size(); a < N; a++) {
@@ -46325,7 +46506,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             allowEdit = captionsCount < 2;
         }
-        if (message.isExpiredStory() || chatMode == MODE_SCHEDULED || threadMessageObjects != null && threadMessageObjects.contains(message) ||
+        if (message.mgDeletedGhost || message.isExpiredStory() || chatMode == MODE_SCHEDULED || threadMessageObjects != null && threadMessageObjects.contains(message) ||
             message.isSponsored() || type == 1 && message.getDialogId() == mergeDialogId ||
             message.messageOwner.action instanceof TLRPC.TL_messageActionSecureValuesSent ||
             currentEncryptedChat == null && message.getId() < 0 ||
@@ -46385,6 +46566,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             items.add(LocaleController.getString(R.string.CancelSending));
             options.add(OPTION_CANCEL_SENDING);
             icons.add(R.drawable.msg_delete);
+            if (currentEncryptedChat == null && (selectedObject.type == MessageObject.TYPE_TEXT || selectedObject.caption != null)) {
+                items.add(LocaleController.getString(R.string.Edit));
+                options.add(OPTION_EDIT);
+                icons.add(R.drawable.msg_edit);
+            }
         } else if (type == 0) {
             items.add(LocaleController.getString(R.string.Retry));
             options.add(OPTION_RETRY);
@@ -46854,6 +47040,36 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 icons.add(deleteIconRes);
             }
         }
+        if (selectedObject != null && !selectedObject.isSponsored()) {
+            if (mgGhost.isEditHistoryCandidate(selectedObject)) {
+                items.add(LocaleController.getString(R.string.MercurygramEditHistory));
+                options.add(OPTION_EDIT_HISTORY);
+                icons.add(R.drawable.msg_edit);
+            }
+            if (!selectedObject.needDrawBluredPreview()) {
+                java.io.File cf = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                if (cf != null) {
+                    items.add(LocaleController.getString(R.string.HanakoCopyCachedPath));
+                    options.add(OPTION_COPY_PATH);
+                    icons.add(R.drawable.msg_copy);
+                }
+            }
+            if (!selectedObject.mgDeletedGhost && it.belloworld.mercurygram.ui.HanakoKeepRuleActivity.canShowMenu(currentAccount, selectedObject, chatMode)) {
+                items.add(LocaleController.getString(R.string.HanakoRuleMenu));
+                options.add(OPTION_KEEP_RULE);
+                icons.add(R.drawable.msg_archive);
+            }
+            if (it.belloworld.mercurygram.PlusMessageFilters.canShowMenu(selectedObject, chatMode)) {
+                items.add(LocaleController.getString(R.string.PlusF04MenuItem));
+                options.add(OPTION_MSG_FILTER);
+                icons.add(R.drawable.msg_block2);
+            }
+            if (getUserConfig().mg.messageDetailsMenu) {
+                items.add(LocaleController.getString(R.string.MessageDetails));
+                options.add(OPTION_MSG_DETAILS);
+                icons.add(R.drawable.menu_info);
+            }
+        }
     }
 
     private boolean canCopyPrivateLink(MessageObject message) {
@@ -46905,5 +47121,24 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             FileLog.e(e);
         }
         return true;
+    }
+
+    public void mgProcessDeletedMessages(ArrayList<Integer> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        long channelId = ChatObject.isChannel(currentChat) ? -dialog_id : 0;
+        processDeletedMessages(ids, channelId, false, true);
+    }
+
+    public void mgUpdateRow(MessageObject mo) {
+        if (mo == null || chatAdapter == null) {
+            return;
+        }
+        chatAdapter.invalidateRowWithMessageObject(mo);
+        int idx = messages.indexOf(mo);
+        if (idx >= 0) {
+            chatAdapter.updateRowAtPosition(chatAdapter.messagesStartRow + idx);
+        }
     }
 }

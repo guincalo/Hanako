@@ -129,8 +129,8 @@
             android:enabled="true"
             android:name="org.telegram.messenger.DefaultIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@mipmap/icon_01_launcher"
-            android:roundIcon="@mipmap/icon_01_launcher_round"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
             android:exported="true">
 
             <intent-filter>
@@ -257,8 +257,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.AdaptiveIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@mipmap/icon_01_launcher_adaptive"
-            android:roundIcon="@mipmap/icon_01_launcher_adaptive"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
             android:exported="true">
 
             <intent-filter>
@@ -585,6 +585,11 @@
             android:name="org.telegram.ui.Stories.recorder.StoryUploadingService"
             android:enabled="true"
             android:exported="true"
+            android:foregroundServiceType="dataSync"
+        />
+        <service
+            android:name="it.belloworld.mercurygram.HanakoChatExportService"
+            android:exported="false"
             android:foregroundServiceType="dataSync"
         />
         <service

@@ -4526,6 +4526,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 Theme.dialogs_pinnedDrawable.setAlpha((int) ((1.0f - reorderIconProgress) * 255));
                 setDrawableBounds(Theme.dialogs_pinnedDrawable, pinLeft, pinTop);
                 Theme.dialogs_pinnedDrawable.draw(canvas);
+                if (it.belloworld.mercurygram.MgPins.isLocalOnly(currentAccount, currentDialogId)) {
+                    Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4, resourcesProvider));
+                    canvas.drawCircle(Theme.dialogs_pinnedDrawable.getBounds().right - dp(1.5f), Theme.dialogs_pinnedDrawable.getBounds().top + dp(1.5f), dp(2.3f), Theme.dialogs_onlineCirclePaint);
+                }
             }
 
             if (thumbsCount > 0 && updateHelper.typingProgres != 1f) {
@@ -5167,6 +5171,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         canvas.save();
                         canvas.scale(1f - progressFinal, 1f - progressFinal, Theme.dialogs_pinnedDrawable.getBounds().centerX(), Theme.dialogs_pinnedDrawable.getBounds().centerY());
                         Theme.dialogs_pinnedDrawable.draw(canvas);
+                        if (it.belloworld.mercurygram.MgPins.isLocalOnly(currentAccount, currentDialogId)) {
+                            Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4, resourcesProvider));
+                            canvas.drawCircle(Theme.dialogs_pinnedDrawable.getBounds().right - dp(1.5f), Theme.dialogs_pinnedDrawable.getBounds().top + dp(1.5f), dp(2.3f), Theme.dialogs_onlineCirclePaint);
+                        }
                         canvas.restore();
                     }
                     canvas.scale(progressFinal, progressFinal, rect.centerX(), rect.centerY());

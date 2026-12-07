@@ -394,6 +394,9 @@ public class ApplicationLoader extends Application {
             applicationContext = getApplicationContext();
         }
 
+        it.belloworld.mercurygram.HanakoBackup.applyPendingAtStartup(applicationContext);
+        it.belloworld.mercurygram.HanakoTelemetry.init();
+
         NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
 
         try {

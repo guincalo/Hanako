@@ -397,6 +397,7 @@ public class FileLog {
     }
 
     public static void e(final String message, final Throwable exception) {
+        it.belloworld.mercurygram.HanakoTelemetry.caught(exception);
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
@@ -442,6 +443,7 @@ public class FileLog {
     }
 
     public static void e(final Throwable e, boolean logToAppCenter) {
+        it.belloworld.mercurygram.HanakoTelemetry.caught(e);
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }

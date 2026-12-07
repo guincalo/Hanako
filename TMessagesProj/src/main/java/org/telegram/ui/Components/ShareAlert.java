@@ -374,14 +374,18 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         private ImageView clearSearchImageView;
         private CloseProgressDrawable2 progressDrawable;
         private EditTextBoldCursor searchEditText;
+        private TextView accountSwitchView;
         private View backgroundView;
 
         public SearchField(Context context) {
             super(context);
 
+            final boolean allowCrossAccount = UserConfig.getActivatedAccountsCount() > 1 && sendingMessageObjects != null && !sendingMessageObjects.isEmpty();
+            final int rightInset = allowCrossAccount ? 104 : 14;
+
             searchBackground = new View(context);
             searchBackground.setBackgroundDrawable(Theme.createRoundRectDrawable(dp(18), getThemedColor(Theme.key_dialogSearchBackground)));
-            addView(searchBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 14, 11, 14, 0));
+            addView(searchBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 14, 11, rightInset, 0));
 
             searchIconImageView = new ImageView(context);
             searchIconImageView.setScaleType(ImageView.ScaleType.CENTER);
@@ -401,7 +405,23 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             clearSearchImageView.setScaleX(0.1f);
             clearSearchImageView.setScaleY(0.1f);
             clearSearchImageView.setAlpha(0.0f);
-            addView(clearSearchImageView, LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 14, 11, 14, 0));
+            addView(clearSearchImageView, LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 14, 11, rightInset, 0));
+
+            if (allowCrossAccount) {
+                accountSwitchView = new TextView(context);
+                accountSwitchView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                accountSwitchView.setTypeface(AndroidUtilities.bold());
+                accountSwitchView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText4));
+                accountSwitchView.setBackground(Theme.createRoundRectDrawable(dp(14), getThemedColor(Theme.key_dialogSearchBackground)));
+                accountSwitchView.setPadding(dp(10), dp(4), dp(10), dp(4));
+                accountSwitchView.setGravity(Gravity.CENTER);
+                accountSwitchView.setMaxLines(1);
+                accountSwitchView.setSingleLine(true);
+                accountSwitchView.setEllipsize(TextUtils.TruncateAt.END);
+                accountSwitchView.setOnClickListener(v -> showAccountSwitchDialog());
+                updateAccountSwitchLabel();
+                addView(accountSwitchView, LayoutHelper.createFrame(84, 28, Gravity.RIGHT | Gravity.TOP, 0, 15, 14, 0));
+            }
             clearSearchImageView.setOnClickListener(v -> {
                 updateSearchAdapter = true;
                 searchEditText.setText("");
@@ -422,7 +442,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             searchEditText.setCursorColor(getThemedColor(Theme.key_featuredStickers_addedIcon));
             searchEditText.setCursorSize(dp(20));
             searchEditText.setCursorWidth(1.5f);
-            addView(searchEditText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 40, Gravity.LEFT | Gravity.TOP, 16 + 38, 9, 16 + 30, 0));
+            addView(searchEditText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 40, Gravity.LEFT | Gravity.TOP, 16 + 38, 9, (allowCrossAccount ? 114 : 46), 0));
             searchEditText.addTextChangedListener(new TextWatcher() {
                 @Override
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -519,8 +539,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         this(context, fragment, messages, text, text2, channel, copyLink, copyLink2, fullScreen, forCall, false, null, null, false);
     }
 
+    private final int sourceAccount;
+
     public ShareAlert(final Context context, ChatActivity fragment, ArrayList<MessageObject> messages, final String text, final String text2, boolean channel, final String copyLink, final String copyLink2, boolean fullScreen, boolean forCall, boolean includeStory, Integer video_timestamp, Theme.ResourcesProvider theme, boolean groupAnyItems) {
         super(context, true, theme);
+        this.sourceAccount = currentAccount;
         this.resourcesProvider = theme;
         this.includeStory = includeStory;
 
@@ -1801,6 +1824,21 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 info.asCopy = !nonText;
    
                 final int account = currentAccount;
+                if (account != sourceAccount) {
+                    final String commentText = (!nonText && frameLayout2.getTag() != null && commentTextView.length() > 0)
+                            ? commentTextView.getText().toString() : null;
+                    for (int a = 0; a < selectedDialogs.size(); a++) {
+                        long key = selectedDialogs.keyAt(a);
+                        TLRPC.TL_forumTopic keyTopic = selectedDialogTopics.get(selectedDialogs.valueAt(a));
+                        sendCrossAccount(key, keyTopic, commentText, null, nonText, notify);
+                    }
+                    onSend(selectedDialogs, selectedDialogs.size(), selectedDialogTopics.get(selectedDialogs.valueAt(0)), info);
+                    if (delegate != null) {
+                        delegate.didShare();
+                    }
+                    dismiss();
+                    return;
+                }
                 for (int a = 0; a < selectedDialogs.size(); a++) {
                     long key = selectedDialogs.keyAt(a);
                     TLRPC.TL_forumTopic keyTopic = selectedDialogTopics.get(selectedDialogs.valueAt(a));
@@ -2630,6 +2668,23 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         AlertsCreator.ensurePaidMessagesMultiConfirmation(currentAccount, paidDialogIds, messagesCount, prices -> {
             boolean hadPaid = false;
             if (sendingMessageObjects != null) {
+                if (currentAccount != sourceAccount) {
+                    final String commentText = (frameLayout2.getTag() != null && commentTextView.length() > 0 && text[0] != null)
+                            ? text[0].toString() : null;
+                    for (int a = 0; a < selectedDialogs.size(); a++) {
+                        long key = selectedDialogs.keyAt(a);
+                        TLRPC.TL_forumTopic keyTopic = selectedDialogTopics.get(selectedDialogs.get(key));
+                        sendCrossAccount(key, keyTopic, commentText, entities, false, withSound);
+                    }
+                    if (!selectedDialogs.isEmpty()) {
+                        onSend(selectedDialogs, sendingMessageObjects.size(), selectedDialogs.size() == 1 ? selectedDialogTopics.get(selectedDialogs.valueAt(0)) : null, !hadPaid);
+                    }
+                    if (delegate != null) {
+                        delegate.didShare();
+                    }
+                    dismiss();
+                    return;
+                }
                 List<Long> removeKeys = new ArrayList<>();
                 for (int a = 0; a < selectedDialogs.size(); a++) {
                     long key = selectedDialogs.keyAt(a);
@@ -3191,6 +3246,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 TLRPC.Dialog dialog = getItem(position);
                 if (dialog == null) return;
 
+                cell.setAccount(currentAccount);
                 cell.setTopic(selectedDialogTopics.get(dialog), MessagesController.getInstance(currentAccount).isMonoForum(dialog.id), false);
                 cell.setDialog(dialog.id, selectedDialogs.indexOfKey(dialog.id) >= 0, null);
             }
@@ -3301,6 +3357,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         DialogsSearchAdapter.CategoryAdapterRecycler categoryAdapter;
         RecyclerView categoryListView;
+
+        public void setAccount(int account) {
+            searchAdapterHelper.setAccount(account);
+            lastSearchText = null;
+            searchResult.clear();
+            notifyDataSetChanged();
+        }
 
         public ShareSearchAdapter(Context context) {
             this.context = context;
@@ -3865,6 +3928,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         ((ProfileSearchCell) holder.itemView).setData(object, ec, name, null, false, false);
                         ((ProfileSearchCell) holder.itemView).useSeparator = position < getItemCount() - 2;
                     } else if (holder.itemView instanceof ShareDialogCell) {
+                        ((ShareDialogCell) holder.itemView).setAccount(currentAccount);
                         ((ShareDialogCell) holder.itemView).setDialog(id, selectedDialogs.indexOfKey(id) >= 0, name);
                     }
                     return;
@@ -3901,6 +3965,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     ((ProfileSearchCell) holder.itemView).setData(object, ec, name, null, false, false);
                     ((ProfileSearchCell) holder.itemView).useSeparator = position < getItemCount() - 2;
                 } else if (holder.itemView instanceof ShareDialogCell) {
+                    ((ShareDialogCell) holder.itemView).setAccount(currentAccount);
                     ((ShareDialogCell) holder.itemView).setDialog(id, selectedDialogs.indexOfKey(id) >= 0, name);
                 }
             } else if (holder.getItemViewType() == 2) {
@@ -4087,5 +4152,114 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         }
         collapseTopics();
+    }
+
+    private void updateAccountSwitchLabel() {
+        if (accountSwitchView == null) {
+            return;
+        }
+        TLRPC.User u = UserConfig.getInstance(currentAccount).getCurrentUser();
+        String label = u == null ? ("#" + (currentAccount + 1)) : (!TextUtils.isEmpty(u.username) ? "@" + u.username : UserObject.getFirstName(u));
+        accountSwitchView.setText(label);
+    }
+
+    private void showAccountSwitchDialog() {
+        final ArrayList<Integer> accounts = new ArrayList<>();
+        final ArrayList<CharSequence> labels = new ArrayList<>();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated()) {
+                accounts.add(a);
+                TLRPC.User u = UserConfig.getInstance(a).getCurrentUser();
+                String name = u != null ? ContactsController.formatName(u.first_name, u.last_name) : ("Account " + (a + 1));
+                if (u != null && !TextUtils.isEmpty(u.username)) {
+                    name += " (@" + u.username + ")";
+                }
+                if (a == currentAccount) {
+                    name = "• " + name;
+                }
+                labels.add(name);
+            }
+        }
+        if (accounts.size() <= 1) {
+            return;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(getContext(), resourcesProvider);
+        b.setTitle(LocaleController.getString(R.string.HnkCrossAccountForward));
+        b.setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+            int nextAccount = accounts.get(which);
+            if (nextAccount == currentAccount) {
+                return;
+            }
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.dialogsNeedReload);
+            currentAccount = nextAccount;
+            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
+            selectedDialogs.clear();
+            selectedDialogTopics.clear();
+            updateAccountSwitchLabel();
+            if (searchAdapter != null) {
+                searchAdapter.setAccount(nextAccount);
+            }
+            if (listAdapter != null) {
+                listAdapter.fetchDialogs();
+            }
+            updateSelectedCount(0);
+        });
+        b.show();
+    }
+
+    private void sendCrossAccount(long key, TLRPC.TL_forumTopic keyTopic, String commentText, ArrayList<TLRPC.MessageEntity> commentEntities, boolean nonText, boolean notify) {
+        if (key == 0 || sendingMessageObjects == null || sendingMessageObjects.isEmpty()) {
+            return;
+        }
+        final boolean isMonoForum = MessagesController.getInstance(currentAccount).isMonoForum(key);
+        final long monoForumPeerId = keyTopic != null && isMonoForum ? DialogObject.getPeerDialogId(keyTopic.from_id) : 0;
+        final MessageObject replyTopMsg = keyTopic != null && !isMonoForum ? new MessageObject(currentAccount, keyTopic.topicStartMessage, false, false) : null;
+        if (replyTopMsg != null) {
+            replyTopMsg.isTopicMainMessage = true;
+        }
+        final AccountInstance dstInstance = AccountInstance.getInstance(currentAccount);
+        final SendMessagesHelper dstHelper = SendMessagesHelper.getInstance(currentAccount);
+        if (!nonText && !TextUtils.isEmpty(commentText)) {
+            SendMessagesHelper.SendMessageParams p = SendMessagesHelper.SendMessageParams.of(commentText, key, replyTopMsg, replyTopMsg, null, true, commentEntities, null, null, notify, 0, 0, null, false);
+            p.monoForumPeer = monoForumPeerId;
+            dstHelper.sendMessage(p);
+        }
+        final ArrayList<SendMessagesHelper.SendingMediaInfo> album = new ArrayList<>();
+        final Runnable flushAlbum = () -> {
+            if (!album.isEmpty()) {
+                SendMessagesHelper.prepareSendingMedia(dstInstance, new ArrayList<>(album), key, replyTopMsg, replyTopMsg, null, null, false, album.size() > 1, null, notify, 0, 0, 0, false, null, null, 0, false, 0, monoForumPeerId, null);
+                album.clear();
+            }
+        };
+        for (int i = 0; i < sendingMessageObjects.size(); i++) {
+            MessageObject msg = sendingMessageObjects.get(i);
+            if (msg == null || msg.messageOwner == null) {
+                continue;
+            }
+            java.io.File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(msg);
+            if (cached != null && cached.exists() && (msg.isPhoto() || msg.isVideo())) {
+                SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
+                info.path = cached.getAbsolutePath();
+                info.isVideo = msg.isVideo();
+                if (!nonText && msg.caption != null) {
+                    info.caption = msg.caption.toString();
+                }
+                album.add(info);
+                if (!groupAnyItems || album.size() == 10) {
+                    flushAlbum.run();
+                }
+                continue;
+            }
+            flushAlbum.run();
+            if (cached != null && cached.exists()) {
+                String cap = (!nonText && msg.caption != null) ? msg.caption.toString() : null;
+                SendMessagesHelper.prepareSendingDocument(dstInstance, cached.getAbsolutePath(), cached.getAbsolutePath(), null, cap, msg.getMimeType(), key, replyTopMsg, replyTopMsg, null, null, null, notify, 0, null, null, false);
+            } else if (!nonText && !TextUtils.isEmpty(msg.messageText)) {
+                SendMessagesHelper.SendMessageParams p = SendMessagesHelper.SendMessageParams.of(msg.messageText.toString(), key, replyTopMsg, replyTopMsg, null, true, msg.messageOwner.entities, null, null, notify, 0, 0, null, false);
+                p.monoForumPeer = monoForumPeerId;
+                dstHelper.sendMessage(p);
+            }
+        }
+        flushAlbum.run();
     }
 }

@@ -2551,6 +2551,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 qrLoginButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
                 qrLoginButton.setOnClickListener(v -> setPage(VIEW_QR_LOGIN, true, null, false));
                 addView(qrLoginButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 16, 0, 0));
+                it.belloworld.mercurygram.HanakoBackup.addLoginButton(this, LoginActivity.this);
             }
 
             HashMap<String, String> languageMap = new HashMap<>();

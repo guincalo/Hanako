@@ -70,6 +70,7 @@ public class UserConfig extends BaseController {
     // this per-account prefs file, which clearConfig() wipes wholesale, so clearConfig() has to carry
     // it across -- see the comment there.
     private static final String CLASSIC_MAIN_TABS_MIGRATED = "classic_mainTabsHidden_migrated_v1";
+    public final it.belloworld.mercurygram.MgAccountConfig mg = new it.belloworld.mercurygram.MgAccountConfig();
     public boolean hasSecureData;
     public int loginTime;
     public TLRPC.TL_help_termsOfService unacceptedTermsOfService;
@@ -199,6 +200,7 @@ public class UserConfig extends BaseController {
 
                     editor.putString("genericAnimationsStickerPack", genericAnimationsStickerPack);
                     editor.putLong("lastUpdatedGenericAnimations", lastUpdatedGenericAnimations);
+                    mg.save(editor);
 
                     editor.putInt("6migrateOffsetId", migrateOffsetId);
                     if (migrateOffsetId != -1) {
@@ -359,6 +361,7 @@ public class UserConfig extends BaseController {
 
             genericAnimationsStickerPack = preferences.getString("genericAnimationsStickerPack", null);
             lastUpdatedGenericAnimations = preferences.getLong("lastUpdatedGenericAnimations", 0);
+            mg.load(preferences);
 
 
             try {
@@ -535,6 +538,7 @@ public class UserConfig extends BaseController {
         unacceptedTermsOfService = null;
         filtersLoaded = false;
         hasSecureData = false;
+        mg.reset();
         loginTime = (int) (System.currentTimeMillis() / 1000);
         lastContactsSyncTime = (int) (System.currentTimeMillis() / 1000) - 23 * 60 * 60;
         lastHintsSyncTime = (int) (System.currentTimeMillis() / 1000) - 25 * 60 * 60;

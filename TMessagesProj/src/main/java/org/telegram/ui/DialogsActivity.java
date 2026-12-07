@@ -3463,6 +3463,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             passcodeItem = menu.addItem(1, R.drawable.outline_header_lock_24);
             passcodeItem.setContentDescription(getString(R.string.AccDescrPasscodeLock));
+            it.belloworld.mercurygram.PlusGhostQuick.addIndicator(this, menu);
 
             downloadsItem = menu.addItem(3, new ColorDrawable(Color.TRANSPARENT));
             downloadsItem.addView(downloadProgressIcon = new DownloadProgressIcon(currentAccount, context));
@@ -7315,6 +7316,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
+        final int mgFolderIdx = it.belloworld.mercurygram.MgDefaultFolder.folderIndex(getUserConfig(), getMessagesController());
+        if (mgFolderIdx >= 0 && mgFolderIdx < filters.size()) {
+            return mgFolderIdx;
+        }
         if (prefs.getBoolean("hideAllChatsTab", false)) {
             for (int a = 0; a < filters.size(); a++) {
                 if (!filters.get(a).isDefault()) {
@@ -7447,6 +7452,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onResume() {
         super.onResume();
         listViewTick();
+        it.belloworld.mercurygram.HanakoQuick.onDialogsResume(this);
         if (floatingButton3 != null) {
             updateFloatingButtonOffset();
             if (shouldShowNewMessageButton()) {
@@ -7785,7 +7791,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 fragmentSearchField.editText.clearFocus();
             }
             return false;
-        } else if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
+        } else if (!it.belloworld.mercurygram.MgDefaultFolder.isOnBackLandingTab(getUserConfig(), getMessagesController(), filterTabsView) && filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
             if (invoked) filterTabsView.selectFirstTab();
             return false;
         } else if (commentView != null && commentView.isPopupShowing()) {
@@ -9213,11 +9219,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountDefault;
                 }
             } else {
-                if (getUserConfig().isPremium()) {
-                    maxPinnedCount = getMessagesController().config.maxPinnedDialogsCountPremium.get();
-                } else {
-                    maxPinnedCount = getMessagesController().config.maxPinnedDialogsCountDefault.get();
-                }
+                maxPinnedCount = it.belloworld.mercurygram.MgPins.maxPinned(currentAccount);
             }
             hasPinAction[0] = !(newPinnedSecretCount + pinnedSecretCount > maxPinnedCount || newPinnedCount + pinnedCount - alreadyAdded > maxPinnedCount);
         }
@@ -9270,6 +9272,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         FilterCreateActivity.saveFilterToServer(filter, filter.flags, filter.name, filter.entities, filter.title_noanimate, filter.color, filter.alwaysShow, filter.neverShow, filter.pinnedDialogs, false, false, true, true, false, DialogsActivity.this, null);
                     }
                     getMessagesController().reorderPinnedDialogs(folderId, null, 0);
+                    if (folderId == 0) {
+                        it.belloworld.mercurygram.MgPins.saveOrder(currentAccount);
+                    }
                     updateCounters(true);
                     if (viewPages != null) {
                         for (int a = 0; a < viewPages.length; a++) {
@@ -9916,7 +9921,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     maxPinnedCount = getMessagesController().maxFolderPinnedDialogsCountDefault;
                 }
             } else {
-                maxPinnedCount = getUserConfig().isPremium() ? getMessagesController().config.dialogFiltersPinnedLimitPremium.get() : getMessagesController().config.dialogFiltersPinnedLimitDefault.get();
+                maxPinnedCount = it.belloworld.mercurygram.MgPins.maxPinned(currentAccount);
             }
             if (newPinnedSecretCount + pinnedSecretCount > maxPinnedCount || newPinnedCount + pinnedCount - alreadyAdded > maxPinnedCount) {
                 if (folderId != 0 || filter != null) {
@@ -10199,6 +10204,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 FilterCreateActivity.saveFilterToServer(filter, filter.flags, filter.name, filter.entities, filter.title_noanimate, filter.color, filter.alwaysShow, filter.neverShow, filter.pinnedDialogs, false, false, true, true, false, DialogsActivity.this, null);
             } else {
                 getMessagesController().reorderPinnedDialogs(folderId, null, 0);
+                if (folderId == 0) {
+                    it.belloworld.mercurygram.MgPins.saveOrder(currentAccount);
+                }
             }
             UndoView undoView = getUndoView();
             if (searchIsShowed && undoView != null) {
@@ -10339,6 +10347,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             getMessagesController().markAllTopicsAsRead(did);
         }
 
+        it.belloworld.mercurygram.PlusGhost.allowReads(currentAccount, did, 2000L);
         getMessagesController().markMentionsAsRead(did, 0);
         getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
 
@@ -10383,6 +10392,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
                 getMessagesController().markAllTopicsAsRead(did);
             }
+            it.belloworld.mercurygram.PlusGhost.allowReads(currentAccount, did, 2000L);
             getMessagesController().markMentionsAsRead(did, 0);
             getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
         }
@@ -14338,6 +14348,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return;
         }
 
+        it.belloworld.mercurygram.PlusGhostQuick.addMenuToggle(this, io);
         final boolean isCurrentThemeDark;
         if (resourceProvider != null) {
             isCurrentThemeDark = resourceProvider.isDark();
@@ -14793,6 +14804,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
         final float factor = factor0 * factor1 * factor2 * factor3;
         FragmentFloatingButton.setAnimatedVisibility(passcodeItem, factor);
+        it.belloworld.mercurygram.PlusGhostQuick.updateIndicator(this, factor1 * factor2 * factor3);
     }
 
     private void checkUi_itemDownloadsVisibility() {

@@ -1374,9 +1374,9 @@ public class Theme {
             if (isDark != UNKNOWN) {
                 return isDark == DARK;
             }
-            if ("Dark Blue".equals(name) || "Night".equals(name) || "Monet Dark".equals(name)) {
+            if ("Dark Blue".equals(name) || "Night".equals(name) || "Monet Dark".equals(name) || "Rin".equals(name)) {
                 isDark = DARK;
-            } else if ("Blue".equals(name) || "Arctic Blue".equals(name) || "Day".equals(name) || "Monet Light".equals(name)) {
+            } else if ("Blue".equals(name) || "Arctic Blue".equals(name) || "Day".equals(name) || "Monet Light".equals(name) || "Hanako".equals(name)) {
                 isDark = LIGHT;
             }
             if (isDark == UNKNOWN) {
@@ -3820,6 +3820,26 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "Hanako";
+        themeInfo.assetName = "hanako.attheme";
+        themeInfo.previewBackgroundColor = 0xfff6ebf2;
+        themeInfo.previewInColor = 0xffffffff;
+        themeInfo.previewOutColor = 0xfffadde8;
+        themeInfo.sortIndex = 0;
+        themes.add(themeInfo);
+        themesDict.put("Hanako", themeInfo);
+
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "Rin";
+        themeInfo.assetName = "rin.attheme";
+        themeInfo.previewBackgroundColor = 0xff121011;
+        themeInfo.previewInColor = 0xff242022;
+        themeInfo.previewOutColor = 0xff7a2832;
+        themeInfo.sortIndex = 1;
+        themes.add(themeInfo);
+        themesDict.put("Rin", themeInfo);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             themeInfo = new ThemeInfo();
             themeInfo.name = "Monet Light";
@@ -3920,6 +3940,8 @@ public class Theme {
                 if (t != null) {
                     currentNightTheme = t;
                 }
+            } else {
+                currentNightTheme = themesDict.get("Rin");
             }
 
             if (currentNightTheme != null && !themeConfig.contains("lastDarkTheme")) {
@@ -5908,6 +5930,85 @@ public class Theme {
         return hsv[1] > .02f ? adaptHue(baseColor, bubbleColor) : baseColor;
     }
 
+    private static Boolean pitchBlack;
+    private static Boolean pitchBlackWallpaper;
+
+    public static boolean isPitchBlackEnabled() {
+        if (pitchBlack == null) {
+            pitchBlack = MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlack", false);
+        }
+        return pitchBlack;
+    }
+
+    public static boolean isPitchBlackWallpaperEnabled() {
+        if (pitchBlackWallpaper == null) {
+            pitchBlackWallpaper = MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlackWallpaper", true);
+        }
+        return pitchBlackWallpaper;
+    }
+
+    public static boolean isPitchBlackActive() {
+        return currentTheme != null && currentTheme.isDark() && isPitchBlackEnabled();
+    }
+
+    public static void setPitchBlack(boolean on) {
+        pitchBlack = on;
+        MessagesController.getGlobalMainSettings().edit().putBoolean("hanako_pitchBlack", on).apply();
+        reapplyForPitchBlack();
+    }
+
+    public static void setPitchBlackWallpaper(boolean on) {
+        pitchBlackWallpaper = on;
+        MessagesController.getGlobalMainSettings().edit().putBoolean("hanako_pitchBlackWallpaper", on).apply();
+        reapplyForPitchBlack();
+    }
+
+    private static void reapplyForPitchBlack() {
+        if (currentTheme == null || !currentTheme.isDark()) {
+            return;
+        }
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme,
+                currentTheme, currentTheme == currentNightTheme, null, -1);
+    }
+
+    private static void applyPitchBlack(SparseIntArray colors) {
+        if (colors == null || !isPitchBlackActive()) {
+            return;
+        }
+        final int[] keys = {
+                key_windowBackgroundWhite, key_windowBackgroundGray, key_actionBarDefault, key_actionBarDefaultArchived,
+                key_actionBarActionModeDefault, key_actionBarActionModeDefaultTop, key_avatar_backgroundActionBarBlue,
+                key_chats_menuBackground, key_chats_menuTopBackground, key_chats_menuTopBackgroundCats,
+                key_dialogBackground, key_dialogTopBackground, key_chat_messagePanelBackground, key_chat_emojiPanelBackground,
+                key_chat_topPanelBackground, key_player_background, key_iv_background, key_iv_navigationBackground,
+                key_glass_targetMainTabs, key_glass_targetMainTopPanel, key_chat_messagePanelVoiceLockBackground,
+        };
+        for (int key : keys) {
+            colors.put(key, 0xff000000);
+        }
+        colors.put(key_graySection, 0xff0a0a0a);
+        colors.put(key_dialogBackgroundGray, 0xff0a0a0a);
+        colors.put(key_iv_backgroundGray, 0xff0a0a0a);
+        colors.put(key_divider, 0xff222222);
+        colors.put(key_actionBarDefaultSubmenuBackground, 0xff141414);
+        colors.put(key_dialogSearchBackground, 0xff1a1a1a);
+        colors.put(key_chat_emojiSearchBackground, 0xff1a1a1a);
+        colors.put(key_share_linkBackground, 0xff1a1a1a);
+        colors.put(key_windowBackgroundUnchecked, 0xff1a1a1a);
+        colors.put(key_inappPlayerBackground, 0xff121212);
+        colors.put(key_undo_background, 0xf2141414);
+        colors.put(key_chat_goDownButton, 0xff141414);
+        colors.put(key_chat_unreadMessagesStartBackground, 0xff121212);
+        if (isPitchBlackWallpaperEnabled()) {
+            colors.put(key_chat_wallpaper, 0xff000000);
+            colors.delete(key_chat_wallpaper_gradient_to1);
+            colors.delete(key_chat_wallpaper_gradient_to2);
+            colors.delete(key_chat_wallpaper_gradient_to3);
+            colors.put(key_chat_serviceBackground, 0xcc1f1f1f);
+            colors.put(key_chat_serviceBackgroundSelected, 0xcc2c2c2c);
+        }
+    }
+
     public static void refreshThemeColors() {
         refreshThemeColors(false, false);
     }
@@ -5923,6 +6024,7 @@ public class Theme {
         }
         applyCalculatedTableColors(currentColorsNoAccent, colors, currentTheme.isDark());
         applyCalculatedArticleCodeColors(currentColorsNoAccent, colors, currentTheme.isDark());
+        applyPitchBlack(colors);
         shouldDrawGradientIcons = gradientIcons;
         currentColors = colors;
         if (!messages) {

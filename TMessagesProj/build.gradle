@@ -117,6 +117,15 @@ dependencies {
     implementation 'org.osmdroid:osmdroid-android:6.1.20'
 }
 
+def hanakoEnvString(String name) {
+    def v = (System.getenv(name) ?: '').trim()
+    if (!v) {
+        def lp = rootProject.file('local.properties')
+        if (lp.exists()) { def p = new Properties(); lp.withInputStream { p.load(it) }; v = (p.getProperty(name) ?: '').trim() }
+    }
+    return '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
+}
+
 def getStringForConfig(String s) {
     return "\"" + s + "\""
 }
@@ -169,6 +178,9 @@ android {
         buildConfigField 'String', 'UPDATE_CHANNEL_USERNAME', getStringForConfig(UPDATE_CHANNEL_USERNAME)
         buildConfigField 'String', 'LASTFM_API_KEY', getStringForConfig(LASTFM_API_KEY)
         buildConfigField 'String', 'LASTFM_API_SECRET', getStringForConfig(LASTFM_API_SECRET)
+        buildConfigField "String", "HANAKO_TELEMETRY_ENDPOINT", hanakoEnvString('HANAKO_TELEMETRY_ENDPOINT')
+        buildConfigField "String", "HANAKO_TELEMETRY_KEY", hanakoEnvString('HANAKO_TELEMETRY_KEY')
+        buildConfigField "String", "HANAKO_VERSION", '"' + (project.findProperty('HANAKO_VERSION') ?: '') + '"'
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 

@@ -459,6 +459,22 @@ public class SharedConfig {
     private static boolean proxyListLoaded;
     public static ProxyInfo currentProxy;
 
+    public static boolean mg_disableProximitySensor = false;
+
+    public static void toggleMgDisableProximitySensor() {
+        mg_disableProximitySensor = !mg_disableProximitySensor;
+        ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE).edit()
+                .putBoolean("mg_disableProximitySensor", mg_disableProximitySensor).apply();
+    }
+
+    private static void mgSaveConfig(SharedPreferences.Editor editor) {
+        editor.putBoolean("mg_disableProximitySensor", mg_disableProximitySensor);
+    }
+
+    private static void mgLoadConfig(SharedPreferences preferences) {
+        mg_disableProximitySensor = preferences.getBoolean("mg_disableProximitySensor", false);
+    }
+
     public static void saveConfig() {
         synchronized (sync) {
             try {
@@ -477,6 +493,7 @@ public class SharedConfig {
                 editor.putBoolean("useFingerprint", useFingerprintLock);
                 editor.putBoolean("walletUseFingerprintLock", walletUseFingerprintLock);
                 editor.putBoolean("allowScreenCapture", allowScreenCapture);
+                mgSaveConfig(editor);
                 editor.putString("pushString2", pushString);
                 editor.putInt("pushType", pushType);
                 editor.putBoolean("pushStatSent", pushStatSent);
@@ -559,6 +576,7 @@ public class SharedConfig {
             useFingerprintLock = preferences.getBoolean("useFingerprint", true);
             walletUseFingerprintLock = preferences.getBoolean("walletUseFingerprintLock", true);
             allowScreenCapture = preferences.getBoolean("allowScreenCapture", false);
+            mgLoadConfig(preferences);
             lastLocalId = preferences.getInt("lastLocalId", -210000);
             pushString = preferences.getString("pushString2", "");
             pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_FIREBASE);

@@ -532,6 +532,9 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             if (info.length() == 0) {
                 info.append(LocaleController.getString(R.string.FilterNoChats));
             }
+            if (it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
+                info.append(" · ").append(LocaleController.getString(R.string.HanakoLocalTag));
+            }
 
             String name = filter.name;
             if (filter.isDefault()) {
@@ -676,13 +679,11 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             }
             filtersSectionEnd = items.size();
 
-            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd - 1 + (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get() ? 1 : 0)));
+            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd));
         } else {
             filtersSectionStart = filtersSectionEnd = -1;
         }
-        if (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get()) {
-            items.add(ItemInner.asButton(LocaleController.getString(R.string.CreateNewFilter)));
-        }
+        items.add(ItemInner.asButton(LocaleController.getString(R.string.CreateNewFilter)));
         items.add(ItemInner.asShadow(null));
         folderTagsPosition = items.size();
         showTagsRow = items.size();
@@ -846,13 +847,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
     }
 
     public void createFolder(INavigationLayout navigationLayout) {
-        final int count = getMessagesController().getDialogFilters().size();
-        if (
-            count - 1 >= getMessagesController().config.dialogFiltersLimitDefault.get() && !getUserConfig().isPremium() ||
-            count >= getMessagesController().config.dialogFiltersLimitPremium.get()
-        ) {
-            showDialog(new LimitReachedBottomSheet(this, getContext(), LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
-        } else if (navigationLayout != null) {
+        if (navigationLayout != null) {
             navigationLayout.presentFragment(new FilterCreateActivity());
         }
     }
@@ -1031,6 +1026,23 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                                 presentFragment(new FilterCreateActivity(filter));
                             }
                         });
+                        if (!filter.isChatlist()) {
+                            final boolean isLocal = it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter);
+                            if (!isLocal || !it.belloworld.mercurygram.folders.MgFolders.serverFull(getAccountInstance())) {
+                                options.add(R.drawable.msg_folders, LocaleController.getString(isLocal ? R.string.HnkFolderMoveToServer : R.string.HnkFolderMoveToLocal), () -> {
+                                    it.belloworld.mercurygram.folders.MgFolders.move(getAccountInstance(), filter, !isLocal);
+                                    if (isLocal) {
+                                        FilterCreateActivity.saveFilterToServer(
+                                                filter, filter.flags, filter.name, filter.entities,
+                                                filter.title_noanimate, filter.color, filter.alwaysShow, filter.neverShow,
+                                                filter.pinnedDialogs, false, false, false, true, false,
+                                                getAccountInstance(), null, () -> updateRows(true));
+                                    } else {
+                                        updateRows(true);
+                                    }
+                                });
+                            }
+                        }
                         options.add(R.drawable.msg_delete, LocaleController.getString(R.string.FilterDeleteItem), true, () -> {
                             if (filter.isChatlist()) {
                                 FolderBottomSheet.showForDeletion(FiltersSetupActivity.this, filter.id, success -> {
@@ -1063,6 +1075,10 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                                     }
                                     getMessagesController().removeFilter(filter);
                                     getMessagesStorage().deleteDialogFilter(filter);
+                                    if (!it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
+                                        it.belloworld.mercurygram.folders.MgFolders.maybePromoteOldestLocal(getAccountInstance());
+                                    }
+                                    updateRows(true);
                                 }));
                             });
                             AlertDialog alertDialog = builder.create();

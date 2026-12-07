@@ -4714,6 +4714,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 }
                 if (f == null) {
                     f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
+                    if (!f.exists()) {
+                        File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(currentMessageObject);
+                        if (cached != null) {
+                            f = cached;
+                        }
+                    }
                 }
             } else if (currentFileLocationVideo != null) {
                 f = FileLoader.getInstance(currentAccount).getPathToAttach(getFileLocation(currentFileLocationVideo), getFileLocationExt(currentFileLocationVideo), avatarsDialogId != 0 || isEvent);
@@ -5236,6 +5242,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 }
                             } else {
                                 f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
+                                if (!f.exists()) {
+                                    File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(currentMessageObject);
+                                    if (cached != null) {
+                                        f = cached;
+                                    }
+                                }
                             }
                             isVideo = currentMessageObject.isVideo();
                         } else if (currentFileLocationVideo != null) {
@@ -5313,6 +5325,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                         f = FileLoader.getInstance(currentAccount).getPathToAttach(fileLocation, true);
                                     } else {
                                         f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner);
+                                        if (!f.exists()) {
+                                            File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(currentMessageObject);
+                                            if (cached != null) {
+                                                f = cached;
+                                            }
+                                        }
                                     }
                                     boolean isThisVideo = currentMessageObject.isVideo();
                                     final boolean isThisLivePhoto = currentMessageObject.isLivePhoto();
@@ -5361,6 +5379,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                             f = FileLoader.getInstance(currentAccount).getPathToAttach(getFileLocation(currentIndex, null), true);
                                         } else {
                                             f = FileLoader.getInstance(currentAccount).getPathToMessage(msg.messageOwner);
+                                            if (!f.exists()) {
+                                                File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(msg);
+                                                if (cached != null) {
+                                                    f = cached;
+                                                }
+                                            }
                                         }
                                         boolean isThisVideo = msg.isVideo();
                                         final boolean isThisLivePhoto = msg.isLivePhoto();
@@ -15238,6 +15262,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 // [classic] #123: hide the independent video seek control for non-video media.
                 setVideoPlayerControlVisible(false, animated);
             }
+            final boolean isDeletedBrowser = it.belloworld.mercurygram.PlusDeletedMedia.isBrowserObject(newMessageObject);
             if (isInvoice) {
                 setItemVisible(masksItem, false, animated);
                 setItemVisible(editItem, false, animated);
@@ -15254,7 +15279,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     captionTranslated = false;
                     captionDetectedLanguage = null;
                 }
-                if (translateController.isContextTranslateEnabled()) {
+                if (translateController.isContextTranslateEnabled() && !isDeletedBrowser) {
                     final MessageObject messageObject = newMessageObject;
                     translateController.detectPhotoLanguage(messageObject, lng -> {
                         if (index != switchingToIndex) {
@@ -15275,7 +15300,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                     });
                 }
-                if (translateController.isContextTranslateEnabled() && translateController.canTranslatePhoto(newMessageObject, captionDetectedLanguage)) {
+                if (translateController.isContextTranslateEnabled() && !isDeletedBrowser && translateController.canTranslatePhoto(newMessageObject, captionDetectedLanguage)) {
                     if (captionTranslated) {
                         menuItem.showSubItem(gallery_menu_hide_translation);
                         menuItem.hideSubItem(gallery_menu_translate);
@@ -15288,16 +15313,16 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     menuItem.hideSubItem(gallery_menu_hide_translation);
                 }
                 allowShare = !noforwards;
-                if (newMessageObject.isNewGif() && allowShare && !DialogObject.isEncryptedDialog(newMessageObject.getDialogId())) {
+                if (newMessageObject.isNewGif() && allowShare && !isDeletedBrowser && !DialogObject.isEncryptedDialog(newMessageObject.getDialogId())) {
                     menuItem.showSubItem(gallery_menu_savegif);
                 }
-                if (newMessageObject.canDeleteMessage(parentChatActivity != null && parentChatActivity.isInScheduleMode(), null) && slideshowMessageId == 0) {
+                if (newMessageObject.canDeleteMessage(parentChatActivity != null && parentChatActivity.isInScheduleMode(), null) && slideshowMessageId == 0 && !isDeletedBrowser) {
                     menuItem.showSubItem(gallery_menu_delete);
                 } else {
                     menuItem.hideSubItem(gallery_menu_delete);
                 }
                 menuItem.checkHideMenuItem();
-                boolean canPaint = !isLivePhoto && (newMessageObject.getDocument() == null || newMessageObject.canPreviewDocument() || newMessageObject.getMimeType().startsWith("video/")) && !(isEmbedVideo || newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 || noforwards) && canSendMediaToParentChatActivity() && !opennedFromMedia;
+                boolean canPaint = !isDeletedBrowser && !isLivePhoto && (newMessageObject.getDocument() == null || newMessageObject.canPreviewDocument() || newMessageObject.getMimeType().startsWith("video/")) && !(isEmbedVideo || newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 || noforwards) && canSendMediaToParentChatActivity() && !opennedFromMedia;
                 if (isEmbedVideo) {
                     menuItem.showSubItem(gallery_menu_openin);
                     setItemVisible(editItem, false, false);

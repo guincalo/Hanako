@@ -260,6 +260,11 @@ public class TopicsController extends BaseController {
         ArrayList<TLRPC.TL_forumTopic> topics = topicsByChatId.get(chatId);
         ArrayList<TLRPC.TL_forumTopic> topicsToReload = null;
         ArrayList<Long> deletedTopics = null;
+        if (!fromCache && newTopics != null) {
+            for (int i = 0; i < newTopics.size(); i++) {
+                it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, -chatId, newTopics.get(i));
+            }
+        }
         LongSparseArray<TLRPC.TL_forumTopic> topicsMap = topicsMapByChatId.get(chatId);
 
         if (topics == null) {

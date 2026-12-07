@@ -747,7 +747,9 @@ public class ProfileActivity2 extends BaseFragment implements
         if (user != null) {
             title.setText(UserObject.getUserName(user));
             if (self) {
-                subtitle.setText(getString(R.string.Online));
+                subtitle.setText(it.belloworld.mercurygram.PlusGhost.isEnabled(currentAccount)
+                        ? it.belloworld.mercurygram.PlusGhost.selfStatus(currentAccount, isOnline)
+                        : getString(R.string.Online));
             } else if (dialogId == UserObject.VERIFY) {
                 subtitle.setText(getString(R.string.VerifyCodesNotifications));
             } else if (dialogId == 333000 || user.id == 777000 || user.id == 42777) {
@@ -761,7 +763,9 @@ public class ProfileActivity2 extends BaseFragment implements
                     subtitle.setText(getString(R.string.Bot));
                 }
             } else {
-                subtitle.setText(LocaleController.formatUserStatus(currentAccount, user, isOnline, null));
+                String statusStr = LocaleController.formatUserStatus(currentAccount, user, isOnline, null);
+                String hint = it.belloworld.mercurygram.HnkLastSeen.savedLastSeenSuffix(currentAccount, user);
+                subtitle.setText(android.text.TextUtils.isEmpty(hint) ? statusStr : statusStr + " · " + hint);
             }
         } else if (chat != null) {
             title.setText(chat.title);

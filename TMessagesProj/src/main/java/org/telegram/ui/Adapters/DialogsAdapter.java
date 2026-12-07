@@ -1201,6 +1201,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             int oldNum = fromDialog.pinnedNum;
             fromDialog.pinnedNum = toDialog.pinnedNum;
             toDialog.pinnedNum = oldNum;
+            it.belloworld.mercurygram.MgPins.swap(currentAccount, fromDialog, toDialog);
         }
         Collections.swap(dialogs, fromIndex, toIndex);
         updateList(null);

@@ -648,6 +648,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int devicesSectionRow;
     private int forkHeaderRow;
     private int forkRow;
+    private int hanakoRow;
     private int forkSectionCell;
     private int helpHeaderRow;
     private int questionRow;
@@ -4250,6 +4251,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == idRow) {
                 final long idValueToCopy = (dialogId != 0) ? dialogId : (userId != 0) ? userId : chatId;
                 if (idValueToCopy != 0) {
+                    if (it.belloworld.mercurygram.PlusProfileInfo.showIdMenu(ProfileActivity.this, currentAccount, userId, chatId, idValueToCopy)) {
+                        return;
+                    }
                     try {
                         android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
                         android.content.ClipData clip = android.content.ClipData.newPlainText("label", idValueToCopy + "");
@@ -4446,6 +4450,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new SessionsActivity(0));
             } else if (position == forkRow) {
                 presentFragment(new ForkSettingsActivity());
+            } else if (position == hanakoRow) {
+                presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity());
             } else if (position == questionRow) {
                 showDialog(AlertsCreator.createSupportAlert(ProfileActivity.this, resourcesProvider));
             } else if (position == faqRow) {
@@ -10621,6 +10627,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         devicesSectionRow = -1;
         forkHeaderRow = -1;
         forkRow = -1;
+        hanakoRow = -1;
         forkSectionCell = -1;
         helpHeaderRow = -1;
         questionRow = -1;
@@ -10804,6 +10811,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 devicesSectionRow = rowCount++;
                 forkHeaderRow = rowCount++;
                 forkRow = rowCount++;
+                hanakoRow = rowCount++;
                 forkSectionCell = rowCount++;
                 if (!getMessagesController().premiumFeaturesBlocked()) {
                     premiumRow = rowCount++;
@@ -11534,7 +11542,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (userInfo != null && userInfo.stars_rating != null && userInfo.stars_rating.stars < 0) {
                         newString2 = getString(R.string.StarRatingLevelNegative).toLowerCase(Locale.ROOT);
                     } else {
-                        newString2 = LocaleController.getString(R.string.Online);
+                        String ghostSelf = it.belloworld.mercurygram.PlusGhost.selfStatus(currentAccount, isOnline);
+                        newString2 = ghostSelf != null ? ghostSelf : LocaleController.getString(R.string.Online);
                     }
                 }
             } else if (user.id == UserObject.VERIFY) {
@@ -11552,6 +11561,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else {
                 isOnline[0] = false;
                 newString2 = LocaleController.formatUserStatus(currentAccount, user, isOnline, shortStatus ? new boolean[1] : null);
+                String hintSuffix = it.belloworld.mercurygram.HnkLastSeen.savedLastSeenSuffix(currentAccount, user);
+                if (!TextUtils.isEmpty(hintSuffix)) {
+                    newString2 = newString2 + " · " + hintSuffix;
+                }
                 hiddenStatusButton = user != null && !isOnline[0] && !getUserConfig().isPremium() && user.status != null && (user.status instanceof TLRPC.TL_userStatusRecently || user.status instanceof TLRPC.TL_userStatusLastMonth || user.status instanceof TLRPC.TL_userStatusLastWeek) && user.status.by_me;
                 if (onlineTextView[1] != null && !mediaHeaderVisible) {
                     int key = isOnline[0] && peerColor == null ? Theme.key_profile_status : Theme.key_avatar_subtitleInProfileBlue;
@@ -11609,6 +11622,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         getMessagesController().reloadUser(getDialogId());
                     }, resourcesProvider);
                 } : null);
+                if (user.id == getUserConfig().getClientUserId() && !hiddenStatusButton) {
+                    it.belloworld.mercurygram.PlusGhost.applySelfGhostIcon(this, onlineTextView[a], currentAccount, getThemedColor(Theme.key_avatar_subtitleInProfileBlue));
+                }
                 Drawable leftIcon = currentEncryptedChat != null ? getLockIconDrawable() : null;
                 boolean rightIconIsPremium = false, rightIconIsStatus = false;
                 nameTextView[a].setRightDrawableOutside(a == 0);
@@ -13680,7 +13696,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == idRow) {
                         final long idValueToShow = (dialogId != 0) ? dialogId : (userId != 0) ? userId : chatId;
                         if (idValueToShow != 0) {
-                            detailCell.setTextAndValue(idValueToShow + "", "ID", false);
+                            detailCell.setTextAndValue(
+                                    it.belloworld.mercurygram.PlusProfileInfo.idRowText(currentAccount, userId, chatId, idValueToShow),
+                                    it.belloworld.mercurygram.PlusProfileInfo.idRowSubtitle(currentAccount, userId, chatId),
+                                    false
+                            );
                         }
                     } else if (position == usernameRow) {
                         String username = null;
@@ -14001,6 +14021,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         textCell.setTextAndIcon(LocaleController.getString(R.string.Devices), R.drawable.msg2_devices, true);
                     } else if (position == forkRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, true);
+                    } else if (position == hanakoRow) {
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, false);
                     } else if (position == setAvatarRow) {
                         cellCameraDrawable.setCustomEndFrame(86);
                         cellCameraDrawable.setCurrentFrame(85, false);
@@ -14452,7 +14474,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             if (notificationRow != -1) {
                 int position = holder.getAdapterPosition();
-                return position == notificationRow || position == numberRow || position == privacyRow || position == forkRow ||
+                return position == notificationRow || position == numberRow || position == privacyRow || position == forkRow || position == hanakoRow ||
                         position == languageRow || position == setUsernameRow || position == bioRow ||
                         position == versionRow || position == dataRow || position == chatRow ||
                         position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
@@ -14500,7 +14522,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     position == subscribersRow || position == subscribersRequestsRow || position == administratorsRow || position == settingsRow || position == blockedUsersRow ||
                     position == addMemberRow || position == joinRow || position == unblockRow ||
                     position == sendMessageRow || position == notificationRow || position == privacyRow ||
-                    position == languageRow || position == forkRow || position == dataRow || position == chatRow ||
+                    position == languageRow || position == forkRow || position == hanakoRow || position == dataRow || position == chatRow ||
                     position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
                     position == faqRow || position == policyRow || position == sendLogsRow || position == sendLastLogsRow ||
                     position == clearLogsRow || position == switchBackendRow || position == setAvatarRow || position == addToGroupButtonRow ||
@@ -15050,6 +15072,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(1055, getString(R.string.ExportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_EXPORT_SETTINGS))),
                     new SearchResult(1056, getString(R.string.ImportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_IMPORT_SETTINGS))),
                     new SearchResult(1057, getString(R.string.ShowBottomTabs), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_SHOW_BOTTOM_TABS))), // [classic] #61
+                    new SearchResult(2000, getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity())),
+                    new SearchResult(2001, getString(R.string.PlusGhostMode), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_GHOST)),
+                    new SearchResult(2002, getString(R.string.HanakoDeletedHistory), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_DELETED)),
+                    new SearchResult(2003, getString(R.string.HanakoPagePrivacy), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_PRIVACY)),
+                    new SearchResult(2004, getString(R.string.HanakoPageAppearance), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
+                    new SearchResult(2005, getString(R.string.HanakoBackupTitle), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoBackupActivity())),
+                    new SearchResult(2006, getString(R.string.HanakoTelemetryTitle), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoTelemetryActivity())),
             };
         }
 

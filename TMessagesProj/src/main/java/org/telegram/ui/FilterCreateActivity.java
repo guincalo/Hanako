@@ -200,10 +200,8 @@ public class FilterCreateActivity extends BaseFragment {
         filter = dialogFilter;
         if (filter == null) {
             filter = new MessagesController.DialogFilter();
-            filter.id = 2;
-            while (getMessagesController().dialogFiltersById.get(filter.id) != null) {
-                filter.id++;
-            }
+            final boolean local = it.belloworld.mercurygram.folders.MgFolders.serverFull(getAccountInstance());
+            filter.id = it.belloworld.mercurygram.folders.MgFolders.newId(getMessagesController(), local);
             filter.name = "";
             filter.color = (int) (Math.random() * 8);
             creatingNew = true;
@@ -853,6 +851,9 @@ public class FilterCreateActivity extends BaseFragment {
                     }
                     getMessagesController().removeFilter(filter);
                     getMessagesStorage().deleteDialogFilter(filter);
+                    if (!it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
+                        it.belloworld.mercurygram.folders.MgFolders.maybePromoteOldestLocal(getAccountInstance());
+                    }
                     finishFragment();
                 }));
             });
@@ -1124,27 +1125,46 @@ public class FilterCreateActivity extends BaseFragment {
         filter.alwaysShow = newAlwaysShow;
         filter.title_noanimate = newFilterNoanimate;
         if (creatingNew) {
-            fragment.getMessagesController().addFilter(filter, atBegin);
+            accountInstance.getMessagesController().addFilter(filter, atBegin);
+            if (it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
+                it.belloworld.mercurygram.folders.MgFolders.ensureDefaultFilter(accountInstance);
+                it.belloworld.mercurygram.HanakoTelemetry.count(it.belloworld.mercurygram.HanakoTelemetry.LOCAL_FOLDER);
+                AndroidUtilities.runOnUIThread(() -> android.widget.Toast.makeText(
+                        ApplicationLoader.applicationContext,
+                        LocaleController.getString(R.string.HnkLocalFolderCreatedToast),
+                        android.widget.Toast.LENGTH_SHORT).show());
+            }
         } else {
-            fragment.getMessagesController().onFilterUpdate(filter);
+            accountInstance.getMessagesController().onFilterUpdate(filter);
         }
-        fragment.getMessagesStorage().saveDialogFilter(filter, atBegin, true);
-        fragment.getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
+        accountInstance.getMessagesStorage().saveDialogFilter(filter, atBegin, true);
+        accountInstance.getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
         if (atBegin) {
             TLRPC.TL_messages_updateDialogFiltersOrder req = new TLRPC.TL_messages_updateDialogFiltersOrder();
-            ArrayList<MessagesController.DialogFilter> filters = fragment.getMessagesController().getDialogFilters();
+            ArrayList<MessagesController.DialogFilter> filters = accountInstance.getMessagesController().getDialogFilters();
             for (int a = 0, N = filters.size(); a < N; a++) {
                 req.order.add(filters.get(a).id);
             }
-            fragment.getConnectionsManager().sendRequest(req, null);
+            accountInstance.getConnectionsManager().sendRequest(req, null);
         }
         if (onFinish != null) {
             onFinish.run();
         }
     }
 
+    private static void processAddFilter(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, BaseFragment fragment, Runnable onFinish) {
+        processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment.getAccountInstance(), onFinish);
+    }
+
     public static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, BaseFragment fragment, Runnable onFinish) {
         if (fragment == null || fragment.getParentActivity() == null) {
+            return;
+        }
+        saveFilterToServer(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, newPinned, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, progress, fragment.getAccountInstance(), fragment, onFinish);
+    }
+
+    public static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, AccountInstance accountInstance, BaseFragment fragment, Runnable onFinish) {
+        if (accountInstance == null || (progress && (fragment == null || fragment.getParentActivity() == null))) {
             return;
         }
         AlertDialog progressDialog;
@@ -1186,7 +1206,7 @@ public class FilterCreateActivity extends BaseFragment {
             req.filter.flags |= FolderIcons.FLAG_EMOTICON;
             req.filter.emoticon = filter.emoticon;
         }
-        MessagesController messagesController = fragment.getMessagesController();
+        MessagesController messagesController = accountInstance.getMessagesController();
         ArrayList<Long> pinArray = new ArrayList<>();
         if (newPinned.size() != 0) {
             for (int a = 0, N = newPinned.size(); a < N; a++) {
@@ -1252,7 +1272,7 @@ public class FilterCreateActivity extends BaseFragment {
                 }
             }
         }
-        fragment.getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+        accountInstance.getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (progress) {
                 try {
                     if (progressDialog != null) {
@@ -1261,13 +1281,13 @@ public class FilterCreateActivity extends BaseFragment {
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
-                processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, onFinish);
+                processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, accountInstance, onFinish);
             } else if (onFinish != null) {
                 onFinish.run();
             }
         }));
         if (!progress) {
-            processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, null);
+            processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, accountInstance, null);
         }
     }
 

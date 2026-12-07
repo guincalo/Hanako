@@ -105,4 +105,7 @@
 # Osmdroid
 -dontwarn org.osmdroid.**
 
+-keep class it.belloworld.mercurygram.** { *; }
+-keep class it.belloworld.hanako.** { *; }
+-keepclassmembernames,allowoptimization class org.telegram.ui.** { <fields>; }
 -dontwarn java.lang.invoke.StringConcatFactory

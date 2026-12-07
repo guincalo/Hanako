@@ -15779,6 +15779,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+        if (currentMessageObject.mgDeletedGhost) {
+            timeString = LocaleController.getString(R.string.HanakoDeletedTimePrefix) + " · " + timeString;
+        }
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }
@@ -17645,7 +17648,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
 
-        final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+        final int ghostAlpha = (currentMessageObject != null && currentMessageObject.mgDeletedGhost) ? 165 : 255;
+        final int sponosoredAlpha = (int) (ghostAlpha * (1f - isSponsoredMessageHidden.getFloatValue()));
         if (sponosoredAlpha == 0) {
             return;
         }
@@ -19225,7 +19229,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 return;
             }
 
-            final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+            final int ghostAlpha = (currentMessageObject != null && currentMessageObject.mgDeletedGhost) ? 165 : 255;
+        final int sponosoredAlpha = (int) (ghostAlpha * (1f - isSponsoredMessageHidden.getFloatValue()));
             int restoreToSponosoredAlpha = -1;
             if (sponosoredAlpha != 255) {
                 restoreToSponosoredAlpha = canvas.saveLayerAlpha(sideStartX, sideStartY, sideStartX + dp(32), sideStartY + dp(64), sponosoredAlpha);

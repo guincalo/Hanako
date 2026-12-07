@@ -1,17 +1,18 @@
-# Forkgram Classic
+# Hanako
 
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="80">](https://f-droid.org/packages/org.forkgram.classic/)
+A cozy Android fork of [Forkgram Classic](https://github.com/forkgram/TelegramAndroid) (`13.3.5`) with a few vibecoded patches taped neatly on top.
 
-A fork of Telegram for Android that preserves the **classic interface** — the calm, flat, readable look from before the "Liquid Glass" era.
+Upstream Forkgram keeps Telegram's classic pre-Liquid Glass interface. Hanako keeps that intact and adds the comfort features I kept wanting anyway, tucked under a separate **Hanako** button in settings so you can always tell what came from Forkgram and what was patched in here.
 
-As mainstream messengers drift toward translucent, glassy and ever-more-animated UIs, Forkgram Classic freezes the familiar Telegram design in place and keeps it that way.
+## What's inside
 
-It is based on [Forkgram](https://github.com/Forkgram/TelegramAndroid) and inherits its quality-of-life tweaks.
+- Ghost mode that lets you lurk (hiding online state, read receipts, typing, and story views) with a quick header toggle, per-chat exceptions, and a short "okay, read this chat" timer.
+- Inline anti-delete and edit history, plus an offline reader and exporter for chats that got deleted or banned, so someone pulling the rug doesn't wipe your copy.
+- Local pins and local folders that ignore Telegram's server caps (auto-promoting when a server slot opens up), plus cross-account forwarding and bulk deletes past 100 messages.
+- Guardrails for clumsy thumbs, including send prompts before voice notes, round videos, GIFs, stickers, and accidental calls, story tap confirmation, and regex/per-user message filters.
+- Built-in Rin (dark crimson) and Hanako (warm pastel) themes with an OLED pitch-black toggle, slim message screenshots, profile DC and rough registration estimates, and passive last-seen hints.
+- Encrypted multi-account session backup and restore (including from the login screen) and opt-in self-hosted telemetry with a feedback note box.
 
-## Privacy
+## Source and building
 
-Forkgram Classic adds no telemetry, no analytics, no crash-reporting, and no third-party network endpoints on top of upstream Telegram for Android. All traffic goes only to Telegram's official servers.
-
-## Building
-
-See [BUILDING.md](BUILDING.md).
+Hanako removes Play Services in the `afatFd` CI build and stays under the upstream GPLv2 license. See [BUILDING.md](BUILDING.md) if you want to compile it yourself.
