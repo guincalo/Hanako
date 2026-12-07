@@ -1,6 +1,11 @@
 name: Hanako 2.05 compile check
 
 on:
+  push:
+    branches: [hanako-2.05]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
