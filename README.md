@@ -1,18 +1,14 @@
 # Hanako
 
-A cozy Android fork of [Forkgram Classic](https://github.com/forkgram/TelegramAndroid) (`13.3.5`) with a few vibecoded patches taped neatly on top.
+a fork of [forkgram classic](https://github.com/forkgram/forkgram-classic) (13.3.5) with a few vibecoded patches on top.
 
-Upstream Forkgram keeps Telegram's classic pre-Liquid Glass interface. Hanako keeps that intact and adds the comfort features I kept wanting anyway, tucked under a separate **Hanako** button in settings so you can always tell what came from Forkgram and what was patched in here.
+nothing super serious here and updates will probably be rare. she mostly exists so i can keep the classic UI, lurk without leaking reads or typing, and save whatever you panic-deleted before you grew a spine. don't go crying to upstream if a patch misbehaves.
 
-## What's inside
+what she adds (all under **Settings -> Hanako** so forkgram stays separate):
 
-- Ghost mode that lets you lurk (hiding online state, read receipts, typing, and story views) with a quick header toggle, per-chat exceptions, and a short "okay, read this chat" timer.
-- Inline anti-delete and edit history, plus an offline reader and exporter for chats that got deleted or banned, so someone pulling the rug doesn't wipe your copy.
-- Local pins and local folders that ignore Telegram's server caps (auto-promoting when a server slot opens up), plus cross-account forwarding and bulk deletes past 100 messages.
-- Guardrails for clumsy thumbs, including send prompts before voice notes, round videos, GIFs, stickers, and accidental calls, story tap confirmation, and regex/per-user message filters.
-- Built-in Rin (dark crimson) and Hanako (warm pastel) themes with an OLED pitch-black toggle, slim message screenshots, profile DC and rough registration estimates, and passive last-seen hints.
-- Encrypted multi-account session backup and restore (including from the login screen) and opt-in self-hosted telemetry with a feedback note box.
+- ghost mode with quick toggle, read timer, and per-chat exceptions
+- inline anti-delete, edit history, saved media, and offline copies of deleted or banned chats
+- rin and hanako themes, plus a pitch-black OLED switch
+- nag prompts so you don't fat-finger voice notes, stickers, or calls, local pins and folders past Telegram's cap, filters, session backup, and opt-in telemetry with a feedback note box
 
-## Source and building
-
-Hanako removes Play Services in the `afatFd` CI build and stays under the upstream GPLv2 license. See [BUILDING.md](BUILDING.md) if you want to compile it yourself.
+GPLv2, Google Play stripped in CI. read [BUILDING.md](BUILDING.md) if you feel like building Telegram for Android yourself.
