@@ -246,7 +246,7 @@ android {
 //
     }
 
-    defaultConfig.versionCode = Integer.parseInt(Utils['getVersionCode']()) * 100 + 1
+    defaultConfig.versionCode = Integer.parseInt(Utils['getVersionCode']()) * 100 + 2
 
     defaultConfig {
         minSdk 23

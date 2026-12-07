@@ -421,6 +421,9 @@ void ConnectionsManager::loadConfig() {
             if (version >= 4) {
                 lastInitSystemLangcode = buffer->readString(nullptr);
             }
+            if (version >= 6) {
+                (void) buffer->readInt32(nullptr);
+            }
             if (buffer->readBool(nullptr)) {
                 currentDatacenterId = buffer->readUint32(nullptr);
                 timeDifference = buffer->readInt32(nullptr);
@@ -493,6 +496,7 @@ void ConnectionsManager::saveConfigInternal(NativeByteBuffer *buffer) {
     buffer->writeBool(testBackend);
     buffer->writeBool(clientBlocked);
     buffer->writeString(lastInitSystemLangcode);
+    buffer->writeInt32(0);
     Datacenter *currentDatacenter = getDatacenterWithId(currentDatacenterId);
     buffer->writeBool(currentDatacenter != nullptr);
     if (currentDatacenter != nullptr) {

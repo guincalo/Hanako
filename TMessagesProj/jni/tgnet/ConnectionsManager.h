@@ -195,7 +195,7 @@ private:
     void checkProxyInternal(ProxyCheckInfo *proxyCheckInfo);
 
     int32_t instanceNum = 0;
-    uint32_t configVersion = 5;
+    uint32_t configVersion = 6;
     Config *config = nullptr;
 
     std::list<EventObject *> events;
