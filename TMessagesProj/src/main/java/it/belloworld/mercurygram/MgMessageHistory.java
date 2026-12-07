@@ -3,8 +3,10 @@ package it.belloworld.mercurygram;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.os.SystemClock;
 import android.util.LongSparseArray;
 import android.util.SparseArray;
+import android.util.SparseLongArray;
 
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.messenger.ApplicationLoader;
@@ -221,36 +223,56 @@ public class MgMessageHistory {
         archive(account, dialogId, mids, true, null);
     }
 
-    // Mids the server reported deleted that the storage read has not been consumed for
-    // by an open chat yet, keyed like processUpdateArray keys them (0 = any non-channel
-    // dialog, -channel_id for a channel). Only these become ghosts in an open chat:
-    // a delete the user made locally is not persisted, so it must not ghost either.
-    private final LongSparseArray<HashSet<Integer>> remotePending = new LongSparseArray<>();
+    // Keeps remote deleted mids briefly per (account, dialogKey) so multiple open ChatActivity fragments
+    // (chat + topic/preview/parent) see the same server delete without racing to consume it.
+    private static final long REMOTE_TTL_MS = 10_000L;
+    private final LongSparseArray<SparseLongArray> remotePending = new LongSparseArray<>();
 
     public void markRemote(long dialogId, Collection<Integer> mids) {
+        if (mids == null || mids.isEmpty()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
         synchronized (remotePending) {
-            // Unbounded for chats that are never opened, so reset once it grows past 256 dialogs.
             if (remotePending.size() > 256) {
                 remotePending.clear();
             }
-            HashSet<Integer> set = remotePending.get(dialogId);
-            if (set == null) {
-                set = new HashSet<>();
-                remotePending.put(dialogId, set);
+            SparseLongArray map = remotePending.get(dialogId);
+            if (map == null) {
+                map = new SparseLongArray();
+                remotePending.put(dialogId, map);
+            } else {
+                for (int i = map.size() - 1; i >= 0; i--) {
+                    if (now - map.valueAt(i) > REMOTE_TTL_MS) {
+                        map.removeAt(i);
+                    }
+                }
             }
-            set.addAll(mids);
+            for (Integer mid : mids) {
+                if (mid != null && mid > 0) {
+                    map.put(mid, now);
+                }
+            }
         }
     }
 
-    /** Removes and returns the server-deleted mids pending for this key (see {@link #markRemote}). */
+    /** Returns live server-deleted mids for this key within the active window (non-destructive across observers). */
     public Set<Integer> takeRemote(long dialogId) {
+        long now = SystemClock.elapsedRealtime();
         synchronized (remotePending) {
-            HashSet<Integer> set = remotePending.get(dialogId);
-            if (set == null) {
+            SparseLongArray map = remotePending.get(dialogId);
+            if (map == null || map.size() == 0) {
                 return Collections.emptySet();
             }
-            remotePending.remove(dialogId);
-            return set;
+            HashSet<Integer> out = new HashSet<>(map.size());
+            for (int i = map.size() - 1; i >= 0; i--) {
+                if (now - map.valueAt(i) > REMOTE_TTL_MS) {
+                    map.removeAt(i);
+                } else {
+                    out.add(map.keyAt(i));
+                }
+            }
+            return out;
         }
     }
 
@@ -336,7 +358,7 @@ public class MgMessageHistory {
                     long uid = cursor.longValue(0);
                     byte[] bytes = cursor.byteArrayValue(1);
                     TLRPC.Message message = deserialize(bytes);
-                    if (message == null || isExcluded(account, uid, message)
+                    if (message == null || message.id <= 0 || isExcluded(account, uid, message)
                             || !MgDeletedRetention.shouldSave(account, uid)) { // hanako: retention "Don't save"
                         continue;
                     }
@@ -487,7 +509,9 @@ public class MgMessageHistory {
      * to bring the cell back is to rebuild a {@code MessageObject} from this blob.
      */
     public List<Entry> getDeletedEntries(int account, long dialogId) {
-        return loadEntries(account, dialogId, true, false);
+        List<Entry> out = loadEntries(account, dialogId, true, false);
+        out.sort((a, b) -> Integer.compare(b.mid, a.mid));
+        return out;
     }
 
     private List<Entry> loadEntries(int account, long dialogId, boolean includeDeleted, boolean includeEdited) {
@@ -1156,7 +1180,8 @@ public class MgMessageHistory {
      * topics render deleted bubbles on frame 1 with zero flicker.
      */
     public void mergeIntoLoadedMessages(int account, long dialogId, long threadMessageId,
-                                        int mode, int loadType, int offsetDate, int maxId, boolean isEnd,
+                                        int mode, int loadType, int offsetDate, int maxId, int count, int unreadCount,
+                                        boolean isCache, boolean isEnd,
                                         TLRPC.messages_Messages res, androidx.collection.LongSparseArray<TLRPC.User> usersDict,
                                         androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict, MessagesStorage storage) {
         if (mode != 0 || res == null || !PlusUtil.validAccount(account)
@@ -1169,27 +1194,67 @@ public class MgMessageHistory {
             return;
         }
         final int origSize = res.messages.size();
-        int winMinDate;
-        int winMaxDate;
-        if (origSize == 0) {
-            winMinDate = Integer.MIN_VALUE;
-            winMaxDate = (maxId > 0 && loadType == 0) ? Integer.MAX_VALUE : Integer.MAX_VALUE;
-        } else {
-            winMinDate = (isEnd || origSize < 15) ? Integer.MIN_VALUE : res.messages.get(origSize - 1).date;
-            winMaxDate = (loadType == 1 || (offsetDate == 0 && maxId == 0)) ? Integer.MAX_VALUE : res.messages.get(0).date;
-        }
+        int pageMinPosId = Integer.MAX_VALUE;
+        int pageMaxPosId = 0;
         HashSet<Integer> present = new HashSet<>(origSize);
         for (int i = 0; i < origSize; i++) {
             TLRPC.Message m = res.messages.get(i);
             if (m != null) {
                 present.add(m.id);
+                if (m.id > 0) {
+                    if (m.id < pageMinPosId) pageMinPosId = m.id;
+                    if (m.id > pageMaxPosId) pageMaxPosId = m.id;
+                }
             }
+        }
+        final int lowerExclusive;
+        final int upperExclusive;
+        final boolean startReached = isEnd || (!isCache && (loadType == 0 || loadType == 2) && origSize < count);
+        if (origSize == 0) {
+            if (loadType == 0) {
+                lowerExclusive = 0;
+                upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;
+            } else if (loadType == 1) {
+                lowerExclusive = Math.max(0, maxId);
+                upperExclusive = Integer.MAX_VALUE;
+            } else if (loadType == 2) {
+                lowerExclusive = 0;
+                upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;
+            } else {
+                return;
+            }
+        } else if (loadType == 1) {
+            lowerExclusive = Math.max(0, maxId);
+            boolean bottomReached = !isCache && origSize < count;
+            upperExclusive = bottomReached ? Integer.MAX_VALUE : (pageMaxPosId > 0 ? pageMaxPosId : 0);
+        } else if (loadType == 2) {
+            boolean unreadCapped = maxId > 0 || (unreadCount > 0 && count > 0 && unreadCount >= count);
+            upperExclusive = unreadCapped ? (pageMaxPosId > 0 ? pageMaxPosId : 0) : Integer.MAX_VALUE;
+            lowerExclusive = startReached ? 0 : (pageMinPosId < Integer.MAX_VALUE ? pageMinPosId : 0);
+        } else if (loadType == 3 || loadType == 4) {
+            upperExclusive = pageMaxPosId > 0 ? pageMaxPosId : 0;
+            lowerExclusive = isEnd ? 0 : (pageMinPosId < Integer.MAX_VALUE ? pageMinPosId : 0);
+        } else {
+            upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;
+            lowerExclusive = startReached ? 0 : (pageMinPosId < Integer.MAX_VALUE ? pageMinPosId : 0);
+        }
+        if (upperExclusive <= lowerExclusive) {
+            return;
         }
         ArrayList<TLRPC.Message> added = null;
         for (int i = 0, n = entries.size(); i < n; i++) {
             Entry e = entries.get(i);
             TLRPC.Message m = e != null ? e.message : null;
-            if (m == null || present.contains(m.id) || isExcluded(account, dialogId, m)) {
+            if (m == null || m.id <= 0) {
+                continue;
+            }
+            if (m.id >= upperExclusive) {
+                continue;
+            }
+            if (m.id <= lowerExclusive) {
+                break;
+            }
+            if (present.contains(m.id) || isExcluded(account, dialogId, m)) {
                 continue;
             }
             if (threadMessageId != 0) {
@@ -1198,12 +1263,6 @@ public class MgMessageHistory {
                 if (!matchTopic) {
                     continue;
                 }
-            }
-            if (origSize == 0 && maxId > 0 && loadType == 0 && m.id >= maxId) {
-                continue;
-            }
-            if (m.date < winMinDate || m.date > winMaxDate) {
-                continue;
             }
             if (added == null) {
                 added = new ArrayList<>();
@@ -1217,9 +1276,75 @@ public class MgMessageHistory {
             return;
         }
         resolvePeers(account, added, res, usersDict, chatsDict, storage);
-        res.messages.addAll(added);
-        res.messages.sort((a, b) -> (a.id > 0 && b.id > 0)
-                ? Integer.compare(b.id, a.id) : Integer.compare(b.date, a.date));
+        added.sort((a, b) -> Integer.compare(b.id, a.id));
+        ArrayList<TLRPC.Message> merged = new ArrayList<>(origSize + added.size());
+        int ai = 0;
+        for (int i = 0; i < origSize; i++) {
+            TLRPC.Message orig = res.messages.get(i);
+            if (orig != null && orig.id > 0) {
+                while (ai < added.size() && added.get(ai).id > orig.id) {
+                    merged.add(added.get(ai++));
+                }
+            }
+            merged.add(orig);
+        }
+        while (ai < added.size()) {
+            merged.add(added.get(ai++));
+        }
+        res.messages.clear();
+        res.messages.addAll(merged);
+    }
+
+    public void loadOfflineArchive(int account, long dialogId, long threadMessageId, MessagesStorage storage,
+                                   org.telegram.messenger.Utilities.Callback2<TLRPC.messages_Messages, ArrayList<MessageObject>> onLoaded) {
+        Utilities.globalQueue.postRunnable(() -> {
+            TLRPC.TL_messages_messages res = new TLRPC.TL_messages_messages();
+            ArrayList<MessageObject> objects = new ArrayList<>();
+            if (PlusUtil.validAccount(account) && dialogId != 0 && !DialogObject.isEncryptedDialog(dialogId)) {
+                List<Entry> entries = getDeletedCached(account, dialogId);
+                androidx.collection.LongSparseArray<TLRPC.User> usersDict = new androidx.collection.LongSparseArray<>();
+                androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict = new androidx.collection.LongSparseArray<>();
+                for (int i = 0, n = entries.size(); i < n; i++) {
+                    Entry e = entries.get(i);
+                    TLRPC.Message m = e != null ? e.message : null;
+                    if (m == null || m.id <= 0 || isExcluded(account, dialogId, m)) {
+                        continue;
+                    }
+                    if (threadMessageId != 0) {
+                        boolean matchTopic = m.id == threadMessageId || (m.reply_to != null
+                                && (m.reply_to.reply_to_top_id == threadMessageId || m.reply_to.reply_to_msg_id == threadMessageId));
+                        if (!matchTopic) {
+                            continue;
+                        }
+                    }
+                    res.messages.add(m);
+                    if (res.messages.size() >= 500) {
+                        break;
+                    }
+                }
+                if (!res.messages.isEmpty()) {
+                    resolvePeers(account, res.messages, res, usersDict, chatsDict, storage);
+                    for (int i = 0; i < res.messages.size(); i++) {
+                        TLRPC.Message m = res.messages.get(i);
+                        m.dialog_id = dialogId;
+                        MessageObject mo = new MessageObject(account, m, usersDict, chatsDict, true, false, false);
+                        long whenMs = deletedWhenMsIfGhost(account, dialogId, m.id);
+                        if (whenMs > 0) {
+                            mo.mgDeletedGhost = true;
+                            mo.mgDeletedWhenMs = whenMs;
+                            PlusDeletedReactions.onGhost(mo);
+                        }
+                        objects.add(mo);
+                    }
+                    org.telegram.messenger.FileLoader.getInstance(account).checkMediaExistance(objects);
+                }
+            }
+            org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                if (onLoaded != null) {
+                    onLoaded.run(res, objects);
+                }
+            });
+        });
     }
 
     private static void resolvePeers(int account, List<TLRPC.Message> msgs, TLRPC.messages_Messages res,

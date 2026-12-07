@@ -10189,10 +10189,7 @@ public class MessagesController extends BaseController implements NotificationCe
             final long finalHash = hash;
             AndroidUtilities.runOnUIThread(() -> loadMessagesInternal(dialogId, mergeDialogId, false, count, load_type == LOAD_FROM_UNREAD && queryFromServer ? first_unread : max_id, offset_date, false, 0, classGuid, load_type, last_message_id, mode, threadMessageId, loadIndex, first_unread, unread_count, last_date, queryFromServer, mentionsCount, true, needProcess, isTopic, loaderLogger, finalHash));
             if (messagesRes.messages.isEmpty()) {
-                it.belloworld.mercurygram.MgMessageHistory.getInstance().mergeIntoLoadedMessages(currentAccount, dialogId, threadMessageId, mode, load_type, offset_date, max_id, isEnd, messagesRes, usersDict, chatsDict, getMessagesStorage());
-                if (messagesRes.messages.isEmpty()) {
-                    return;
-                }
+                return;
             }
         }
         int size = messagesRes.messages.size();
@@ -10238,7 +10235,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 getSavedMessagesController().update(threadMessageId, messagesRes);
             }
         }
-        it.belloworld.mercurygram.MgMessageHistory.getInstance().mergeIntoLoadedMessages(currentAccount, dialogId, threadMessageId, mode, load_type, offset_date, max_id, isEnd, messagesRes, usersDict, chatsDict, getMessagesStorage());
+        it.belloworld.mercurygram.MgMessageHistory.getInstance().mergeIntoLoadedMessages(currentAccount, dialogId, threadMessageId, mode, load_type, offset_date, max_id, count, unread_count, isCache, isEnd, messagesRes, usersDict, chatsDict, getMessagesStorage());
         size = messagesRes.messages.size();
 
         if (!needProcess && DialogObject.isEncryptedDialog(dialogId)) {

@@ -3395,7 +3395,16 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
         };
         if (hanakoOfflineArchive) {
-            load.run();
+            final int reqIndex = lastLoadIndex++;
+            waitingForLoad.add(reqIndex);
+            it.belloworld.mercurygram.MgMessageHistory.getInstance().loadOfflineArchive(currentAccount, dialog_id, threadMessageId, getMessagesStorage(), (res, objects) -> {
+                if (res != null) {
+                    getMessagesController().putUsers(res.users, true);
+                    getMessagesController().putChats(res.chats, true);
+                }
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad,
+                        dialog_id, objects.size(), objects, false, 0, 0, 0, 0, 0, true, classGuid, reqIndex, 0, 0, 0);
+            });
             return;
         }
         getMessagesController().checkSensitive(this, dialog_id, load, this::finishFragment);
@@ -47135,10 +47144,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (mo == null || chatAdapter == null) {
             return;
         }
-        chatAdapter.invalidateRowWithMessageObject(mo);
-        int idx = messages.indexOf(mo);
-        if (idx >= 0) {
-            chatAdapter.updateRowAtPosition(chatAdapter.messagesStartRow + idx);
-        }
+        mo.forceUpdate = true;
+        chatAdapter.updateRowWithMessageObject(mo, false, false);
     }
 }

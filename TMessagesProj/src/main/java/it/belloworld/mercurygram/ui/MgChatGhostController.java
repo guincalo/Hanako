@@ -45,7 +45,7 @@ public final class MgChatGhostController {
                     mo.mgDeletedGhost = true;
                     mo.mgDeletedWhenMs = now;
                     it.belloworld.mercurygram.PlusDeletedReactions.onGhost(mo);
-                    MgMessageHistory.getInstance().addLiveGhost(host.getCurrentAccount(), host.getDialogId(), mo.messageOwner, now);
+                    MgMessageHistory.getInstance().addLiveGhost(host.getCurrentAccount(), mo.getDialogId(), mo.messageOwner, now);
                     if (mgGhosts == null) {
                         mgGhosts = new ArrayList<>();
                     }
