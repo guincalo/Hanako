@@ -68,7 +68,7 @@ jobs:
       - name: Host build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
+          sudo apt-get install -y --no-install-recommends gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev ccache
           rustup default stable
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           for d in $(find TMessagesProj/jni -maxdepth 3 \( -name rust-toolchain -o -name rust-toolchain.toml \) -printf '%h\n' | sort -u); do
@@ -100,6 +100,13 @@ jobs:
             TMessagesProj/jni/prebuild/include
             TMessagesProj/jni/cache_keys
           key: ${{ steps.nkey.outputs.key }}
+
+      - name: Native C++ ccache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-arm64-${{ github.sha }}
+          restore-keys: ccache-arm64-
 
       - name: Version and signing
         id: prep
@@ -134,6 +141,14 @@ jobs:
           sed -i -e '/com\.google\.android\.play/d' -e '/play-services/d' TMessagesProj/build.gradle
           sed -i -e '/gms/d' TMessagesProj/src/main/java/org/telegram/messenger/CaptchaController.java || true
           sed -i "s/'arm', 'arm64'/'arm64'/" TMessagesProj/build.gradle
+          sed -i "s/'-DANDROID_STL=c++_static'/'-DANDROID_STL=c++_static', '-DANDROID_CCACHE=ccache'/" TMessagesProj/build.gradle
+          {
+            echo "CCACHE_DIR=/home/runner/.cache/ccache"
+            echo "CCACHE_MAXSIZE=2G"
+            echo "CCACHE_COMPRESS=true"
+          } >> "$GITHUB_ENV"
+          mkdir -p /home/runner/.cache/ccache
+          CCACHE_DIR=/home/runner/.cache/ccache ccache --zero-stats || true
           sed -i -e 's/^APP_ID=.*/APP_ID=105810/' -e 's/^APP_HASH=.*/APP_HASH=3e7a52498eec003c5896a330e5d29397/' \
                  -e "s/^ADDITIONAL_BUILD_NUMBER=.*/ADDITIONAL_BUILD_NUMBER=0/" \
                  -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g/' gradle.properties
@@ -145,7 +160,8 @@ jobs:
       - name: Build APK
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon -Parm64-v8a -PunsignedCiRelease=true :TMessagesProj_App:assembleAfatFd_v8aRelease --stacktrace 2>&1 | tee build.log
+          ./gradlew --no-daemon --build-cache -Parm64-v8a -PunsignedCiRelease=true :TMessagesProj_App:assembleAfatFd_v8aRelease --stacktrace 2>&1 | tee build.log
+          ccache --show-stats || true
           APK=$(ls TMessagesProj_App/build/outputs/apk/afatFd_v8a/release/*.apk | head -1)
           echo "APK=${APK}" >> "$GITHUB_ENV"
 

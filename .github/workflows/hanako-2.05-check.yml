@@ -50,7 +50,7 @@ jobs:
       - name: Compile
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --continue -x buildNativeDeps :TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_App:compileAfatFd_v8aReleaseJavaWithJavac 2>&1 | tee compile.log
+          ./gradlew --no-daemon --build-cache --continue -x buildNativeDeps :TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_App:compileAfatFd_v8aReleaseJavaWithJavac 2>&1 | tee compile.log
       - name: Errors
         if: always()
         run: |
