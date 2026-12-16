@@ -4082,8 +4082,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         req.peer = MessagesController.getInputPeer(chat);
         req.msg_id = commentId != null ? messageId : (int) (long) threadId;
         return ConnectionsManager.getInstance(intentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            // Non-forum ChatActivity uses the currently selected account.
+            final boolean canOpen = chat.forum || intentAccount == UserConfig.selectedAccount;
             boolean chatOpened = false;
-            if (response instanceof TLRPC.TL_messages_discussionMessage) {
+            if (canOpen && response instanceof TLRPC.TL_messages_discussionMessage) {
                 TLRPC.TL_messages_discussionMessage res = (TLRPC.TL_messages_discussionMessage) response;
                 MessagesController.getInstance(intentAccount).putUsers(res.users, false);
                 MessagesController.getInstance(intentAccount).putChats(res.chats, false);
@@ -4100,6 +4102,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         args.putLong("chat_id", -arrayList.get(0).getDialogId());
                         args.putInt("message_id", Math.max(1, messageId));
                         ChatActivity chatActivity = new ChatActivity(args);
+                        it.belloworld.mercurygram.PlusReadLedger.clampDiscussion(intentAccount, res);
                         chatActivity.setThreadMessages(arrayList, chat, req.msg_id, res.read_inbox_max_id, res.read_outbox_max_id, null);
                         if (commentId != null) {
                             if (pollOptionId != null) {
@@ -4127,7 +4130,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 }
             }
-            if (!chatOpened) {
+            if (canOpen && !chatOpened) {
                 try {
                     if (!mainFragmentsStack.isEmpty()) {
                         BulletinFactory.of(mainFragmentsStack.get(mainFragmentsStack.size() - 1)).createErrorBulletin(LocaleController.getString(R.string.ChannelPostDeleted)).show();
@@ -4140,7 +4143,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (dismissLoading != null) {
                     dismissLoading.run();
                 }
-                if (onOpened != null) {
+                if (canOpen && onOpened != null) {
                     onOpened.run();
                 }
             } catch (Exception e) {

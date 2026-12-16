@@ -520,6 +520,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private float videoConversionTimeHintY;
 
     private int reactionsMentionCount;
+    private int reactionJumpGeneration;
     private FrameLayout reactionsMentiondownButton;
     private CounterView reactionsMentiondownButtonCounter;
     private ImageView reactionsMentiondownButtonImage;
@@ -2165,9 +2166,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
         @Override
         public TLRPC.TL_channels_sendAsPeers getSendAsPeers() {
-            if (MessagesController.getGlobalMainSettings().getBoolean("hideSendAs", false)) {
-                return null;
-            }
             return sendAsPeersObj;
         }
 
@@ -3026,6 +3024,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
         if (chatMode == 0) {
             getNotificationCenter().addObserver(this, NotificationCenter.didLoadSponsoredMessages);
+            getNotificationCenter().addObserver(this, NotificationCenter.hanakoSponsoredAdsChanged);
         }
         getNotificationCenter().addObserver(this, NotificationCenter.didLoadSendAsPeers);
         getNotificationCenter().addObserver(this, NotificationCenter.closeChats);
@@ -3595,6 +3594,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().removeObserver(this, NotificationCenter.chatAvailableReactionsUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.didLoadSponsoredMessages);
+        getNotificationCenter().removeObserver(this, NotificationCenter.hanakoSponsoredAdsChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.didLoadSendAsPeers);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsUnreadReactionsCounterChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsUnreadPollVotesCounterChanged); // [classic] #95
@@ -6942,7 +6942,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     if (groupEmojiPackHint != null && groupEmojiPackHint.shown()) {
                         groupEmojiPackHint.hide();
                     }
-                    if (searchOtherButton != null && searchOtherButton.getVisibility() == View.VISIBLE && isKeyboardVisible()) {
+                    boolean hideOnDrag = newState == RecyclerView.SCROLL_STATE_DRAGGING && getUserConfig().mg.hideChatKeyboard;
+                    boolean hideForSearch = searchOtherButton != null && searchOtherButton.getVisibility() == View.VISIBLE && isKeyboardVisible();
+                    if ((hideOnDrag || hideForSearch) && getParentActivity() != null) {
                         AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
                     }
                     if (newState == RecyclerView.SCROLL_STATE_SETTLING) {
@@ -7918,12 +7920,25 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         mentiondownButton.setContentDescription(LocaleController.getString(R.string.AccDescrMentionDown));
 
         reactionsMentiondownButton.setOnClickListener(view -> {
+            if (!view.isEnabled()) return;
+            view.setEnabled(false);
             wasManualScroll = true;
-            getMessagesController().getNextReactionMention(dialog_id, getTopicId(), reactionsMentionCount, (messageId) -> {
-                if (messageId == 0) {
+            final int count = reactionsMentionCount, generation = reactionJumpGeneration;
+            final long dialogId = dialog_id, topicId = getTopicId(), owner = getUserConfig().getClientUserId();
+            final java.util.function.BooleanSupplier active = () -> !isPaused() && dialogId == dialog_id && topicId == getTopicId()
+                    && generation == reactionJumpGeneration && owner == getUserConfig().getClientUserId();
+            getMessagesController().getNextReactionMention(dialogId, topicId, count, active, (messageId) -> {
+                view.setEnabled(true);
+                if (!active.getAsBoolean()) return;
+                if (messageId == null) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.NoReactionsFound)).show();
+                } else if (messageId == 0) {
+                    if (reactionsMentionCount != count) return;
                     reactionsMentionCount = 0;
                     updateReactionsMentionButton(true);
-                    getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+                    if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
+                        getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+                    }
                 } else {
                     updateReactionsMentionButton(true);
                     scrollToMessageId(messageId, 0, false, 0, true, 0);
@@ -11521,6 +11536,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     private void updateReactionsMentionButton(boolean animated) {
+        reactionJumpGeneration++; // New events can replace old ones without changing the total.
         if (reactionsMentiondownButtonCounter == null || getParentActivity() == null) {
             return;
         }
@@ -17468,6 +17484,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
             }
 
+            if (!hanakoOfflineArchive && isComments && threadId != 0 && replyOriginalChat != null
+                    && replyMaxReadId < maxPositiveUnreadId) {
+                it.belloworld.mercurygram.PlusReadLedger.recordCommentRead(currentAccount, -replyOriginalChat.id,
+                        dialog_id, replyOriginalMessageId, maxPositiveUnreadId);
+            }
             if (threadId != 0 && maxPositiveUnreadId > 0 && replyMaxReadId != maxPositiveUnreadId && (replyOriginalChat != null || UserObject.isBotForum(currentUser) || ChatObject.isMonoForum(currentChat) && ChatObject.canManageMonoForum(currentAccount, currentChat))) {
                 replyMaxReadId = maxPositiveUnreadId;
                 long chatId = currentChat != null ? currentChat.id : -currentUser.id;
@@ -21854,6 +21875,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             long did = (Long) args[0];
             int loadIndex = did == dialog_id ? 0 : 1;
             int count = (Integer) args[1];
+            // Retained local rows are visible, but do not fill a server/cache page.
+            final int archivedRows = args.length > 15 ? (Integer) args[15] : 0;
             int fnid = (Integer) args[4];
             int last_unread_date = (Integer) args[7];
             int load_type = (Integer) args[8];
@@ -21880,7 +21903,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
 
             if (postponedScroll) {
-                if (load_type == 0 && isCache && messArr.size() < count) {
+                if (load_type == 0 && isCache && messArr.size() - archivedRows < count) {
                     postponedScrollToLastMessageQueryIndex = lastLoadIndex;
                     waitingForLoad.add(lastLoadIndex);
                     getMessagesController().loadMessages(dialog_id, mergeDialogId, false, count, 0, 0, false, 0, classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
@@ -22139,7 +22162,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
             }
 
-            if (!isTopic && !threadMessageAdded && isThreadChat() && (load_type == 0 && messArr.size() < count || (load_type == 2 || load_type == 3) && endReached[0])) {
+            if (!isTopic && !threadMessageAdded && isThreadChat() && (load_type == 0 && messArr.size() - archivedRows < count || (load_type == 2 || load_type == 3) && endReached[0])) {
                 TLRPC.Message msg = new TLRPC.TL_message();
                 if (threadMessageObject.getRepliesCount() == 0) {
                     if (isComments) {
@@ -22575,7 +22598,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
 
             if (load_type == 1) {
-                if (!chatWasReset && messArr.size() != count && (!isCache || currentEncryptedChat != null || forwardEndReached[loadIndex])) {
+                if (!chatWasReset && messArr.size() - archivedRows != count && (!isCache || currentEncryptedChat != null || forwardEndReached[loadIndex])) {
                     forwardEndReached[loadIndex] = true;
                     if (loadIndex != 1) {
                         first_unread_id = 0;
@@ -22616,7 +22639,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 loadingForward = false;
             } else {
-                if (messArr.size() < count && load_type != 3 && load_type != 4) {
+                if (messArr.size() - archivedRows < count && load_type != 3 && load_type != 4) {
                     if (isCache) {
                         if (currentEncryptedChat != null || loadIndex == 1 && mergeDialogId != 0 && isEnd) {
                             endReached[loadIndex] = true;
@@ -23191,6 +23214,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             loadSendAsPeers(true);
         } else if (id == NotificationCenter.didLoadSponsoredMessages) {
             addSponsoredMessages(true);
+        } else if (id == NotificationCenter.hanakoSponsoredAdsChanged) {
+            onSponsoredAdsChanged();
         } else if (id == NotificationCenter.closeChats) {
             if (args != null && args.length > 0) {
                 long did = (Long) args[0];
@@ -25888,6 +25913,39 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private boolean sponsoredMessagesAdded;
     private Pattern sponsoredUrlPattern;
     private MessageObject botSponsoredMessage;
+
+    private void onSponsoredAdsChanged() {
+        if (!getUserConfig().mg.hideSponsoredAds) {
+            addSponsoredMessages(false);
+            return;
+        }
+        if (!sponsoredMessagesAdded) return;
+        sponsoredMessagesAdded = false;
+        sponsoredMessagesPostsBetween = 0;
+        if (notPushedSponsoredMessages != null) notPushedSponsoredMessages.clear();
+        if (botSponsoredMessage != null) {
+            botSponsoredMessage = null;
+            updateTopPanel(false);
+        }
+        // Ad IDs are synthetic and reused on the next load. An ad can be filed
+        // under the newest post's day rather than the ad's own date.
+        for (int i = messagesDict[0].size() - 1; i >= 0; --i) {
+            if (messagesDict[0].valueAt(i).isSponsored()) messagesDict[0].removeAt(i);
+        }
+        boolean changed = messages.removeIf(MessageObject::isSponsored);
+        messagesByDays.entrySet().removeIf(entry -> {
+            ArrayList<MessageObject> day = entry.getValue();
+            if (!day.removeIf(MessageObject::isSponsored) || !day.isEmpty()) return false;
+            int index = messagesByDaysSorted.indexOfValue(day);
+            if (index >= 0) messagesByDaysSorted.removeAt(index);
+            messages.removeIf(row -> row.isDateObject && TextUtils.equals(row.dateKey, entry.getKey()));
+            return true;
+        });
+        if (changed && chatAdapter != null) {
+            chatAdapter.notifyDataSetChanged(false);
+        }
+    }
+
     private void addSponsoredMessages(boolean animated) {
         if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
             return;
@@ -36065,6 +36123,12 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         replyOriginalChat = originalChat;
         isTopic = forumTopic != null;
         isComments = replyingMessageObject.messageOwner.fwd_from != null && replyingMessageObject.messageOwner.fwd_from.channel_post != 0 && !isTopic;
+        if (isComments && originalChat != null) {
+            // Recover a read persisted by older builds once both post and discussion IDs are known.
+            long discussionId = threadMessageObject.getDialogId();
+            it.belloworld.mercurygram.PlusReadLedger.recordCommentRead(currentAccount, -originalChat.id, discussionId,
+                    originalMessage, it.belloworld.mercurygram.PlusReadLedger.get(currentAccount, discussionId, threadMessageId));
+        }
         if (isTopic) {
             replyingMessageObject.isTopicMainMessage = true;
         }
@@ -37153,8 +37217,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (guid1 != commentLoadingGuid) {
                     return;
                 }
-                int maxReadId1 = maxReadId;
-                long linkedChatId1 = linkedChatId;
                 commentRequestId = -1;
                 if (response instanceof TLRPC.TL_messages_discussionMessage) {
                     savedDiscussionMessage = (TLRPC.TL_messages_discussionMessage) response;
@@ -37174,6 +37236,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         msgs.add(message);
                     }
                 }
+                final int maxReadId1 = Math.max(maxReadId, it.belloworld.mercurygram.PlusReadLedger.clampDiscussion(currentAccount, savedDiscussionMessage));
                 if (msgs.size() > 0) {
                     TLRPC.Message message = msgs.get(0);
                     TLRPC.TL_messages_getReplies getReplies = new TLRPC.TL_messages_getReplies();
@@ -37968,7 +38031,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (object == null) {
             return;
         }
-        if (!object.isSponsored() || object.viewsReloaded) {
+        if (!object.isSponsored() || object.viewsReloaded || getUserConfig().mg.hideSponsoredAds) {
             return;
         }
         object.viewsReloaded = true;
@@ -42631,7 +42694,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             int maxReadId;
             long linkedChatId;
             if (message.messageOwner.replies != null) {
-                maxReadId = message.messageOwner.replies.read_max_id;
+                maxReadId = message.getCommentsReadMaxId();
                 linkedChatId = message.messageOwner.replies.channel_id;
             } else {
                 maxReadId = -1;

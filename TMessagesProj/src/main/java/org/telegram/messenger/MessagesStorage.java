@@ -5536,6 +5536,7 @@ public class MessagesStorage extends BaseController {
     }
 
     public void emptyMessagesMedia(long dialogId, ArrayList<Integer> mids) {
+        final long archiveOwner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             SQLitePreparedStatement state = null;
@@ -5554,7 +5555,7 @@ public class MessagesStorage extends BaseController {
                         message.readAttachPath(data, getUserConfig().clientUserId);
                         data.reuse();
                         if (message.media != null) {
-                            it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveExpiringSync(currentAccount, dialogId, message);
+                            it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveExpiringSync(currentAccount, archiveOwner, dialogId, message);
                             if (!addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, true)) {
                                 continue;
                             } else {
@@ -8805,7 +8806,8 @@ public class MessagesStorage extends BaseController {
         return ref.get();
     }
 
-    private TLRPC.Message getMessageInternal(long dialogId, long msgId) {
+    // Storage queue only. getMessage() posts to this same queue and would deadlock here.
+    TLRPC.Message getMessageInternal(long dialogId, long msgId) {
         SQLiteCursor cursor = null;
         TLRPC.Message result = null;
         try {
@@ -19903,7 +19905,85 @@ public class MessagesStorage extends BaseController {
     }
 
     public void markMessageReactionsAsRead(long dialogId, long topicId, int messageId) {
-        executeInStorageQueue(() -> markMessageReactionsAsReadInternal("reaction_mentions", "reaction_mentions_topics", dialogId, topicId, messageId, true));
+        final long owner = getUserConfig().getClientUserId();
+        executeInStorageQueue(() -> {
+            if (owner != 0 && owner == getUserConfig().getClientUserId() && messageId > 0
+                    && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)) {
+                // A topic message can have a counted row in both scopes. Older Ghost builds
+                // also filed headerless General reactions under the dialog rather than topic 1.
+                int previousDialogCount = persistGhostReactionRead(dialogId, 0, messageId);
+                int previousTopicCount = topicId != 0 ? persistGhostReactionRead(dialogId, topicId, messageId) : 0;
+                if (previousDialogCount > 0 || previousTopicCount > 0) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (owner == getUserConfig().getClientUserId()
+                                && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)) {
+                            if (previousDialogCount > 0) {
+                                getMessagesController().onGhostReactionReadCommitted(dialogId, 0, previousDialogCount);
+                            }
+                            if (previousTopicCount > 0) {
+                                getMessagesController().onGhostReactionReadCommitted(dialogId, topicId, previousTopicCount);
+                            }
+                        }
+                    });
+                }
+                // Don’t clear unread bits using the non-transactional path if a savepoint failed.
+                if (previousDialogCount < 0 || previousTopicCount < 0) return;
+            }
+            markMessageReactionsAsReadInternal("reaction_mentions", "reaction_mentions_topics", dialogId, topicId, messageId, true);
+        });
+    }
+
+    /**
+     * A partial Ghost read used to clear the per-message bit but only decrement the in-memory
+     * button count. Consume exactly one tracked unread row and its stored count together.
+     */
+    private int persistGhostReactionRead(long dialogId, long topicId, int messageId) {
+        final boolean topic = topicId != 0;
+        final String match = topic ? "dialog_id = ? AND message_id = ? AND topic_id = ?" : "dialog_id = ? AND message_id = ?";
+        final String mentions = topic ? "reaction_mentions_topics" : "reaction_mentions";
+        final String counterTable = topic ? "topics" : "dialogs";
+        final String scope = (topic ? "did = ? AND topic_id = ?" : "did = ?")
+                + " AND EXISTS (SELECT 1 FROM " + mentions + " WHERE state = 1 AND " + match + ")";
+        final Object[] args = topic ? new Object[]{dialogId, topicId, dialogId, messageId, topicId} :
+                new Object[]{dialogId, dialogId, messageId};
+        SQLitePreparedStatement state = null;
+        Integer previousCount = null;
+        boolean started = false, consumed = false;
+        try {
+            database.executeFast("SAVEPOINT hanako_reaction_read").stepThis().dispose();
+            started = true;
+            previousCount = database.executeInt("SELECT unread_reactions FROM " + counterTable + " WHERE " + scope, args);
+            state = database.executeFast("UPDATE " + counterTable + " SET unread_reactions = MAX(unread_reactions - 1, 0) WHERE " + scope);
+            int next = 1;
+            state.bindLong(next++, dialogId);
+            if (topic) state.bindLong(next++, topicId);
+            state.bindLong(next++, dialogId);
+            state.bindInteger(next++, messageId);
+            if (topic) state.bindLong(next, topicId);
+            state.step();
+            state.dispose();
+            state = null;
+            state = database.executeFast("UPDATE " + mentions + " SET state = 0 WHERE state = 1 AND " + match);
+            state.bindLong(1, dialogId);
+            state.bindInteger(2, messageId);
+            if (topic) state.bindLong(3, topicId);
+            state.step();
+            consumed = true;
+        } catch (SQLiteException e) {
+            checkSQLException(e);
+        } finally {
+            if (state != null) state.dispose();
+            if (started) {
+                try {
+                    if (!consumed) database.executeFast("ROLLBACK TO hanako_reaction_read").stepThis().dispose();
+                    database.executeFast("RELEASE hanako_reaction_read").stepThis().dispose();
+                } catch (SQLiteException e) {
+                    consumed = false;
+                    checkSQLException(e);
+                }
+            }
+        }
+        return consumed ? (previousCount == null ? 0 : previousCount) : -1;
     }
 
     public void markMessagePollVotesAsRead(long dialogId, long topicId, int messageId) {

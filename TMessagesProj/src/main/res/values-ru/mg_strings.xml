@@ -26,7 +26,7 @@
     <string name="MercurygramSavedMessagesDeleted">удалено</string>
     <string name="MercurygramSavedMessagesEmpty">(нет текста)</string>
     <string name="MercurygramClearSavedHistory">Очистить историю сохранённых сообщений</string>
-    <string name="MercurygramClearSavedHistoryConfirm">Безвозвратно удалить все сохранённые удалённые и изменённые сообщения?</string>
+    <string name="MercurygramClearSavedHistoryConfirm">Навсегда удалить сохранённые сообщения, правки и локальные копии медиа этого аккаунта? Записи об исчезнувших чатах и фрагменты сообщений останутся в отдельном журнале.</string>
     <string name="MercurygramEditHistory">История изменений</string>
     <string name="MercurygramEditHistoryTitle">История изменений</string>
     <string name="MercurygramEditHistoryCurrent">Текущая версия</string>

@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -16,6 +17,8 @@ import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -24,10 +27,12 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.Components.UniversalRecyclerView;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import it.belloworld.mercurygram.HanakoTelemetry;
 import it.belloworld.mercurygram.HnkFloodLog;
@@ -45,6 +50,8 @@ import it.belloworld.mercurygram.PlusMessageShot;
 import it.belloworld.mercurygram.PlusProfileInfo;
 import it.belloworld.mercurygram.PlusSendPrompts;
 import it.belloworld.mercurygram.PlusStoryGuard;
+import it.belloworld.mercurygram.PlusUtil;
+import it.belloworld.mercurygram.ui.HanakoSettingsSearch.Row;
 
 public class HanakoSettingsActivity extends UniversalFragment {
 
@@ -88,7 +95,6 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_SHOW_DC = 523;
     private static final int ID_SHOW_REG = 524;
     private static final int ID_DETAILS_MENU = 525;
-    private static final int ID_DELETE_ALL_DEFAULT = 526;
     private static final int ID_PREFER_SECRET = 527;
 
     // Appearance & Chats
@@ -98,15 +104,16 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_PITCH_BLACK_WP = 603;
     private static final int ID_MESSAGE_SHOT = 604;
     private static final int ID_CHAR_COUNTER = 605;
-    private static final int ID_REAR_ROUND = 606;
-    private static final int ID_NO_LIVE_PHOTOS = 607;
     private static final int ID_HIDE_CHAT_KB = 608;
     private static final int ID_PROXIMITY_OFF = 609;
+    private static final int ID_HIDE_PREMIUM_PROMO = 610;
+    private static final int ID_HIDE_SPONSORED_ADS = 611;
 
     private final int page;
     private final ArrayList<MgDeletedRetention.Rule> shownRules = new ArrayList<>();
     private String deletedMediaSize = "";
     private int[] savedCounts;
+    private String vanishedCount = "";
     private boolean countsRequested;
     private boolean sizeRequested;
 
@@ -120,7 +127,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
 
     public static void open(BaseFragment from, int page) {
         if (from != null) {
-            from.presentFragment(new HanakoSettingsActivity(page));
+            HanakoSettingsActivity target = new HanakoSettingsActivity(page);
+            target.setCurrentAccount(from.getCurrentAccount());
+            from.presentFragment(target);
         }
     }
 
@@ -136,11 +145,11 @@ public class HanakoSettingsActivity extends UniversalFragment {
         super.onResume();
         countsRequested = false;
         sizeRequested = false;
+        searchRows = null;
         refresh();
     }
 
-    @Override
-    protected CharSequence getTitle() {
+    private static String pageTitle(int page) {
         switch (page) {
             case PAGE_GHOST: return LocaleController.getString(R.string.PlusGhostMode);
             case PAGE_DELETED: return LocaleController.getString(R.string.HanakoPageDeleted);
@@ -151,202 +160,401 @@ public class HanakoSettingsActivity extends UniversalFragment {
     }
 
     @Override
+    protected CharSequence getTitle() {
+        return pageTitle(page);
+    }
+
+    private String[] terms = new String[0];
+    private ArrayList<Row> searchRows;
+    private Row pendingRow;
+
+    @Override
+    public View createView(Context context) {
+        searchRows = null;
+        terms = new String[0];
+        View view = super.createView(context);
+        ActionBarMenuItem search = actionBar.createMenu().addItem(1, R.drawable.outline_header_search)
+                .setIsSearchField(true)
+                .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                    @Override
+                    public void onTextChanged(EditText input) {
+                        setQuery(input.getText().toString());
+                    }
+
+                    @Override
+                    public void onSearchCollapse() {
+                        searchRows = null;
+                        setQuery("");
+                    }
+                });
+        String hint = LocaleController.getString(R.string.HanakoSearchHint);
+        search.setSearchFieldHint(hint);
+        search.setContentDescription(hint);
+        return view;
+    }
+
+    private void setQuery(String text) {
+        terms = HanakoSettingsSearch.tokens(text);
+        if (listView == null || listView.adapter == null) return;
+        listView.adapter.update(false);
+        listView.layoutManager.scrollToPositionWithOffset(0, 0);
+    }
+
+    @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        final int acc = getCurrentAccount();
-        switch (page) {
-            case PAGE_GHOST: fillGhost(items, acc); break;
-            case PAGE_DELETED: fillDeleted(items, acc); break;
-            case PAGE_PRIVACY: fillPrivacy(items, acc); break;
-            case PAGE_APPEARANCE: fillAppearance(items); break;
-            default: fillHub(items, acc); break;
+        if (terms.length == 0) {
+            fillPage(new Rows(page, items, null));
+            return;
+        }
+        if (searchRows == null) {
+            searchRows = new ArrayList<>();
+            fillPage(new Rows(PAGE_HUB, null, searchRows));
+        }
+        String group = null;
+        for (Row row : searchRows) {
+            if (!row.matches(terms)) continue;
+            if (!row.path.equals(group)) {
+                if (group != null) items.add(UItem.asShadow(null));
+                items.add(UItem.asHeader(group = row.path));
+            }
+            UItem result = UItem.asButton(-row.id, row.title);
+            result.object = row;
+            items.add(result);
+        }
+        items.add(UItem.asShadow(group == null ? LocaleController.getString(R.string.HanakoSearchEmpty) : null));
+    }
+
+    private void showResult(Row result) {
+        if (page == result.page) {
+            actionBar.closeSearchField();
+            highlight(result);
+        } else {
+            HanakoSettingsActivity target = new HanakoSettingsActivity(result.page);
+            target.setCurrentAccount(getCurrentAccount());
+            target.pendingRow = result;
+            presentFragment(target);
         }
     }
 
-    private void fillHub(ArrayList<UItem> items, int acc) {
-        requestDeletedMediaSize();
-        boolean ghostOn = PlusGhost.isEnabled(acc);
-        String ghostVal = onOff(ghostOn);
-        int exc = PlusGhostExceptions.count(acc);
-        if (ghostOn && exc > 0) {
-            ghostVal += " · " + LocaleController.formatPluralString("ExceptionShort", exc);
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        if (pendingRow != null) {
+            highlight(pendingRow);
+            pendingRow = null;
         }
-        items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoSettingsTitle) + " " + BuildConfig.HANAKO_VERSION));
-        items.add(UItem.asButton(ID_NAV_BASE + PAGE_GHOST, R.drawable.plus_ghost,
-                LocaleController.getString(R.string.PlusGhostMode), ghostVal));
-        String delVal = onOff(getUserConfig().mg.savedMessagesHistory);
-        if (!TextUtils.isEmpty(deletedMediaSize)) {
-            delVal += " · " + deletedMediaSize;
-        }
-        items.add(UItem.asButton(ID_NAV_BASE + PAGE_DELETED, R.drawable.msg_delete,
-                LocaleController.getString(R.string.HanakoPageDeleted), delVal));
-        items.add(UItem.asButton(ID_NAV_BASE + PAGE_PRIVACY, R.drawable.msg2_secret,
-                LocaleController.getString(R.string.HanakoPagePrivacy)));
-        items.add(UItem.asButton(ID_NAV_BASE + PAGE_APPEARANCE, R.drawable.msg_theme,
-                LocaleController.getString(R.string.HanakoPageAppearance)));
-        items.add(UItem.asShadow(null));
-
-        items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoHubAdvanced)));
-        items.add(UItem.asButton(ID_BACKUP, R.drawable.msg_download,
-                LocaleController.getString(R.string.HanakoBackupTitle)));
-        items.add(UItem.asButton(ID_API, R.drawable.msg_link,
-                LocaleController.getString(R.string.HanakoApiTitle), it.belloworld.mercurygram.HanakoApiConfig.summary()));
-        items.add(UItem.asButton(ID_TELEMETRY, R.drawable.msg_stats,
-                LocaleController.getString(R.string.HanakoTelemetryTitle), onOff(HanakoTelemetry.isEnabled())));
-        items.add(UItem.asButton(ID_FEEDBACK, R.drawable.msg_edit,
-                LocaleController.getString(R.string.HanakoTelemetryFeedbackBtn)));
-        items.add(UItem.asButton(ID_FLOOD_LOG, R.drawable.msg_retry,
-                LocaleController.getString(R.string.HnkFloodWaitLogTitle),
-                HnkFloodLog.count() > 0 ? Integer.toString(HnkFloodLog.count()) : ""));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoHubSearchInfo)));
     }
 
-    private void fillGhost(ArrayList<UItem> items, int acc) {
-        final boolean ghostOn = PlusGhost.isEnabled(acc);
-        items.add(UItem.asCheck(ID_GHOST_ON, LocaleController.getString(R.string.PlusGhostMode)).setChecked(ghostOn));
-        if (ghostOn) {
-            final int[] labels = {
-                    R.string.PlusGhostExcSendReads, R.string.PlusGhostExcSendTyping,
-                    R.string.HanakoGhostOnline, R.string.HanakoGhostStories,
-                    R.string.PlusGhostOptReadOnReply, R.string.PlusGhostOptForceOffline
-            };
-            items.add(UItem.asShadow(null));
-            items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoGhostHides)));
-            for (int i = 0; i < labels.length; i++) {
-                if (i == 4) {
-                    items.add(UItem.asShadow(null));
-                    items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoGhostBehaviour)));
+    private void highlight(Row result) {
+        final UniversalRecyclerView list = listView;
+        if (list == null) return;
+        list.post(() -> {
+            if (list != listView || terms.length != 0 || isPaused()) return;
+            Row visible = result.visible(id -> list.findPositionByItemId(id) >= 0);
+            if (visible == null) return;
+            if (visible != result) {
+                Toast.makeText(list.getContext(), LocaleController.formatString(
+                        R.string.HanakoSearchRequires, visible.title), Toast.LENGTH_SHORT).show();
+            }
+            list.highlightRow(() -> {
+                int position = list.findPositionByItemId(visible.id);
+                if (position >= 0) list.layoutManager.scrollToPositionWithOffset(position, AndroidUtilities.dp(60));
+                return position;
+            });
+        });
+    }
+
+    private interface Cell {
+        UItem create(int id, String label);
+    }
+
+    // One menu definition. Search follows the same links, but never builds cells,
+    // reads values, loads private data or evaluates visibility predicates.
+    private final class Rows {
+        final int page;
+        final ArrayList<UItem> items;
+        final ArrayList<Row> index;
+        final String title;
+        final boolean showScope;
+        String path;
+        Row parent;
+
+        Rows(int page, ArrayList<UItem> items, ArrayList<Row> index) {
+            this.page = page;
+            this.items = items;
+            this.index = index;
+            title = path = pageTitle(page);
+            // Do not imply that another account is hidden, or read account state for search.
+            showScope = items != null && UserConfig.getVisibleAccountsCount() > 1;
+        }
+
+        void link(int destination, int icon, Supplier<String> value) {
+            if (items == null) {
+                fillPage(new Rows(destination, null, index));
+            } else {
+                items.add(UItem.asButton(ID_NAV_BASE + destination, icon, pageTitle(destination),
+                        value == null ? null : value.get()));
+            }
+        }
+
+        void header(int label) {
+            String name = LocaleController.getString(label);
+            if (items != null) items.add(UItem.asHeader(name));
+            path = title.equals(name) ? title : title + " › " + name;
+        }
+
+        void footer(int label) {
+            footer(label, false);
+        }
+
+        void sharedFooter(int label) {
+            footer(label, showScope);
+        }
+
+        private void footer(int label, boolean withScope) {
+            if (items != null) {
+                String text = label == 0 ? null : LocaleController.getString(label);
+                if (withScope) {
+                    text = (text == null ? "" : text + "\n") + LocaleController.getString(R.string.MercurygramScopeAllAccountsFooter);
                 }
-                items.add(UItem.asCheck(ID_GHOST_OPT + i, LocaleController.getString(labels[i]))
-                        .setChecked(PlusGhost.isHidden(acc, i)));
+                items.add(UItem.asShadow(text));
             }
-            items.add(UItem.asCheck(ID_GHOST_SILENT, LocaleController.getString(R.string.PlusGhostSendSilent))
-                    .setChecked(PlusGhostSilent.isEnabled(acc)));
-            int exc = PlusGhostExceptions.count(acc);
-            items.add(UItem.asButton(ID_GHOST_EXCEPTIONS, R.drawable.plus_ghost,
-                    LocaleController.getString(R.string.PlusGhostExcTitle),
-                    exc > 0 ? Integer.toString(exc) : LocaleController.getString(R.string.PlusGhostExcNone)));
+            path = title;
         }
-        items.add(UItem.asShadow(LocaleController.getString(R.string.PlusGhostSettingsInfo)));
-        PlusStoryGuard.addSettingsItems(items, acc);
+
+        Row row(int id, String label, Cell cell) {
+            if (items != null) {
+                items.add(cell.create(id, label));
+                return null;
+            }
+            Row row = new Row(page, id, path, label, parent, LocaleController.getInstance()::getTranslitString);
+            index.add(row);
+            return row;
+        }
+
+        Row check(int id, int label, BooleanSupplier value) {
+            return row(id, LocaleController.getString(label), (key, name) -> UItem.asCheck(key, name).setChecked(value.getAsBoolean()));
+        }
+
+        Row check(int id, int label, int detail, BooleanSupplier value) {
+            return row(id, LocaleController.getString(label), (key, name) -> UItem.asButtonCheck(key, name,
+                    LocaleController.getString(detail)).setChecked(value.getAsBoolean()).setMultiline(true));
+        }
+
+        void sharedCheck(int id, int label, BooleanSupplier value) {
+            if (showScope) check(id, label, R.string.MercurygramScopeAllAccounts, value);
+            else check(id, label, value);
+        }
+
+        void button(int id, int icon, int label, Supplier<String> value) {
+            row(id, LocaleController.getString(label), (key, name) -> UItem.asButton(key, icon, name,
+                    value == null ? null : value.get()));
+        }
+
+        void when(Row prerequisite, BooleanSupplier enabled, Runnable children) {
+            if (items != null && !enabled.getAsBoolean()) return;
+            Row previous = parent;
+            parent = prerequisite;
+            children.run();
+            parent = previous;
+        }
     }
 
-    private void fillDeleted(ArrayList<UItem> items, int acc) {
-        requestDeletedMediaSize();
-        boolean on = getUserConfig().mg.savedMessagesHistory;
-        items.add(UItem.asCheck(ID_SAVED_HISTORY, LocaleController.getString(R.string.MercurygramSavedMessagesHistory))
-                .setChecked(on));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramSavedMessagesHistoryAbout)));
-        if (on) {
-            items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoKeepDeletedHeader)));
-            for (int t = 0; t < MgDeletedRetention.TYPE_COUNT; t++) {
-                items.add(HanakoKeepDeletedActivity.TypeRow.of(ID_KEEP_TYPE + t, t, keepValue(acc, t)));
-            }
-            items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoKeepDeletedInfo)));
+    private void fillPage(Rows rows) {
+        final int acc = getCurrentAccount();
+        switch (rows.page) {
+            case PAGE_GHOST: fillGhost(rows, acc); break;
+            case PAGE_DELETED: fillDeleted(rows, acc); break;
+            case PAGE_PRIVACY: fillPrivacy(rows, acc); break;
+            case PAGE_APPEARANCE: fillAppearance(rows); break;
+            default: fillHub(rows, acc); break;
+        }
+    }
 
-            items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoDeletedMediaHeader)));
-            items.add(UItem.asButton(ID_MEDIA_MAX, LocaleController.getString(R.string.HanakoDeletedMediaMax),
-                    MgDeletedRetention.mediaMaxLabel(MgDeletedRetention.getMediaMax())));
-            items.add(UItem.asButton(ID_MEDIA_CAP, LocaleController.getString(R.string.HanakoDeletedMediaCap),
-                    MgDeletedRetention.mediaCapLabel(MgDeletedRetention.getMediaCap())));
-            items.add(UItem.asButton(ID_DELETED_MEDIA, R.drawable.msg_media,
-                    LocaleController.getString(R.string.PlusF20Title), deletedMediaSize));
-            items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoDeletedMediaInfo)));
+    private void fillHub(Rows rows, int acc) {
+        if (rows.items != null) requestDeletedMediaSize();
+        rows.link(PAGE_GHOST, R.drawable.plus_ghost, () -> {
+            boolean on = PlusGhost.isEnabled(acc);
+            int count = on ? PlusGhostExceptions.count(acc) : 0;
+            return count > 0 ? onOff(true) + " · " + LocaleController.formatPluralString("ExceptionShort", count) : onOff(on);
+        });
+        rows.link(PAGE_DELETED, R.drawable.msg_delete, () -> onOff(getUserConfig().mg.savedMessagesHistory)
+                + (TextUtils.isEmpty(deletedMediaSize) ? "" : " · " + deletedMediaSize));
+        rows.link(PAGE_PRIVACY, R.drawable.msg2_secret, null);
+        rows.link(PAGE_APPEARANCE, R.drawable.msg_theme, null);
+        rows.button(ID_BACKUP, R.drawable.msg_download, R.string.HanakoBackupTitle, null);
+        rows.footer(0);
 
-            items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoRulesHeader)));
-            ArrayList<MgDeletedRetention.Rule> rules = MgDeletedRetention.rules(acc);
+        rows.header(R.string.HanakoDiagnostics);
+        rows.button(ID_FEEDBACK, R.drawable.msg_edit, R.string.HanakoTelemetryFeedbackBtn, () -> BuildConfig.HANAKO_VERSION);
+        rows.button(ID_TELEMETRY, R.drawable.msg_stats, R.string.HanakoTelemetryTitle, () -> onOff(HanakoTelemetry.isEnabled()));
+        rows.footer(0);
+
+        rows.header(R.string.HanakoHubAdvanced);
+        rows.button(ID_API, R.drawable.msg_link, R.string.HanakoApiTitle, () -> it.belloworld.mercurygram.HanakoApiConfig.summary());
+        rows.button(ID_FLOOD_LOG, R.drawable.msg_retry, R.string.HnkFloodWaitLogTitle, () -> {
+            int n = HnkFloodLog.count();
+            return n > 0 ? Integer.toString(n) : "";
+        });
+        rows.footer(0);
+    }
+
+    private void fillGhost(Rows rows, int acc) {
+        Row ghost = rows.check(ID_GHOST_ON, R.string.PlusGhostMode, () -> PlusGhost.isEnabled(acc));
+        rows.when(ghost, () -> PlusGhost.isEnabled(acc), () -> {
+            rows.footer(0);
+            rows.header(R.string.HanakoGhostHides);
+            Row reads = rows.check(ID_GHOST_OPT + PlusGhost.OPT_READS, R.string.HanakoGhostReads,
+                    () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READS));
+            rows.check(ID_GHOST_OPT + PlusGhost.OPT_TYPING, R.string.HanakoGhostTyping,
+                    () -> PlusGhost.isHidden(acc, PlusGhost.OPT_TYPING));
+            Row online = rows.check(ID_GHOST_OPT + PlusGhost.OPT_ONLINE, R.string.HanakoGhostOnline,
+                    () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE));
+            rows.check(ID_GHOST_OPT + PlusGhost.OPT_STORIES, R.string.HanakoGhostStories,
+                    () -> PlusGhost.isHidden(acc, PlusGhost.OPT_STORIES));
+            rows.footer(0);
+            rows.header(R.string.HanakoGhostBehaviour);
+            rows.when(reads, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READS), () ->
+                    rows.check(ID_GHOST_OPT + PlusGhost.OPT_READ_ON_SEND, R.string.PlusGhostOptReadOnReply,
+                            R.string.HanakoGhostReadInfo, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READ_ON_SEND)));
+            rows.when(online, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE), () ->
+                    rows.check(ID_GHOST_OPT + PlusGhost.OPT_FORCE_OFFLINE, R.string.PlusGhostOptForceOffline,
+                            () -> PlusGhost.isHidden(acc, PlusGhost.OPT_FORCE_OFFLINE)));
+            rows.check(ID_GHOST_SILENT, R.string.PlusGhostSendSilent, () -> PlusGhostSilent.isEnabled(acc));
+            rows.button(ID_GHOST_EXCEPTIONS, R.drawable.plus_ghost, R.string.PlusGhostExcTitle, () -> {
+                int n = PlusGhostExceptions.count(acc);
+                return n > 0 ? Integer.toString(n) : LocaleController.getString(R.string.PlusGhostExcNone);
+            });
+        });
+        rows.footer(R.string.PlusGhostSettingsInfo);
+        rows.header(R.string.PlusF06Header);
+        rows.button(PlusStoryGuard.ID_OPEN_MODE, 0, R.string.PlusF06OpenMode, () -> PlusStoryGuard.openModeLabel(PlusStoryGuard.getOpenMode(acc)));
+        rows.check(PlusStoryGuard.ID_CONFIRM_INTERACT, R.string.PlusF06ConfirmInteract, () -> PlusStoryGuard.isConfirmInteract(acc));
+        rows.footer(R.string.PlusF06About);
+    }
+
+    private void fillDeleted(Rows rows, int acc) {
+        if (rows.items != null) {
+            requestDeletedMediaSize();
             shownRules.clear();
-            for (int i = 0; i < rules.size() && i < 200; i++) {
-                MgDeletedRetention.Rule r = rules.get(i);
-                shownRules.add(r);
-                String who = r.user == 0 ? HanakoKeepRuleActivity.chatName(acc, r.chat)
-                        : HanakoKeepRuleActivity.userName(acc, r.user) + " · " + HanakoKeepRuleActivity.chatName(acc, r.chat);
-                items.add(UItem.asButton(ID_RULE + i, who, MgDeletedRetention.keepLabel(r.keep)));
+        }
+        BooleanSupplier saving = () -> getUserConfig().mg.savedMessagesHistory;
+        Row history = rows.check(ID_SAVED_HISTORY, R.string.MercurygramSavedMessagesHistory, saving);
+        rows.footer(R.string.MercurygramSavedMessagesHistoryAbout);
+
+        rows.header(R.string.HanakoDeletedInChatsHeader);
+        rows.when(history, saving, () -> {
+            rows.button(ID_DELETED_MEDIA, R.drawable.msg_media, R.string.PlusF20Title, () -> deletedMediaSize);
+            rows.sharedCheck(ID_KEEP_REACTIONS, R.string.PlusF07KeepReactions, PlusDeletedReactions::isKeepEnabled);
+            rows.check(ID_LOG_DIALOGS, R.string.PlusF07LogDialogs, () -> PlusDeletedDialogs.isEnabled(acc));
+        });
+        rows.button(ID_OPEN_VANISHED, R.drawable.msg_archive, R.string.PlusF07DeletedDialogsTitle, () -> vanishedCount);
+        rows.footer(rows.items != null && saving.getAsBoolean() ? R.string.PlusF07SettingsAbout : 0);
+
+        rows.when(history, saving, () -> {
+            rows.header(R.string.HanakoKeepDeletedHeader);
+            for (int t = 0; t < MgDeletedRetention.TYPE_COUNT; t++) {
+                final int type = t;
+                rows.row(ID_KEEP_TYPE + type, MgDeletedRetention.typeLabel(type),
+                        (id, label) -> HanakoKeepDeletedActivity.TypeRow.of(id, type, keepValue(acc, type)));
             }
-            items.add(UItem.asButton(ID_RULE_ADD, R.drawable.msg_add, LocaleController.getString(R.string.HanakoRuleAdd)));
-            items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoRulesInfo)));
+            if (rows.items != null) {
+                rows.footer(MgDeletedRetention.needsPeriodReview(acc) ? R.string.HanakoReviewRetention : R.string.HanakoKeepDeletedInfo);
+            }
+            rows.header(R.string.HanakoDeletedMediaHeader);
+            rows.button(ID_MEDIA_MAX, 0, R.string.HanakoDeletedMediaMax, () -> MgDeletedRetention.mediaMaxLabel(MgDeletedRetention.getMediaMax()));
+            rows.button(ID_MEDIA_CAP, 0, R.string.HanakoDeletedMediaCap, () -> MgDeletedRetention.mediaCapLabel(MgDeletedRetention.getMediaCap()));
+            rows.sharedFooter(R.string.HanakoDeletedMediaInfo);
 
-            items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoDeletedInChatsHeader)));
-            items.add(UItem.asCheck(ID_KEEP_REACTIONS, LocaleController.getString(R.string.PlusF07KeepReactions))
-                    .setChecked(PlusDeletedReactions.isKeepEnabled()));
-            items.add(UItem.asCheck(ID_LOG_DIALOGS, LocaleController.getString(R.string.PlusF07LogDialogs))
-                    .setChecked(PlusDeletedDialogs.isEnabled(acc)));
-            items.add(UItem.asButton(ID_OPEN_VANISHED, R.drawable.msg_archive,
-                    LocaleController.getString(R.string.PlusF07DeletedDialogsTitle),
-                    Integer.toString(PlusDeletedDialogs.count(acc))));
-            items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF07SettingsAbout)));
+            rows.header(R.string.HanakoRulesHeader);
+            rows.button(ID_RULE_ADD, R.drawable.msg_add, R.string.HanakoRuleAdd, null);
+            if (rows.items != null) {
+                ArrayList<MgDeletedRetention.Rule> rules = MgDeletedRetention.rules(acc);
+                for (int i = 0; i < rules.size() && i < 200; i++) {
+                    MgDeletedRetention.Rule r = rules.get(i);
+                    shownRules.add(r);
+                    String who = r.user == 0 ? HanakoKeepRuleActivity.chatName(acc, r.chat)
+                            : HanakoKeepRuleActivity.userName(acc, r.user) + " · " + HanakoKeepRuleActivity.chatName(acc, r.chat);
+                    rows.items.add(UItem.asButton(ID_RULE + i, who, MgDeletedRetention.keepLabel(r.keep)));
+                }
+            }
+            rows.footer(R.string.HanakoRulesInfo);
+        });
+        if (rows.items != null) requestSavedCounts();
+        rows.row(ID_CLEAR_HISTORY, LocaleController.getString(R.string.MercurygramClearSavedHistory), (id, title) -> {
+            UItem clear = UItem.asButton(id, R.drawable.msg_clear, title);
+            clear.red = true;
+            return clear;
+        });
+        if (rows.items != null) {
+            String summary = savedCounts != null ? savedCountsText(savedCounts)
+                    : LocaleController.getString(R.string.HanakoDeletedStorageInfo);
+            rows.items.add(UItem.asShadow(summary + "\n" + LocaleController.getString(R.string.HanakoArchiveScope)));
         }
-        requestSavedCounts();
-        UItem clear = UItem.asButton(ID_CLEAR_HISTORY, R.drawable.msg_clear,
-                LocaleController.getString(R.string.MercurygramClearSavedHistory));
-        clear.red = true;
-        items.add(clear);
-        items.add(UItem.asShadow(savedCounts != null ? savedCountsText(savedCounts)
-                : LocaleController.getString(R.string.HanakoDeletedStorageInfo)));
     }
 
-    private void fillPrivacy(ArrayList<UItem> items, int acc) {
-        items.add(UItem.asHeader(LocaleController.getString(R.string.PlusPromptHeader)));
+    private void fillPrivacy(Rows rows, int acc) {
+        rows.header(R.string.HanakoHubChats);
+        rows.check(ID_PREFER_SECRET, R.string.MercurygramPreferSecretChats, R.string.MercurygramPreferSecretChatsAbout,
+                () -> getUserConfig().mg.preferSecretChats);
+        rows.check(ID_DETAILS_MENU, R.string.MercurygramMessageDetailsMenu, () -> getUserConfig().mg.messageDetailsMenu);
+        rows.footer(0);
+
+        rows.button(ID_FILTERS, R.drawable.msg_archive_hide, R.string.PlusF04Title, HanakoSettingsActivity::filtersSummary);
+        rows.sharedFooter(0);
+
+        rows.header(R.string.HanakoActivityHints);
+        Row hints = rows.check(ID_LAST_SEEN_ON, R.string.HnkLastSeenHintsTitle, () -> HnkLastSeen.isEnabled(acc));
+        rows.when(hints, () -> HnkLastSeen.isEnabled(acc), () ->
+                rows.button(ID_LAST_SEEN_CLEAR, 0, R.string.HnkLastSeenHintsClear, null));
+        rows.footer(R.string.HnkLastSeenHintsAbout);
+
+        rows.header(R.string.PlusF14Header);
+        rows.check(ID_SHOW_DC, R.string.PlusF14ShowDc, () -> PlusProfileInfo.isShowDc());
+        rows.check(ID_SHOW_REG, R.string.PlusF14ShowRegDate, () -> PlusProfileInfo.isShowRegDate());
+        rows.sharedFooter(R.string.PlusF14About);
+
+        rows.header(R.string.PlusPromptHeader);
         for (int k = 0; k < PlusSendPrompts.KIND_COUNT; k++) {
-            items.add(UItem.asCheck(ID_SEND_PROMPT + k, PlusSendPrompts.label(k))
-                    .setChecked(PlusSendPrompts.isEnabled(k)));
+            final int kind = k;
+            rows.row(ID_SEND_PROMPT + kind, PlusSendPrompts.label(kind),
+                    (id, title) -> UItem.asCheck(id, title).setChecked(PlusSendPrompts.isEnabled(kind)));
         }
-        items.add(UItem.asShadow(LocaleController.getString(R.string.PlusPromptAbout)));
-
-        items.add(UItem.asHeader(LocaleController.getString(R.string.PlusF04Title)));
-        items.add(UItem.asButton(ID_FILTERS, R.drawable.msg_archive_hide,
-                LocaleController.getString(R.string.PlusF04Title), filtersSummary()));
-        items.add(UItem.asCheck(ID_LAST_SEEN_ON, LocaleController.getString(R.string.HnkLastSeenHintsTitle))
-                .setChecked(HnkLastSeen.isEnabled(acc)));
-        if (HnkLastSeen.isEnabled(acc)) {
-            items.add(UItem.asButton(ID_LAST_SEEN_CLEAR, LocaleController.getString(R.string.HnkLastSeenHintsClear)));
-        }
-        items.add(UItem.asShadow(LocaleController.getString(R.string.HnkLastSeenHintsAbout)));
-
-        items.add(UItem.asHeader(LocaleController.getString(R.string.PlusF14Header)));
-        items.add(UItem.asCheck(ID_SHOW_DC, LocaleController.getString(R.string.PlusF14ShowDc))
-                .setChecked(PlusProfileInfo.isShowDc()));
-        items.add(UItem.asCheck(ID_SHOW_REG, LocaleController.getString(R.string.PlusF14ShowRegDate))
-                .setChecked(PlusProfileInfo.isShowRegDate()));
-        items.add(UItem.asCheck(ID_DETAILS_MENU, LocaleController.getString(R.string.MercurygramMessageDetailsMenu))
-                .setChecked(getUserConfig().mg.messageDetailsMenu));
-        items.add(UItem.asCheck(ID_DELETE_ALL_DEFAULT, LocaleController.getString(R.string.MercurygramDeleteForAllByDefault))
-                .setChecked(getUserConfig().mg.deleteForAllByDefault));
-        items.add(UItem.asCheck(ID_PREFER_SECRET, LocaleController.getString(R.string.MercurygramPreferSecretChats))
-                .setChecked(getUserConfig().mg.preferSecretChats));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF14About)));
+        rows.sharedFooter(R.string.PlusPromptAbout);
     }
 
-    private void fillAppearance(ArrayList<UItem> items) {
-        items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoPageAppearance)));
-        items.add(UItem.asButton(ID_APPLY_RIN, R.drawable.msg_theme, LocaleController.getString(R.string.HanakoApplyRinTheme)));
-        items.add(UItem.asButton(ID_APPLY_HANAKO, R.drawable.msg_theme, LocaleController.getString(R.string.HanakoApplyHanakoTheme)));
-        items.add(UItem.asButtonCheck(ID_PITCH_BLACK, LocaleController.getString(R.string.HanakoPitchBlack),
-                LocaleController.getString(R.string.HanakoPitchBlackInfo)).setChecked(Theme.isPitchBlackEnabled()).setMultiline(true));
-        if (Theme.isPitchBlackEnabled()) {
-            items.add(UItem.asCheck(ID_PITCH_BLACK_WP, LocaleController.getString(R.string.HanakoPitchBlackWallpaper))
-                    .setChecked(Theme.isPitchBlackWallpaperEnabled()));
-        }
-        items.add(UItem.asShadow(null));
+    private void fillAppearance(Rows rows) {
+        rows.header(R.string.HanakoPromotions);
+        rows.check(ID_HIDE_SPONSORED_ADS, R.string.HanakoHideSponsoredAds, R.string.HanakoHideSponsoredAdsInfo,
+                () -> getUserConfig().mg.hideSponsoredAds);
+        rows.check(ID_HIDE_PREMIUM_PROMO, R.string.HanakoHidePremium, R.string.HanakoHidePremiumInfo,
+                () -> getUserConfig().mg.hidePremiumPromo);
+        rows.footer(0);
 
-        items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoPageChatsMessages)));
-        items.add(UItem.asCheck(ID_MESSAGE_SHOT, LocaleController.getString(R.string.PlusMessageShotSetting))
-                .setChecked(PlusMessageShot.isEnabled()));
-        items.add(UItem.asCheck(ID_CHAR_COUNTER, LocaleController.getString(R.string.MercurygramShowCharCounter))
-                .setChecked(getUserConfig().mg.showCharCounter));
-        items.add(UItem.asCheck(ID_REAR_ROUND, LocaleController.getString(R.string.MercurygramRearRoundCamera))
-                .setChecked(getUserConfig().mg.rearRoundCamera));
-        items.add(UItem.asCheck(ID_NO_LIVE_PHOTOS, LocaleController.getString(R.string.MercurygramDisableLivePhotosByDefault))
-                .setChecked(getUserConfig().mg.disableLivePhotosByDefault));
-        items.add(UItem.asCheck(ID_HIDE_CHAT_KB, LocaleController.getString(R.string.HideChatKeyboard))
-                .setChecked(getUserConfig().mg.hideChatKeyboard));
-        items.add(UItem.asCheck(ID_PROXIMITY_OFF, LocaleController.getString(R.string.MercurygramDisableProximitySensor))
-                .setChecked(SharedConfig.mg_disableProximitySensor));
-        items.add(UItem.asShadow(null));
+        rows.header(R.string.HanakoThemes);
+        rows.button(ID_APPLY_RIN, R.drawable.msg_theme, R.string.HanakoApplyRinTheme, null);
+        rows.button(ID_APPLY_HANAKO, R.drawable.msg_theme, R.string.HanakoApplyHanakoTheme, null);
+        Row black = rows.check(ID_PITCH_BLACK, R.string.HanakoPitchBlack, R.string.HanakoPitchBlackInfo, Theme::isPitchBlackEnabled);
+        rows.when(black, Theme::isPitchBlackEnabled, () ->
+                rows.check(ID_PITCH_BLACK_WP, R.string.HanakoPitchBlackWallpaper, Theme::isPitchBlackWallpaperEnabled));
+        rows.sharedFooter(0);
+
+        rows.header(R.string.HanakoPageChatsMessages);
+        rows.check(ID_CHAR_COUNTER, R.string.MercurygramShowCharCounter, () -> getUserConfig().mg.showCharCounter);
+        rows.check(ID_HIDE_CHAT_KB, R.string.HideChatKeyboard, () -> getUserConfig().mg.hideChatKeyboard);
+        rows.sharedCheck(ID_MESSAGE_SHOT, R.string.PlusMessageShotSetting, PlusMessageShot::isEnabled);
+        rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, () -> SharedConfig.mg_disableProximitySensor);
+        rows.footer(0);
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         final int acc = getCurrentAccount();
+        if (item.object instanceof Row) {
+            showResult((Row) item.object);
+            return;
+        }
+        if (terms.length != 0) return;
         if (item.id >= ID_NAV_BASE && item.id <= ID_NAV_BASE + PAGE_APPEARANCE) {
             open(this, item.id - ID_NAV_BASE);
             return;
@@ -386,7 +594,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             case ID_BACKUP: presentFragment(new HanakoBackupActivity()); break;
             case ID_API: presentFragment(new HanakoApiActivity()); break;
             case ID_TELEMETRY: presentFragment(new HanakoTelemetryActivity()); break;
-            case ID_FEEDBACK: HanakoTelemetryActivity.askFeedback(this, "hanako_settings", () -> Toast.makeText(getParentActivity(), LocaleController.getString(R.string.HanakoTelemetrySending), Toast.LENGTH_SHORT).show()); break;
+            case ID_FEEDBACK: HanakoTelemetryActivity.askFeedback(this, "hanako_settings", null); break;
             case ID_FLOOD_LOG: showFloodLog(); break;
             case ID_GHOST_ON:
                 PlusGhost.setEnabled(acc, !PlusGhost.isEnabled(acc));
@@ -440,11 +648,6 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 getUserConfig().saveConfig(false);
                 refresh();
                 break;
-            case ID_DELETE_ALL_DEFAULT:
-                getUserConfig().mg.deleteForAllByDefault = !getUserConfig().mg.deleteForAllByDefault;
-                getUserConfig().saveConfig(false);
-                refresh();
-                break;
             case ID_PREFER_SECRET:
                 getUserConfig().mg.preferSecretChats = !getUserConfig().mg.preferSecretChats;
                 getUserConfig().saveConfig(false);
@@ -457,6 +660,18 @@ public class HanakoSettingsActivity extends UniversalFragment {
             case ID_APPLY_HANAKO:
                 Theme.ThemeInfo hanako = Theme.getTheme("Hanako");
                 if (hanako != null) Theme.applyTheme(hanako, false);
+                break;
+            case ID_HIDE_PREMIUM_PROMO:
+                getUserConfig().mg.hidePremiumPromo = !getUserConfig().mg.hidePremiumPromo;
+                getUserConfig().saveConfig(false);
+                getNotificationCenter().postNotificationName(org.telegram.messenger.NotificationCenter.premiumPromoUpdated);
+                refresh();
+                break;
+            case ID_HIDE_SPONSORED_ADS:
+                getUserConfig().mg.hideSponsoredAds = !getUserConfig().mg.hideSponsoredAds;
+                getUserConfig().saveConfig(false);
+                getNotificationCenter().postNotificationName(org.telegram.messenger.NotificationCenter.hanakoSponsoredAdsChanged);
+                refresh();
                 break;
             case ID_PITCH_BLACK:
                 Theme.setPitchBlack(!Theme.isPitchBlackEnabled());
@@ -472,16 +687,6 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 break;
             case ID_CHAR_COUNTER:
                 getUserConfig().mg.showCharCounter = !getUserConfig().mg.showCharCounter;
-                getUserConfig().saveConfig(false);
-                refresh();
-                break;
-            case ID_REAR_ROUND:
-                getUserConfig().mg.rearRoundCamera = !getUserConfig().mg.rearRoundCamera;
-                getUserConfig().saveConfig(false);
-                refresh();
-                break;
-            case ID_NO_LIVE_PHOTOS:
-                getUserConfig().mg.disableLivePhotosByDefault = !getUserConfig().mg.disableLivePhotosByDefault;
                 getUserConfig().saveConfig(false);
                 refresh();
                 break;
@@ -538,9 +743,13 @@ public class HanakoSettingsActivity extends UniversalFragment {
         if (countsRequested) return;
         countsRequested = true;
         final int acc = getCurrentAccount();
+        final long owner = PlusUtil.archiveOwner(acc);
         org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
             int[] c = MgMessageHistory.getInstance().counts(acc, 0);
+            int vanished = PlusDeletedDialogs.count(acc);
             AndroidUtilities.runOnUIThread(() -> {
+                if (acc != getCurrentAccount() || !PlusUtil.ownsArchive(acc, owner)) return;
+                vanishedCount = Integer.toString(vanished);
                 savedCounts = c;
                 refresh();
             });
@@ -550,27 +759,13 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private void requestDeletedMediaSize() {
         if (sizeRequested) return;
         sizeRequested = true;
-        org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
-            long total = 0;
-            try {
-                total = dirSize(MgHistoryMedia.getDir(), 0);
-            } catch (Throwable ignore) {
-            }
-            final long sz = total;
-            AndroidUtilities.runOnUIThread(() -> {
-                deletedMediaSize = sz > 0 ? AndroidUtilities.formatFileSize(sz) : "";
-                refresh();
-            });
-        });
-    }
-
-    private static long dirSize(File f, int depth) {
-        if (f == null || !f.exists() || depth > 4) return 0;
-        if (f.isFile()) return f.length();
-        long n = 0;
-        File[] children = f.listFiles();
-        if (children != null) for (File c : children) n += dirSize(c, depth + 1);
-        return n;
+        final int acc = getCurrentAccount();
+        final long owner = PlusUtil.archiveOwner(acc);
+        MgHistoryMedia.measureAsync(owner, sz -> AndroidUtilities.runOnUIThread(() -> {
+            if (acc != getCurrentAccount() || !PlusUtil.ownsArchive(acc, owner)) return;
+            deletedMediaSize = sz > 0 ? AndroidUtilities.formatFileSize(sz) : "";
+            refresh();
+        }));
     }
 
     private void showMediaPicker(boolean cap) {
@@ -624,6 +819,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
     }
 
     private void confirmClearSavedHistory() {
+        final int account = getCurrentAccount();
+        final long owner = PlusUtil.archiveOwner(account);
         Context context = getParentActivity();
         if (context == null) return;
         new AlertDialog.Builder(context)
@@ -631,14 +828,14 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 .setMessage(LocaleController.getString(R.string.MercurygramClearSavedHistoryConfirm))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
-                    MgMessageHistory.getInstance().clearAll();
+                    MgMessageHistory.getInstance().clearAccount(account, owner);
                     AndroidUtilities.runOnUIThread(() -> {
                         savedCounts = null;
                         countsRequested = false;
                         sizeRequested = false;
                         deletedMediaSize = "";
                         refresh();
-                    }, 300);
+                    });
                 }))
                 .show();
     }

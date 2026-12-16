@@ -1,15 +1,31 @@
-# Hanako
+# Hanako 🌸
 
-fork of [forkgram classic](https://github.com/forkgram/forkgram-classic) (13.3.5) with a few vibecoded patches on top.
+Hanako is an unofficial Telegram client for Android. It keeps Forkgram Classic’s familiar interface and adds a few ways to make chats feel more like yours.
 
-nothing super serious and updates will probably be rare, so don't expect quick fixes. Hanako keeps Forkgram's pre-Liquid-Glass UI and puts everything she adds under **Settings -> Hanako**, separate from upstream Forkgram switches.
+## What’s different
 
-## what got added
+- **Classic look:** Hanako light and Rin dark themes, with an optional OLED-black look.
+- **More control over chats:** Ghost Mode, per-chat exceptions, and confirmation before sending selected media or starting a call.
+- **Local tools:** Keep selected deleted or edited messages, open saved chats offline, and export saved history as HTML or JSON.
 
-- ghost mode to hide online state, reads, typing, and story views, plus a chat-list toggle, per-chat exceptions, quick read-allow, and story guards
-- inline anti-delete and edit diffs, deleted media retention with its own gallery and size/type/chat rules, frozen reactions, plus offline reading and HTML/JSON export for deleted or banned chats
-- local pins and local folders past Telegram's server limits, cross-account forwarding, bulk deletes over 100 messages, and editing while sending
-- send confirmations before voice notes, round videos, GIFs, stickers, or calls, alongside regex and user message filters
-- Rin (dark) and Hanako (light) themes with OLED pitch-black, slim message shots, profile DC and rough registration estimates, passive last-seen hints, encrypted session backups, and opt-in self-hosted telemetry with a feedback note box
+Open **Settings** and search for **Hanako** to find the options. Ghost Mode isn’t an anonymity guarantee: check which actions the toggles cover before relying on them.
 
-GPLv2, Google Play stripped in CI. build instructions are in [BUILDING.md](BUILDING.md).
+**In development, not in 2.05:** Telegram sponsored ads are hidden by default. Change this for each account in **Hanako → Appearance & chats → Hide sponsored ads**. Ordinary posts and Telegram’s own ad preference are unchanged.
+
+## Download
+
+**Treat [Hanako 2.05](https://github.com/guincalo/Hanako/releases/tag/v2.05) as a preview.** The APK is for arm64-v8a. A build passed CI, but device testing and upgrades for the distributed APK have not been verified. Keep a working client available and back up your session securely before upgrading. Keep session backups private.
+
+Download the APK and its matching `.sha256` file from the same release. The checksum verifies file integrity; it doesn’t tell you whether the APK has been tested. If Android rejects an upgrade, don’t uninstall just to get past the warning: first confirm the app and signing certificate match and that you can recover your account.
+
+## Feedback and diagnostics
+
+Passive diagnostics are **off by default**. If you opt in, Hanako can send feature counts, feature settings, error details, app and Android versions, device model, and a random installation ID. Sending a feedback note is a separate action and can send it even with passive diagnostics off. Don’t include phone numbers, private chats, or backups in feedback.
+
+When reporting a problem, include your Hanako version, Android version, what you expected, and the shortest steps that reproduce it.
+
+## Build from source
+
+See [BUILDING.md](BUILDING.md) and [RELEASING.md](RELEASING.md).
+
+Hanako is based on [Forkgram Classic](https://github.com/forkgram/forkgram-classic), itself based on Telegram for Android. Source is available under [GPL-2.0](LICENSE).

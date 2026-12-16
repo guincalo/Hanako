@@ -3103,6 +3103,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             .add(NotificationCenter.storiesEnabledUpdate)
             .add(NotificationCenter.unconfirmedAuthUpdate)
             .add(NotificationCenter.premiumPromoUpdated)
+            .add(NotificationCenter.hanakoSponsoredAdsChanged)
             .add(NotificationCenter.starBalanceUpdated)
             .add(NotificationCenter.starSubscriptionsLoaded)
             .add(NotificationCenter.communityPendingRequestsUpdate)
@@ -6092,22 +6093,27 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    private boolean allowPremiumHints() {
+        return !getUserConfig().mg.hidePremiumPromo && !getMessagesController().premiumFeaturesBlocked()
+                && folderId == 0 && communityId == 0;
+    }
+
     public boolean isPremiumRestoreHintVisible() {
-        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && folderId == 0 && communityId == 0) {
+        if (allowPremiumHints()) {
             return MessagesController.getInstance(currentAccount).pendingSuggestions.contains("PREMIUM_RESTORE") && !getUserConfig().isPremium() && MediaDataController.getInstance(currentAccount).getPremiumHintAnnualDiscount(false) != null;
         }
         return false;
     }
 
     public boolean isPremiumChristmasHintVisible() {
-        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && folderId == 0 && communityId == 0) {
+        if (allowPremiumHints()) {
             return MessagesController.getInstance(currentAccount).pendingSuggestions.contains("PREMIUM_CHRISTMAS");
         }
         return false;
     }
 
     public boolean isPremiumHintVisible() {
-        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && folderId == 0 && communityId == 0) {
+        if (allowPremiumHints()) {
             if (MessagesController.getInstance(currentAccount).pendingSuggestions.contains("PREMIUM_UPGRADE") && getUserConfig().isPremium() || MessagesController.getInstance(currentAccount).pendingSuggestions.contains("PREMIUM_ANNUAL") && !getUserConfig().isPremium()) {
                 if (UserConfig.getInstance(currentAccount).isPremium() ? !BuildVars.useInvoiceBilling() && MediaDataController.getInstance(currentAccount).getPremiumHintAnnualDiscount(true) != null : MediaDataController.getInstance(currentAccount).getPremiumHintAnnualDiscount(false) != null) {
                     isPremiumHintUpgrade = MessagesController.getInstance(currentAccount).pendingSuggestions.contains("PREMIUM_UPGRADE");
@@ -11698,6 +11704,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateDialogsHint();
         } else if (id == NotificationCenter.premiumPromoUpdated) {
             updateDialogsHint();
+        } else if (id == NotificationCenter.hanakoSponsoredAdsChanged) {
+            if (searchViewPager != null && searchViewPager.dialogsSearchAdapter != null) {
+                searchViewPager.dialogsSearchAdapter.onSponsoredAdsChanged();
+            }
         } else if (id == NotificationCenter.starBalanceUpdated || id == NotificationCenter.starSubscriptionsLoaded) {
             updateDialogsHint();
         } else if (id == NotificationCenter.appConfigUpdated) {
@@ -14162,6 +14172,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private void openWriteContacts() {
         Bundle args = new Bundle();
         args.putBoolean("destroyAfterSelect", true);
+        if (getUserConfig().mg.preferSecretChats) {
+            // Same picker as New Secret Chat in LaunchActivity.
+            args.putBoolean("onlyUsers", true);
+            args.putBoolean("createSecretChat", true);
+            args.putBoolean("allowBots", false);
+            args.putBoolean("allowSelf", false);
+        }
         presentFragment(new ContactsActivity(args));
     }
 

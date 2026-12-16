@@ -14,7 +14,6 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Stories.StoriesController;
 
 import java.util.ArrayList;
@@ -271,7 +270,7 @@ public final class PlusStoryGuard {
 
     // ---- settings (MercurygramSettingsActivity) ----
 
-    private static String openModeLabel(int mode) {
+    public static String openModeLabel(int mode) {
         switch (mode) {
             case OPEN_NEVER:
                 return LocaleController.getString(R.string.PlusF06ModeNever);
@@ -280,13 +279,6 @@ public final class PlusStoryGuard {
             default:
                 return LocaleController.getString(R.string.PlusF06ModeIfVisible);
         }
-    }
-
-    public static void addSettingsItems(ArrayList<UItem> items, int account) {
-        items.add(UItem.asHeader(LocaleController.getString(R.string.PlusF06Header)));
-        items.add(UItem.asButton(ID_OPEN_MODE, LocaleController.getString(R.string.PlusF06OpenMode), openModeLabel(getOpenMode(account))));
-        items.add(UItem.asCheck(ID_CONFIRM_INTERACT, LocaleController.getString(R.string.PlusF06ConfirmInteract)).setChecked(isConfirmInteract(account)));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF06About)));
     }
 
     /** @return true when the click was ours; {@code refresh} is run after a change. */

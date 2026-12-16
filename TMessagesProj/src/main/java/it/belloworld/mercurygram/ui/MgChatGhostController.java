@@ -37,7 +37,7 @@ public final class MgChatGhostController {
         ArrayList<Integer> mgDeleteList = markAsDeletedMessages;
         if (host.getUserConfig().mg.savedMessagesHistory && host.getChatMode() == ChatActivity.MODE_DEFAULT && !movedToScheduled
                 && it.belloworld.mercurygram.MgDeletedRetention.shouldSave(host.getCurrentAccount(), host.getDialogId())) {
-            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(-channelId);
+            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(host.getCurrentAccount(), -channelId);
             long now = System.currentTimeMillis();
             for (int i = 0; i < resolved.size(); i++) {
                 MessageObject mo = resolved.get(i);

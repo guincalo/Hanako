@@ -7,7 +7,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -55,9 +54,10 @@ public final class HanakoQuick {
             msg.append(LocaleController.getString(R.string.HanakoIntroGhostOff));
         }
         if (uc.mg.savedMessagesHistory) {
-            msg.append("\n\n").append(LocaleController.getString(R.string.HanakoIntroDeleted));
+            msg.append("\n\n").append(LocaleController.getString(MgDeletedRetention.needsPeriodReview(account)
+                    ? R.string.HanakoReviewRetention : R.string.HanakoIntroDeleted));
         }
-        if (MessagesController.getGlobalMainSettings().getBoolean("lockPremium", false)) {
+        if (uc.mg.hidePremiumPromo) {
             msg.append("\n\n").append(LocaleController.getString(R.string.HanakoIntroPromo));
         }
         try {

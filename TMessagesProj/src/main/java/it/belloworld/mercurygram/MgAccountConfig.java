@@ -16,15 +16,18 @@ import java.util.ArrayList;
  */
 public class MgAccountConfig {
 
+    private static final boolean HIDE_SPONSORED_ADS_DEFAULT = true;
+
     public boolean rearRoundCamera = false;
     public boolean hideChatKeyboard = false;
     public boolean hideAllTab = false;
     public int defaultFolderId = 0;
-    public boolean messageDetailsMenu = false;
+    public boolean messageDetailsMenu = true;
     public boolean disableLivePhotosByDefault = false;
     public boolean savedMessagesHistory = true;
     public boolean hideStories = false;
     public boolean hidePremiumPromo = true;
+    public boolean hideSponsoredAds = HIDE_SPONSORED_ADS_DEFAULT;
     public boolean disableGlobalSearch = false;
     public boolean disableAiEditor = false;
     public boolean disableAiSummary = false;
@@ -82,6 +85,7 @@ public class MgAccountConfig {
         editor.putBoolean("savedMessagesHistory", savedMessagesHistory);
         editor.putBoolean("hideStories", hideStories);
         editor.putBoolean("hidePremiumPromo", hidePremiumPromo);
+        editor.putBoolean("hideSponsoredAds", hideSponsoredAds);
         editor.putBoolean("disableGlobalSearch", disableGlobalSearch);
         editor.putBoolean("disableAiEditor", disableAiEditor);
         editor.putBoolean("disableAiSummary", disableAiSummary);
@@ -104,11 +108,12 @@ public class MgAccountConfig {
         hideChatKeyboard = preferences.getBoolean("hideChatKeyboard", false);
         hideAllTab = preferences.getBoolean("hideAllTab", false);
         defaultFolderId = preferences.getInt("defaultFolderId", 0);
-        messageDetailsMenu = preferences.getBoolean("messageDetailsMenu", false);
+        messageDetailsMenu = preferences.getBoolean("messageDetailsMenu", true);
         disableLivePhotosByDefault = preferences.getBoolean("disableLivePhotosByDefault", false);
         savedMessagesHistory = preferences.getBoolean("savedMessagesHistory", true);
         hideStories = preferences.getBoolean("hideStories", false);
         hidePremiumPromo = preferences.getBoolean("hidePremiumPromo", true);
+        hideSponsoredAds = preferences.getBoolean("hideSponsoredAds", HIDE_SPONSORED_ADS_DEFAULT);
         disableGlobalSearch = preferences.getBoolean("disableGlobalSearch", false);
         disableAiEditor = preferences.getBoolean("disableAiEditor", false);
         disableAiSummary = preferences.getBoolean("disableAiSummary", false);
@@ -137,11 +142,12 @@ public class MgAccountConfig {
         hideChatKeyboard = false;
         hideAllTab = false;
         defaultFolderId = 0;
-        messageDetailsMenu = false;
+        messageDetailsMenu = true;
         disableLivePhotosByDefault = false;
         savedMessagesHistory = true;
         hideStories = false;
         hidePremiumPromo = true;
+        hideSponsoredAds = HIDE_SPONSORED_ADS_DEFAULT;
         disableGlobalSearch = false;
         disableAiEditor = false;
         disableAiSummary = false;

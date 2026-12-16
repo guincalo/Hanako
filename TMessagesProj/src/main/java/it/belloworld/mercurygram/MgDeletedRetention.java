@@ -53,6 +53,10 @@ public final class MgDeletedRetention {
     private static final long PRUNE_EVERY_MS = 6L * 60 * 60 * 1000;
 
     private static final long[] lastPrune = new long[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final long[] pruneOwners = new long[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final long[] exceptionOwners = new long[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final long[] ruleOwners = new long[UserConfig.MAX_ACCOUNT_COUNT];
+    private static volatile Boolean legacyRules;
 
     /** account -> dialogId -> {type, value}; loaded lazily, written through. */
     @SuppressWarnings("unchecked")
@@ -88,12 +92,43 @@ public final class MgDeletedRetention {
 
     // ---- per-type periods ----
 
+    // Old per-slot policies may include private chat IDs or a “never save” rule.
+    // Neither claim them on login nor silently replace restrictions with “forever”.
+    private static boolean hasLegacyRules() {
+        Boolean cached = legacyRules;
+        if (cached != null) return cached;
+        for (Map.Entry<String, ?> entry : prefs().getAll().entrySet()) {
+            String key = entry.getKey();
+            if ((key.matches("[rx][0-9]+") && !"".equals(entry.getValue()))
+                    || key.matches("mo[0-9]+_.*")
+                    || (key.matches("t[0-9]+_[0-9]+") && !Integer.valueOf(KEEP_FOREVER).equals(entry.getValue()))) {
+                legacyRules = true;
+                return true;
+            }
+        }
+        legacyRules = false;
+        return false;
+    }
+
+    public static boolean needsPeriodReview(int account) {
+        if (!hasLegacyRules()) return false;
+        long owner = PlusUtil.archiveOwner(account);
+        for (int type = 0; type < TYPE_COUNT; type++) {
+            if (!prefs().contains("t" + owner + "_" + type)) return true;
+        }
+        return false;
+    }
+
     public static int getTypePeriod(int account, int type) {
-        return prefs().getInt("t" + account + "_" + type, KEEP_FOREVER);
+        long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return KEEP_OFF;
+        return prefs().getInt("t" + owner + "_" + type, hasLegacyRules() ? KEEP_OFF : KEEP_FOREVER);
     }
 
     public static void setTypePeriod(int account, int type, int period) {
-        prefs().edit().putInt("t" + account + "_" + type, period).apply();
+        long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return;
+        prefs().edit().putInt("t" + owner + "_" + type, period).apply();
         requestPrune(account, true);
     }
 
@@ -101,10 +136,11 @@ public final class MgDeletedRetention {
 
     private static LinkedHashMap<Long, int[]> exc(int account) {
         synchronized (exceptions) {
+            long owner = PlusUtil.archiveOwner(account);
             LinkedHashMap<Long, int[]> m = exceptions[account];
-            if (m == null) {
+            if (m == null || exceptionOwners[account] != owner) {
                 m = new LinkedHashMap<>();
-                String raw = prefs().getString("x" + account, "");
+                String raw = prefs().getString("x" + owner, "");
                 if (raw != null && !raw.isEmpty()) {
                     for (String part : raw.split(";")) {
                         String[] f = part.split(":");
@@ -117,6 +153,7 @@ public final class MgDeletedRetention {
                         }
                     }
                 }
+                exceptionOwners[account] = owner;
                 exceptions[account] = m;
             }
             return m;
@@ -124,6 +161,7 @@ public final class MgDeletedRetention {
     }
 
     private static void saveExc(int account) {
+        final long owner = PlusUtil.archiveOwner(account);
         StringBuilder sb = new StringBuilder();
         synchronized (exceptions) {
             for (Map.Entry<Long, int[]> e : exc(account).entrySet()) {
@@ -133,7 +171,7 @@ public final class MgDeletedRetention {
                 sb.append(e.getKey()).append(':').append(e.getValue()[0]).append(':').append(e.getValue()[1]);
             }
         }
-        prefs().edit().putString("x" + account, sb.toString()).apply();
+        if (PlusUtil.ownsArchive(account, owner)) prefs().edit().putString("x" + owner, sb.toString()).apply();
     }
 
     /** The chat's own period, or {@link #KEEP_DEFAULT} when it has no exception. */
@@ -254,11 +292,14 @@ public final class MgDeletedRetention {
             return;
         }
         long now = System.currentTimeMillis();
+        final long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return;
         synchronized (lastPrune) {
-            if (!force && now - lastPrune[account] < PRUNE_EVERY_MS) {
+            if (!force && pruneOwners[account] == owner && now - lastPrune[account] < PRUNE_EVERY_MS) {
                 return;
             }
             lastPrune[account] = now;
+            pruneOwners[account] = owner;
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -272,7 +313,7 @@ public final class MgDeletedRetention {
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
-                MgMessageHistory.getInstance().pruneByRetention(account);
+                if (PlusUtil.ownsArchive(account, owner)) MgMessageHistory.getInstance().pruneByRetention(account);
             } catch (Throwable t) {
                 FileLog.e(t);
             }
@@ -367,12 +408,13 @@ public final class MgDeletedRetention {
 
     private static LinkedHashMap<String, Rule> ruleMap(int account) {
         synchronized (rules) {
+            long owner = PlusUtil.archiveOwner(account);
             LinkedHashMap<String, Rule> m = rules[account];
-            if (m != null) {
+            if (m != null && ruleOwners[account] == owner) {
                 return m;
             }
             m = new LinkedHashMap<>();
-            String raw = prefs().getString("r" + account, "");
+            String raw = prefs().getString("r" + owner, "");
             for (String part : raw.split(";")) {
                 String[] f = part.split(":");
                 if (f.length == 3) {
@@ -383,30 +425,14 @@ public final class MgDeletedRetention {
                     }
                 }
             }
-            // 2.01's "stop keeping media here" becomes a chat rule that keeps text only
-            SharedPreferences.Editor e = null;
-            String prefix = "mo" + account + "_";
-            for (String k : prefs().getAll().keySet()) {
-                if (k.startsWith(prefix)) {
-                    try {
-                        long did = Long.parseLong(k.substring(prefix.length()));
-                        m.put(did + ":0", new Rule(did, 0, KEEP_TEXT));
-                    } catch (NumberFormatException ignore) {
-                    }
-                    if (e == null) e = prefs().edit();
-                    e.remove(k);
-                }
-            }
+            ruleOwners[account] = owner;
             rules[account] = m;
-            if (e != null) {
-                e.apply();
-                saveRules(account);
-            }
             return m;
         }
     }
 
     private static void saveRules(int account) {
+        final long owner = PlusUtil.archiveOwner(account);
         StringBuilder sb = new StringBuilder();
         synchronized (rules) {
             for (Rule r : ruleMap(account).values()) {
@@ -414,7 +440,7 @@ public final class MgDeletedRetention {
                 sb.append(r.chat).append(':').append(r.user).append(':').append(r.keep);
             }
         }
-        prefs().edit().putString("r" + account, sb.toString()).apply();
+        if (PlusUtil.ownsArchive(account, owner)) prefs().edit().putString("r" + owner, sb.toString()).apply();
     }
 
     /** Every rule of the account, newest first. */

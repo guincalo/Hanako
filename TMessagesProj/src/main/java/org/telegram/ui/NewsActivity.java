@@ -227,6 +227,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     @Override public boolean onFragmentCreate() {
         if (!super.onFragmentCreate()) return false;
         getNotificationCenter().addWeakObserver(this, NotificationCenter.channelNewsUpdated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.hanakoSponsoredAdsChanged);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didReceiveNewMessages);
         for (int i = 0; i < reads.length; i++) reads[i] = new FeedReports.Reads(currentAccount, surface(i));
         AndroidUtilities.runOnUIThread(telemetryTick, 100);
@@ -235,7 +236,13 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.channelNewsUpdated) {
+        if (id == NotificationCenter.hanakoSponsoredAdsChanged) {
+            for (int page = 0; page < adQueues.length; ++page) {
+                adQueues[page] = null;
+                if (feeds[page].loaded || feeds[page].loading) requestAds(page);
+            }
+            updateAds();
+        } else if (id == NotificationCenter.channelNewsUpdated) {
             loadFeed(1, true);
         } else if (id == NotificationCenter.didReceiveNewMessages) {
             long dialogId = (Long) args[0];
@@ -1484,6 +1491,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         }
         if (searchRunnable != null) AndroidUtilities.cancelRunOnUIThread(searchRunnable);
         getNotificationCenter().removeObserver(this, NotificationCenter.channelNewsUpdated);
+        getNotificationCenter().removeObserver(this, NotificationCenter.hanakoSponsoredAdsChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.didReceiveNewMessages);
         Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
@@ -1808,7 +1816,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     // MARK: [NEWS-ADS] sponsored posts from the server
 
     private NewsAds.Queue adQueue(int page) {
-        if (page < 0 || page >= adQueues.length) return null;
+        if (page < 0 || page >= adQueues.length || getUserConfig().mg.hideSponsoredAds) return null;
         if (adQueues[page] == null) adQueues[page] = new NewsAds.Queue(currentAccount, page == 0);
         return adQueues[page];
     }
@@ -1818,7 +1826,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         NewsAds.Queue queue = adQueue(page);
         if (queue == null || destroyed || NewsAds.getDesign() == NewsAds.DESIGN_OFF) return;
         queue.load(classGuid, () -> {
-            if (destroyed) return;
+            if (destroyed || queue != adQueues[page]) return;
             FeedState state = feeds[page];
             if (state.list != null) state.list.post(() -> placeAds(page));
         });

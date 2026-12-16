@@ -4230,7 +4230,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.fileLoadFailed) {
+        if (id == NotificationCenter.hanakoSponsoredAdsChanged) {
+            if (ads != null && UserConfig.getInstance(account).mg.hideSponsoredAds) {
+                ads.stop();
+                ads = null;
+            }
+        } else if (id == NotificationCenter.fileLoadFailed) {
             String location = (String) args[0];
             for (int a = 0; a < 3; a++) {
                 if (currentFileNames[a] != null && currentFileNames[a].equals(location)) {
@@ -16390,7 +16395,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     ads.stop();
                     ads = null;
                 }
-                if (newMessageObject != null) {
+                if (newMessageObject != null && !UserConfig.getInstance(newMessageObject.currentAccount).mg.hideSponsoredAds) {
                     ads = VideoAds.make(newMessageObject.currentAccount, newMessageObject.getDialogId(), newMessageObject.getId(), BulletinFactory.of(containerView, resourcesProvider));
                     ads.setWaitingPaused(videoPlayer == null || videoPlayer.isPlaying() && videoPlayer.getPlaybackState() == ExoPlayer.STATE_READY);
                     ads.setPauseOnPopupCallback(() -> {
@@ -18251,6 +18256,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             .createWeakObserversGroup(this)
             .addGlobal(NotificationCenter.emojiLoaded)
             .add(NotificationCenter.fileLoadFailed)
+            .add(NotificationCenter.hanakoSponsoredAdsChanged)
             .add(NotificationCenter.fileLoaded)
             .add(NotificationCenter.customStickerCreated)
             .add(NotificationCenter.fileLoadProgressChanged)

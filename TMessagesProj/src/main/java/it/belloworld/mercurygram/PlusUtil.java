@@ -22,6 +22,25 @@ public final class PlusUtil {
         return account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT;
     }
 
+    // Legacy SQLite account keys are non-negative login slots of unknown
+    // ownership. Leave them untouched. Telegram IDs fit in 52 bits, giving
+    // us room for a test-server bit without a schema migration.
+    public static final long NO_OWNER = Long.MIN_VALUE;
+
+    public static long archiveOwner(int account) {
+        long uid = validAccount(account) ? UserConfig.getInstance(account).getClientUserId() : 0;
+        return uid > 0 ? archiveKey(uid, org.telegram.tgnet.ConnectionsManager.native_isTestBackend(account) != 0) : NO_OWNER;
+    }
+
+    static long archiveKey(long uid, boolean testBackend) {
+        if (uid <= 0 || uid > Long.MAX_VALUE / 2) return NO_OWNER;
+        return -(2 * uid + (testBackend ? 1 : 0));
+    }
+
+    public static boolean ownsArchive(int account, long owner) {
+        return owner != NO_OWNER && owner == archiveOwner(account);
+    }
+
     // ---- per-account preference keys ----
     //
     // Per-account feature settings (ghost mode, activity log) used to be keyed by the account

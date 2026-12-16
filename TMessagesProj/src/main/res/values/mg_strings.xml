@@ -38,7 +38,7 @@
     <string name="MercurygramSavedMessagesDeleted">deleted</string>
     <string name="MercurygramSavedMessagesEmpty">(no text)</string>
     <string name="MercurygramClearSavedHistory">Clear saved message history</string>
-    <string name="MercurygramClearSavedHistoryConfirm">Permanently delete all saved deleted and edited messages?</string>
+    <string name="MercurygramClearSavedHistoryConfirm">Permanently delete saved messages, edits and local media copies for this account? Vanished chats and their previews stay in a separate log.</string>
     <string name="MercurygramEditHistory">Edit history</string>
     <string name="MercurygramEditHistoryTitle">Edit history</string>
     <string name="MercurygramEditHistoryCurrent">Current version</string>

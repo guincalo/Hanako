@@ -840,7 +840,7 @@ public class LocationController extends BaseController implements NotificationCe
             for (int a = 0, N = messages.size(); a < N; a++) {
                 req.id.add(messages.get(a).id);
             }
-            it.belloworld.mercurygram.PlusGhost.noteContentRead(dialogId, req.id);
+            it.belloworld.mercurygram.PlusGhost.noteContentRead(dialogId, req);
             request = req;
         }
         getConnectionsManager().sendRequest(request, (response, error) -> {

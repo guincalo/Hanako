@@ -21,6 +21,7 @@ import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -67,12 +68,32 @@ public class MgMessageHistory {
     private static volatile MgMessageHistory instance;
 
     private final DbHelper dbHelper;
-    @SuppressWarnings("unchecked")
-    private final LongSparseArray<List<Entry>>[] deletedCache = new LongSparseArray[UserConfig.MAX_ACCOUNT_COUNT];
-    @SuppressWarnings("unchecked")
-    private final LongSparseArray<SparseArray<Long>>[] deletedWhenCache = new LongSparseArray[UserConfig.MAX_ACCOUNT_COUNT];
-    @SuppressWarnings("unchecked")
-    private final LongSparseArray<Set<Integer>>[] editedMidsCache = new LongSparseArray[UserConfig.MAX_ACCOUNT_COUNT];
+    // A replacement login gets a fresh cache. Loads already in flight
+    // cannot populate the new owner's cache.
+    private static final class Cache {
+        final long owner;
+        final LongSparseArray<List<Entry>> deleted = new LongSparseArray<>();
+        final LongSparseArray<SparseArray<Long>> when = new LongSparseArray<>();
+        final LongSparseArray<Set<Integer>> edited = new LongSparseArray<>();
+        final LongSparseArray<SparseLongArray> pending = new LongSparseArray<>();
+
+        Cache(long owner) {
+            this.owner = owner;
+        }
+    }
+
+    private final Cache[] caches = new Cache[UserConfig.MAX_ACCOUNT_COUNT];
+
+    private Cache cacheFor(int account) {
+        long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return null;
+        synchronized (cacheLock) {
+            if (caches[account] == null || caches[account].owner != owner) {
+                caches[account] = new Cache(owner);
+            }
+            return caches[account];
+        }
+    }
 
     public static class Entry {
         public final int kind;
@@ -83,8 +104,14 @@ public class MgMessageHistory {
         /** Saved copy of the media / video thumbnail, or null (may no longer exist). */
         public final String mediaPath;
         public final String thumbPath;
+        // For the display cache, keep the original blob rather than a mutable message.
+        private final byte[] snapshot;
 
         Entry(int kind, long dialogId, int mid, long whenMs, TLRPC.Message message, String mediaPath, String thumbPath) {
+            this(kind, dialogId, mid, whenMs, message, mediaPath, thumbPath, null);
+        }
+
+        private Entry(int kind, long dialogId, int mid, long whenMs, TLRPC.Message message, String mediaPath, String thumbPath, byte[] snapshot) {
             this.kind = kind;
             this.dialogId = dialogId;
             this.mid = mid;
@@ -92,6 +119,15 @@ public class MgMessageHistory {
             this.message = message;
             this.mediaPath = mediaPath;
             this.thumbPath = thumbPath;
+            this.snapshot = snapshot;
+        }
+
+        private TLRPC.Message newDisplayMessage() {
+            TLRPC.Message copy = deserialize(snapshot);
+            if (copy != null) {
+                MgHistoryMedia.apply(copy, mediaPath, thumbPath);
+            }
+            return copy;
         }
     }
 
@@ -219,16 +255,16 @@ public class MgMessageHistory {
         if (!UserConfig.getInstance(account).mg.savedMessagesHistory || mids == null || mids.isEmpty()) {
             return;
         }
-        markRemote(dialogId, mids);
-        archive(account, dialogId, mids, true, null);
+        Cache cache = cacheFor(account);
+        if (cache == null) return;
+        markRemote(cache.pending, dialogId, mids);
+        archive(account, cache.owner, dialogId, mids, true, null);
     }
 
     // Keeps remote deleted mids briefly per (account, dialogKey) so multiple open ChatActivity fragments
     // (chat + topic/preview/parent) see the same server delete without racing to consume it.
     private static final long REMOTE_TTL_MS = 10_000L;
-    private final LongSparseArray<SparseLongArray> remotePending = new LongSparseArray<>();
-
-    public void markRemote(long dialogId, Collection<Integer> mids) {
+    private void markRemote(LongSparseArray<SparseLongArray> remotePending, long dialogId, Collection<Integer> mids) {
         if (mids == null || mids.isEmpty()) {
             return;
         }
@@ -257,7 +293,10 @@ public class MgMessageHistory {
     }
 
     /** Returns live server-deleted mids for this key within the active window (non-destructive across observers). */
-    public Set<Integer> takeRemote(long dialogId) {
+    public Set<Integer> takeRemote(int account, long dialogId) {
+        Cache cache = cacheFor(account);
+        if (cache == null) return Collections.emptySet();
+        LongSparseArray<SparseLongArray> remotePending = cache.pending;
         long now = SystemClock.elapsedRealtime();
         synchronized (remotePending) {
             SparseLongArray map = remotePending.get(dialogId);
@@ -294,7 +333,7 @@ public class MgMessageHistory {
                 replacements.put(m.id, m);
             }
         }
-        archive(account, dialogId, mids, false, replacements);
+        archive(account, PlusUtil.archiveOwner(account), dialogId, mids, false, replacements);
     }
 
     /** One row to insert, with the media copy to run once the insert sticks. */
@@ -310,10 +349,10 @@ public class MgMessageHistory {
         }
     }
 
-    private static Pending makePending(int account, long uid, TLRPC.Message message, byte[] bytes,
+    private static Pending makePending(long owner, long uid, TLRPC.Message message, byte[] bytes,
                                        long now, MgHistoryMedia.Plan plan, boolean runPlan, int note) {
         ContentValues cv = new ContentValues();
-        cv.put("account", account);
+        cv.put("account", owner);
         cv.put("dialog_id", uid);
         cv.put("mid", message.id);
         cv.put("data", bytes);
@@ -323,7 +362,7 @@ public class MgMessageHistory {
         }
         if (plan != null) {
             cv.put("media_path", plan.mediaPath);
-            if (plan.thumbPath != null) {
+            if (plan.thumbPath != null && (runPlan || new File(plan.thumbPath).isFile())) {
                 cv.put("thumb_path", plan.thumbPath);
             }
         }
@@ -335,7 +374,7 @@ public class MgMessageHistory {
      *                     only copied when the edit replaces it (otherwise the
      *                     current message still references the same file).
      */
-    private void archive(int account, long dialogId, ArrayList<Integer> mids, boolean deleted,
+    private void archive(int account, long owner, long dialogId, ArrayList<Integer> mids, boolean deleted,
                          SparseArray<TLRPC.Message> replacements) {
         if (!UserConfig.getInstance(account).mg.savedMessagesHistory || mids == null || mids.isEmpty()
                 || DialogObject.isEncryptedDialog(dialogId)) {
@@ -344,6 +383,7 @@ public class MgMessageHistory {
         final ArrayList<Integer> midsCopy = new ArrayList<>(mids);
         final MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!PlusUtil.ownsArchive(account, owner)) return;
             SQLiteCursor cursor = null;
             ArrayList<Pending> rows = new ArrayList<>();
             try {
@@ -374,14 +414,14 @@ public class MgMessageHistory {
                     if (note != MgDeletedRetention.NOTE_KEPT) {
                         // keep the text only
                     } else if (deleted) {
-                        plan = MgHistoryMedia.plan(account, uid, message, "d" + now);
+                        plan = MgHistoryMedia.plan(account, owner, uid, message, "d" + now);
                     } else {
                         TLRPC.Message replacement = replacements != null ? replacements.get(message.id) : null;
                         if (replacement == null || !MgHistoryMedia.sameMedia(message, replacement)) {
-                            plan = MgHistoryMedia.plan(account, uid, message, "e" + now);
+                            plan = MgHistoryMedia.plan(account, owner, uid, message, "e" + now);
                         }
                     }
-                    rows.add(makePending(account, uid, message, bytes, now, plan, true, note));
+                    rows.add(makePending(owner, uid, message, bytes, now, plan, true, note));
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -390,35 +430,41 @@ public class MgMessageHistory {
                     cursor.dispose();
                 }
             }
-            storeBatch(account, deleted ? TBL_DELETED : TBL_EDITED, rows);
+            storeBatch(account, owner, deleted ? TBL_DELETED : TBL_EDITED, rows);
         });
     }
 
-    /**
-     * Self-destructing (view-once / timed) media is about to be emptied after it
-     * was viewed ({@code MessagesStorage.emptyMessagesMedia}). Runs <b>on the
-     * storage queue</b>, before the cached file is queued for deletion: copies
-     * the media synchronously (one message) and keeps the pre-expiry version as
-     * an edit-history entry of the message (the message itself stays, empty).
-     */
-    public void archiveExpiringSync(int account, long dialogId, TLRPC.Message message) {
-        if (!UserConfig.getInstance(account).mg.savedMessagesHistory || message == null
-                || DialogObject.isEncryptedDialog(dialogId) || !MgHistoryMedia.hasSavableMedia(message)
-                || !MgDeletedRetention.shouldSave(account, dialogId) // hanako: retention "Don't save"
-                || (MgDeletedRetention.keepFor(account, dialogId, MgDeletedRetention.senderOf(dialogId, message)) & MgDeletedRetention.mediaKind(message)) == 0) { // hanako 2.02: keep rules
-            return;
+    private static boolean canArchiveExpiring(int account, long owner, long dialogId, TLRPC.Message message) {
+        if (!PlusUtil.ownsArchive(account, owner) || !UserConfig.getInstance(account).mg.savedMessagesHistory
+                || isExcluded(account, dialogId, message) || !MgHistoryMedia.hasSavableMedia(message)
+                || !MgDeletedRetention.shouldSave(account, dialogId)) {
+            return false;
         }
+        int keep = MgDeletedRetention.keepFor(account, dialogId, MgDeletedRetention.senderOf(dialogId, message));
+        return MgDeletedRetention.mediaNote(account, dialogId, message, keep) == MgDeletedRetention.NOTE_KEPT;
+    }
+
+    /** Runs on the storage queue just before expiry. No text-only fallback for this media-only event. */
+    public void archiveExpiringSync(int account, long owner, long dialogId, TLRPC.Message message) {
         try {
+            if (!canArchiveExpiring(account, owner, dialogId, message)) return;
             byte[] bytes = serialize(message);
-            if (bytes == null) {
-                return;
-            }
+            if (bytes == null) return;
             long now = System.currentTimeMillis();
-            MgHistoryMedia.Plan plan = MgHistoryMedia.plan(account, dialogId, message, "x" + now);
-            MgHistoryMedia.runCopy(plan);
-            ArrayList<Pending> rows = new ArrayList<>(1);
-            rows.add(makePending(account, dialogId, message, bytes, now, plan, false, MgDeletedRetention.NOTE_KEPT));
-            storeBatch(account, TBL_EDITED, rows);
+            MgHistoryMedia.Plan plan = MgHistoryMedia.plan(account, owner, dialogId, message, "x" + now);
+            // Never reuse or clean up a previous entry on a timestamp collision.
+            if (plan == null || new File(plan.mediaPath).exists()
+                    || (plan.thumbPath != null && new File(plan.thumbPath).exists())
+                    || !MgHistoryMedia.runCopy(plan)) return;
+            boolean saved = false;
+            try {
+                if (!canArchiveExpiring(account, owner, dialogId, message)) return;
+                ArrayList<Pending> rows = new ArrayList<>(1);
+                rows.add(makePending(owner, dialogId, message, bytes, now, plan, false, MgDeletedRetention.NOTE_KEPT));
+                saved = storeBatch(account, owner, TBL_EDITED, rows);
+            } finally {
+                if (!saved) MgHistoryMedia.deleteAsync(java.util.Arrays.asList(plan.mediaPath, plan.thumbPath));
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -429,13 +475,13 @@ public class MgMessageHistory {
      * each touched dialog once, then hands the media copies (for rows that were
      * actually inserted) and the files of pruned rows to MgHistoryMedia's queue.
      */
-    private void storeBatch(int account, String table, ArrayList<Pending> rows) {
-        if (rows == null || rows.isEmpty()) {
-            return;
-        }
+    private boolean storeBatch(int account, long owner, String table, ArrayList<Pending> rows) {
+        if (rows == null || rows.isEmpty()) return false;
+        boolean inserted = false;
         ArrayList<MgHistoryMedia.Plan> toCopy = new ArrayList<>();
         ArrayList<String> toDelete = new ArrayList<>();
         synchronized (writeLock) {
+            if (!PlusUtil.ownsArchive(account, owner)) return false;
             try {
                 android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
                 db.beginTransaction();
@@ -445,39 +491,40 @@ public class MgMessageHistory {
                         Pending p = rows.get(i);
                         long rowId = db.insertWithOnConflict(table, null, p.cv,
                                 android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE);
-                        if (rowId != -1 && p.plan != null) {
-                            toCopy.add(p.plan);
+                        if (rowId != -1) {
+                            inserted = true;
+                            if (p.plan != null) toCopy.add(p.plan);
                         }
                         dialogs.add(p.dialogId);
                     }
                     for (Long did : dialogs) {
-                        prune(db, table, account, did, toDelete);
+                        prune(db, table, owner, did, toDelete);
                     }
                     db.setTransactionSuccessful();
                     for (Long did : dialogs) {
-                        invalidateDialogCache(account, did);
+                        invalidateDialogCache(owner, did);
                     }
                 } finally {
                     db.endTransaction();
                 }
             } catch (Exception e) {
                 FileLog.e(e);
-                toCopy.clear();
-                toDelete.clear();
+                return false;
             }
         }
         MgHistoryMedia.copyAsync(toCopy);
         MgHistoryMedia.deleteAsync(toDelete);
+        return inserted;
     }
 
     private static final String PRUNE_WHERE = " WHERE account=? AND dialog_id=? AND rowid NOT IN "
             + "(SELECT rowid FROM %1$s WHERE account=? AND dialog_id=? ORDER BY when_ms DESC LIMIT " + MAX_PER_DIALOG + ")";
 
-    private static void prune(android.database.sqlite.SQLiteDatabase db, String table, int account, long dialogId,
+    private static void prune(android.database.sqlite.SQLiteDatabase db, String table, long owner, long dialogId,
                               ArrayList<String> filesOut) {
         String where = String.format(Locale.US, PRUNE_WHERE, table);
-        String[] args = new String[]{Integer.toString(account), Long.toString(dialogId),
-                Integer.toString(account), Long.toString(dialogId)};
+        String[] args = new String[]{Long.toString(owner), Long.toString(dialogId),
+                Long.toString(owner), Long.toString(dialogId)};
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT media_path, thumb_path FROM " + table + where, args);
@@ -499,7 +546,7 @@ public class MgMessageHistory {
 
     /** All saved entries (deleted + pre-edit) for a dialog, newest first. */
     public List<Entry> getEntries(int account, long dialogId) {
-        return loadEntries(account, dialogId, true, true);
+        return loadEntries(PlusUtil.archiveOwner(account), dialogId, true);
     }
 
     /**
@@ -508,22 +555,20 @@ public class MgMessageHistory {
      * from {@code messages_v2} once the upstream delete runs, so the only path
      * to bring the cell back is to rebuild a {@code MessageObject} from this blob.
      */
-    public List<Entry> getDeletedEntries(int account, long dialogId) {
-        List<Entry> out = loadEntries(account, dialogId, true, false);
+    private List<Entry> loadDeletedSnapshots(long owner, long dialogId) {
+        List<Entry> out = loadEntries(owner, dialogId, false);
         out.sort((a, b) -> Integer.compare(b.mid, a.mid));
         return out;
     }
 
-    private List<Entry> loadEntries(int account, long dialogId, boolean includeDeleted, boolean includeEdited) {
+    private List<Entry> loadEntries(long owner, long dialogId, boolean includeEdited) {
         ArrayList<Entry> out = new ArrayList<>();
         synchronized (writeLock) {
             try {
                 android.database.sqlite.SQLiteDatabase db = dbHelper.getReadableDatabase();
-                if (includeDeleted) {
-                    loadKind(db, account, dialogId, TBL_DELETED, KIND_DELETED, out);
-                }
+                loadKind(db, owner, dialogId, TBL_DELETED, KIND_DELETED, out, !includeEdited);
                 if (includeEdited) {
-                    loadKind(db, account, dialogId, TBL_EDITED, KIND_EDITED, out);
+                    loadKind(db, owner, dialogId, TBL_EDITED, KIND_EDITED, out, false);
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -533,20 +578,25 @@ public class MgMessageHistory {
         return out;
     }
 
-    private void loadKind(android.database.sqlite.SQLiteDatabase db, int account, long dialogId,
-                          String table, int kind, List<Entry> out) {
+    private void loadKind(android.database.sqlite.SQLiteDatabase db, long owner, long dialogId,
+                          String table, int kind, List<Entry> out, boolean keepSnapshot) {
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT mid, when_ms, data, media_path, thumb_path FROM " + table
                             + " WHERE account=? AND dialog_id=? ORDER BY when_ms DESC LIMIT " + MAX_PER_DIALOG,
-                    new String[]{Integer.toString(account), Long.toString(dialogId)});
+                    new String[]{Long.toString(owner), Long.toString(dialogId)});
             while (c.moveToNext()) {
-                TLRPC.Message m = deserialize(c.getBlob(2));
+                byte[] snapshot = c.getBlob(2);
+                TLRPC.Message m = deserialize(snapshot);
                 if (m != null) {
                     String mediaPath = c.isNull(3) ? null : c.getString(3);
                     String thumbPath = c.isNull(4) ? null : c.getString(4);
-                    MgHistoryMedia.apply(m, mediaPath, thumbPath);
-                    out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), m, mediaPath, thumbPath));
+                    if (keepSnapshot) {
+                        out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), null, mediaPath, thumbPath, snapshot));
+                    } else {
+                        MgHistoryMedia.apply(m, mediaPath, thumbPath);
+                        out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), m, mediaPath, thumbPath));
+                    }
                 }
             }
         } catch (Exception e) {
@@ -566,11 +616,11 @@ public class MgMessageHistory {
      * Used to prime per-chat in-memory caches so the long-press menu and the
      * chat-load ghost pass do not hit SQLite per row.
      */
-    public Set<Integer> getMidsForDialog(int account, long dialogId, boolean edited) {
+    private Set<Integer> getMidsForDialog(long owner, long dialogId, boolean edited) {
         final String table = edited ? TBL_EDITED : TBL_DELETED;
         final String sql = "SELECT DISTINCT mid FROM " + table + " WHERE account=? AND dialog_id=?";
         HashSet<Integer> out = new HashSet<>();
-        readCursor(sql, new String[]{Integer.toString(account), Long.toString(dialogId)}, c -> {
+        readCursor(sql, new String[]{Long.toString(owner), Long.toString(dialogId)}, c -> {
             while (c.moveToNext()) {
                 out.add(c.getInt(0));
             }
@@ -580,11 +630,12 @@ public class MgMessageHistory {
 
     /** Pre-edit versions of a single message, oldest first. */
     public List<Entry> getEditHistoryFor(int account, long dialogId, int mid) {
+        final long owner = PlusUtil.archiveOwner(account);
         ArrayList<Entry> out = new ArrayList<>();
         final String sql = "SELECT when_ms, data, media_path, thumb_path FROM " + TBL_EDITED
                 + " WHERE account=? AND dialog_id=? AND mid=? ORDER BY when_ms ASC";
         readCursor(sql,
-                new String[]{Integer.toString(account), Long.toString(dialogId), Integer.toString(mid)},
+                new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid)},
                 c -> {
                     while (c.moveToNext()) {
                         TLRPC.Message m = deserialize(c.getBlob(1));
@@ -624,47 +675,14 @@ public class MgMessageHistory {
 
     /** Drop saved deleted messages the user removed from a chat themselves. */
     public void forgetDeleted(int account, long dialogId, Collection<Integer> mids) {
+        final long owner = PlusUtil.archiveOwner(account);
         if (mids == null || mids.isEmpty()) {
             return;
         }
         final String ids = android.text.TextUtils.join(",", mids);
-        Utilities.globalQueue.postRunnable(() -> {
-            ArrayList<String> files = new ArrayList<>();
-            synchronized (writeLock) {
-                Cursor c = null;
-                try {
-                    android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
-                    c = db.rawQuery("SELECT media_path, thumb_path FROM " + TBL_DELETED
-                                    + " WHERE account=? AND dialog_id=? AND mid IN (" + ids + ")",
-                            new String[]{Integer.toString(account), Long.toString(dialogId)});
-                    while (c.moveToNext()) {
-                        if (!c.isNull(0)) {
-                            files.add(c.getString(0));
-                        }
-                        if (!c.isNull(1)) {
-                            files.add(c.getString(1));
-                        }
-                    }
-                    c.close();
-                    c = null;
-                    db.execSQL("DELETE FROM " + TBL_DELETED
-                                    + " WHERE account=? AND dialog_id=? AND mid IN (" + ids + ")",
-                            new Object[]{account, dialogId});
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    files.clear();
-                } finally {
-                    if (c != null) {
-                        try {
-                            c.close();
-                        } catch (Exception ignore) {
-                        }
-                    }
-                }
-            }
-            invalidateDialogCache(account, dialogId);
-            MgHistoryMedia.deleteAsync(files);
-        });
+        Utilities.globalQueue.postRunnable(() -> deleteWhereIn(TBL_DELETED,
+                " WHERE account=? AND dialog_id=? AND mid IN (" + ids + ")",
+                new String[]{Long.toString(owner), Long.toString(dialogId)}));
     }
 
     // plus f20 begin: saved deleted-media browser (PlusDeletedMedia)
@@ -674,22 +692,23 @@ public class MgMessageHistory {
      * {@code dialogId == 0} means every chat of the account. Call off the UI thread.
      */
     public List<Entry> getMediaEntries(int account, long dialogId, boolean includeEdited, int limit) {
+        final long owner = PlusUtil.archiveOwner(account);
         ArrayList<Entry> out = new ArrayList<>();
-        loadMediaKind(TBL_DELETED, KIND_DELETED, account, dialogId, limit, out);
+        loadMediaKind(TBL_DELETED, KIND_DELETED, owner, dialogId, limit, out);
         if (includeEdited) {
-            loadMediaKind(TBL_EDITED, KIND_EDITED, account, dialogId, limit, out);
+            loadMediaKind(TBL_EDITED, KIND_EDITED, owner, dialogId, limit, out);
         }
         out.sort((a, b) -> Long.compare(b.whenMs, a.whenMs));
         return out;
     }
 
-    private void loadMediaKind(String table, int kind, int account, long dialogId, int limit, List<Entry> out) {
+    private void loadMediaKind(String table, int kind, long owner, long dialogId, int limit, List<Entry> out) {
         String sql = "SELECT dialog_id, mid, when_ms, data, media_path, thumb_path FROM " + table
                 + " WHERE account=? AND media_path IS NOT NULL" + (dialogId != 0 ? " AND dialog_id=?" : "")
                 + " ORDER BY when_ms DESC LIMIT " + Math.max(1, limit);
         String[] args = dialogId != 0
-                ? new String[]{Integer.toString(account), Long.toString(dialogId)}
-                : new String[]{Integer.toString(account)};
+                ? new String[]{Long.toString(owner), Long.toString(dialogId)}
+                : new String[]{Long.toString(owner)};
         readCursor(sql, args, c -> {
             while (c.moveToNext()) {
                 TLRPC.Message m = deserialize(c.getBlob(3));
@@ -709,43 +728,14 @@ public class MgMessageHistory {
      * {@code onDone} runs on a background queue once the row is gone.
      */
     public void forgetMediaEntry(int account, int kind, long dialogId, int mid, String mediaPath, Runnable onDone) {
+        final long owner = PlusUtil.archiveOwner(account);
         if (mediaPath == null) {
             return;
         }
         final String table = kind == KIND_EDITED ? TBL_EDITED : TBL_DELETED;
         Utilities.globalQueue.postRunnable(() -> {
-            ArrayList<String> files = new ArrayList<>();
-            String where = " WHERE account=? AND dialog_id=? AND mid=? AND media_path=?";
-            String[] args = {Integer.toString(account), Long.toString(dialogId), Integer.toString(mid), mediaPath};
-            synchronized (writeLock) {
-                Cursor c = null;
-                try {
-                    android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
-                    c = db.rawQuery("SELECT media_path, thumb_path FROM " + table + where, args);
-                    while (c.moveToNext()) {
-                        if (!c.isNull(0)) {
-                            files.add(c.getString(0));
-                        }
-                        if (!c.isNull(1)) {
-                            files.add(c.getString(1));
-                        }
-                    }
-                    c.close();
-                    c = null;
-                    db.execSQL("DELETE FROM " + table + where, args);
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    files.clear();
-                } finally {
-                    if (c != null) {
-                        try {
-                            c.close();
-                        } catch (Exception ignore) {
-                        }
-                    }
-                }
-            }
-            MgHistoryMedia.deleteAsync(files);
+            deleteWhereIn(table, " WHERE account=? AND dialog_id=? AND mid=? AND media_path=?",
+                    new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid), mediaPath});
             if (onDone != null) {
                 onDone.run();
             }
@@ -806,8 +796,9 @@ public class MgMessageHistory {
                 if (!c.isNull(1)) paths.add(c.getString(1));
             }
         };
-        readCursor("SELECT media_path, thumb_path, when_ms FROM " + TBL_DELETED + " WHERE media_path IS NOT NULL"
-                + " UNION ALL SELECT media_path, thumb_path, when_ms FROM " + TBL_EDITED + " WHERE media_path IS NOT NULL"
+        String eligible = " WHERE account<0 AND (media_path IS NOT NULL OR thumb_path IS NOT NULL)";
+        readCursor("SELECT media_path, thumb_path, when_ms FROM " + TBL_DELETED + eligible
+                + " UNION ALL SELECT media_path, thumb_path, when_ms FROM " + TBL_EDITED + eligible
                 + " ORDER BY when_ms ASC LIMIT 20000", new String[0], collect);
         ArrayList<String> drop = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();
@@ -876,12 +867,13 @@ public class MgMessageHistory {
      * (index = MgDeletedRetention.NOTE_*). Off the UI thread.
      */
     public int[] countNotKept(int account, long dialogId) {
+        final long owner = PlusUtil.archiveOwner(account);
         final int[] out = new int[MgDeletedRetention.NOTE_COUNT];
         String where = " WHERE account=? AND media_path IS NULL AND media_note>0" + (dialogId != 0 ? " AND dialog_id=?" : "")
                 + " GROUP BY media_note";
         String[] args = dialogId != 0
-                ? new String[]{Integer.toString(account), Long.toString(dialogId)}
-                : new String[]{Integer.toString(account)};
+                ? new String[]{Long.toString(owner), Long.toString(dialogId)}
+                : new String[]{Long.toString(owner)};
         CursorBody body = c -> {
             while (c.moveToNext()) {
                 int n = c.getInt(0);
@@ -901,20 +893,22 @@ public class MgMessageHistory {
      * Drops this dialog's copies that are past its retention period. Returns
      * the number of rows removed. Call off the UI thread.
      */
-    public int pruneDialog(int account, long dialogId) {
+    private int pruneDialog(int account, long owner, long dialogId) {
+        if (!PlusUtil.ownsArchive(account, owner)) return 0;
         long cutoff = MgDeletedRetention.cutoffFor(account, dialogId, System.currentTimeMillis());
         if (cutoff <= 0) {
             return 0;
         }
         return deleteWhere(" WHERE account=? AND dialog_id=? AND when_ms<?",
-                new String[]{Integer.toString(account), Long.toString(dialogId),
+                new String[]{Long.toString(owner), Long.toString(dialogId),
                         Long.toString(cutoff)});
     }
 
     /** Applies the retention rules to every saved chat of the account. Off the UI thread. */
     public void pruneByRetention(int account) {
+        final long owner = PlusUtil.archiveOwner(account);
         HashSet<Long> dialogs = new HashSet<>();
-        String[] args = {Integer.toString(account)};
+        String[] args = {Long.toString(owner)};
         CursorBody collect = c -> {
             while (c.moveToNext()) {
                 dialogs.add(c.getLong(0));
@@ -923,15 +917,16 @@ public class MgMessageHistory {
         readCursor("SELECT DISTINCT dialog_id FROM " + TBL_DELETED + " WHERE account=?", args, collect);
         readCursor("SELECT DISTINCT dialog_id FROM " + TBL_EDITED + " WHERE account=?", args, collect);
         for (Long did : dialogs) {
-            pruneDialog(account, did);
+            pruneDialog(account, owner, did);
         }
     }
 
     /** Removes every saved copy (deleted and edits) of one chat, with its media. */
     public void clearDialog(int account, long dialogId, Runnable onDone) {
+        final long owner = PlusUtil.archiveOwner(account);
         Utilities.globalQueue.postRunnable(() -> {
             deleteWhere(" WHERE account=? AND dialog_id=?",
-                    new String[]{Integer.toString(account), Long.toString(dialogId)});
+                    new String[]{Long.toString(owner), Long.toString(dialogId)});
             if (onDone != null) {
                 onDone.run();
             }
@@ -940,9 +935,10 @@ public class MgMessageHistory {
 
     /** Removes one pre-edit version, identified by when it was saved. */
     public void forgetRevision(int account, long dialogId, int mid, long whenMs, Runnable onDone) {
+        final long owner = PlusUtil.archiveOwner(account);
         Utilities.globalQueue.postRunnable(() -> {
             deleteWhereIn(TBL_EDITED, " WHERE account=? AND dialog_id=? AND mid=? AND when_ms=?",
-                    new String[]{Integer.toString(account), Long.toString(dialogId), Integer.toString(mid), Long.toString(whenMs)});
+                    new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid), Long.toString(whenMs)});
             if (onDone != null) {
                 onDone.run();
             }
@@ -951,11 +947,12 @@ public class MgMessageHistory {
 
     /** {deleted rows, edited rows} for the account, or for one chat when dialogId != 0. Off the UI thread. */
     public int[] counts(int account, long dialogId) {
+        final long owner = PlusUtil.archiveOwner(account);
         int[] out = new int[2];
         String where = " WHERE account=?" + (dialogId != 0 ? " AND dialog_id=?" : "");
         String[] args = dialogId != 0
-                ? new String[]{Integer.toString(account), Long.toString(dialogId)}
-                : new String[]{Integer.toString(account)};
+                ? new String[]{Long.toString(owner), Long.toString(dialogId)}
+                : new String[]{Long.toString(owner)};
         readCursor("SELECT COUNT(*) FROM " + TBL_DELETED + where, args, c -> {
             if (c.moveToFirst()) {
                 out[0] = c.getInt(0);
@@ -971,9 +968,12 @@ public class MgMessageHistory {
 
     /** {@link #counts} off the UI thread, result delivered on the UI thread. */
     public void countsAsync(int account, long dialogId, org.telegram.messenger.Utilities.Callback<int[]> onResult) {
+        final long owner = PlusUtil.archiveOwner(account);
         Utilities.globalQueue.postRunnable(() -> {
             int[] c = counts(account, dialogId);
-            org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> onResult.run(c));
+            org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                if (PlusUtil.ownsArchive(account, owner)) onResult.run(c);
+            });
         });
     }
 
@@ -1021,93 +1021,53 @@ public class MgMessageHistory {
     }
     // hanako end
 
-    public void clearAll() {
-        synchronized (writeLock) {
-            try {
-                android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
-                db.delete(TBL_DELETED, null, null);
-                db.delete(TBL_EDITED, null, null);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
+    /** Invoked by the account-scoped Settings confirmation, off the UI thread. */
+    public void clearAccount(int account, long owner) {
+        if (PlusUtil.ownsArchive(account, owner)) {
+            deleteWhere(" WHERE account=?", new String[]{Long.toString(owner)});
         }
-        clearAllCaches();
-        MgHistoryMedia.deleteAllAsync();
     }
 
-    private void invalidateDialogCache(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account)) {
-            return;
-        }
+    private void invalidateDialogCache(long owner, long dialogId) {
         synchronized (cacheLock) {
-            if (deletedCache[account] != null) deletedCache[account].remove(dialogId);
-            if (deletedWhenCache[account] != null) deletedWhenCache[account].remove(dialogId);
-            if (editedMidsCache[account] != null) editedMidsCache[account].remove(dialogId);
+            for (Cache cache : caches) {
+                if (cache != null && cache.owner == owner) {
+                    cache.deleted.remove(dialogId);
+                    cache.when.remove(dialogId);
+                    cache.edited.remove(dialogId);
+                }
+            }
         }
     }
 
     private void clearAllCaches() {
         synchronized (cacheLock) {
-            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
-                if (deletedCache[i] != null) deletedCache[i].clear();
-                if (deletedWhenCache[i] != null) deletedWhenCache[i].clear();
-                if (editedMidsCache[i] != null) editedMidsCache[i].clear();
+            for (Cache cache : caches) {
+                if (cache == null) continue;
+                cache.deleted.clear();
+                cache.when.clear();
+                cache.edited.clear();
             }
         }
     }
 
     private List<Entry> getDeletedCached(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return Collections.emptyList();
-        }
+        Cache cache = cacheFor(account);
+        if (cache == null || dialogId == 0) return Collections.emptyList();
         synchronized (cacheLock) {
-            if (deletedCache[account] != null) {
-                List<Entry> cached = deletedCache[account].get(dialogId);
-                if (cached != null) {
-                    return cached;
-                }
-            }
+            List<Entry> cached = cache.deleted.get(dialogId);
+            if (cached != null) return cached;
         }
-        pruneDialog(account, dialogId);
-        List<Entry> loaded = Collections.unmodifiableList(getDeletedEntries(account, dialogId));
+        pruneDialog(account, cache.owner, dialogId);
+        List<Entry> loaded = Collections.unmodifiableList(loadDeletedSnapshots(cache.owner, dialogId));
         SparseArray<Long> whenMap = new SparseArray<>(loaded.size());
-        for (int i = 0; i < loaded.size(); i++) {
-            Entry e = loaded.get(i);
-            if (e != null) {
-                whenMap.put(e.mid, e.whenMs);
-            }
+        for (Entry e : loaded) {
+            whenMap.put(e.mid, e.whenMs);
         }
+        if (!PlusUtil.ownsArchive(account, cache.owner)) return Collections.emptyList();
         synchronized (cacheLock) {
-            if (deletedCache[account] == null) {
-                deletedCache[account] = new LongSparseArray<>();
-            }
-            if (deletedWhenCache[account] == null) {
-                deletedWhenCache[account] = new LongSparseArray<>();
-            }
-            deletedCache[account].put(dialogId, loaded);
-            deletedWhenCache[account].put(dialogId, whenMap);
-        }
-        return loaded;
-    }
-
-    private Set<Integer> getEditedCached(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return Collections.emptySet();
-        }
-        synchronized (cacheLock) {
-            if (editedMidsCache[account] != null) {
-                Set<Integer> cached = editedMidsCache[account].get(dialogId);
-                if (cached != null) {
-                    return cached;
-                }
-            }
-        }
-        Set<Integer> loaded = Collections.unmodifiableSet(getMidsForDialog(account, dialogId, true));
-        synchronized (cacheLock) {
-            if (editedMidsCache[account] == null) {
-                editedMidsCache[account] = new LongSparseArray<>();
-            }
-            editedMidsCache[account].put(dialogId, loaded);
+            cache.deleted.put(dialogId, loaded);
+            cache.when.put(dialogId, whenMap);
         }
         return loaded;
     }
@@ -1117,8 +1077,20 @@ public class MgMessageHistory {
     }
 
     public boolean isEditedCached(int account, long dialogId, int mid) {
-        return mid != 0 && PlusUtil.validAccount(account) && UserConfig.getInstance(account).mg.savedMessagesHistory
-                && getEditedCached(account, dialogId).contains(mid);
+        Cache cache = cacheFor(account);
+        if (cache == null || dialogId == 0 || mid == 0 || !UserConfig.getInstance(account).mg.savedMessagesHistory) {
+            return false;
+        }
+        synchronized (cacheLock) {
+            Set<Integer> cached = cache.edited.get(dialogId);
+            if (cached != null) return cached.contains(mid);
+        }
+        Set<Integer> loaded = getMidsForDialog(cache.owner, dialogId, true);
+        if (!PlusUtil.ownsArchive(account, cache.owner)) return false;
+        synchronized (cacheLock) {
+            cache.edited.put(dialogId, loaded);
+            return loaded.contains(mid);
+        }
     }
 
     public long deletedWhenMsIfGhost(int account, long dialogId, int mid) {
@@ -1126,11 +1098,10 @@ public class MgMessageHistory {
             return 0L;
         }
         getDeletedCached(account, dialogId);
+        Cache cache = cacheFor(account);
+        if (cache == null) return 0L;
         synchronized (cacheLock) {
-            if (deletedWhenCache[account] == null) {
-                return 0L;
-            }
-            SparseArray<Long> map = deletedWhenCache[account].get(dialogId);
+            SparseArray<Long> map = cache.when.get(dialogId);
             Long when = map != null ? map.get(mid) : null;
             return when != null ? when : 0L;
         }
@@ -1141,36 +1112,21 @@ public class MgMessageHistory {
     }
 
     public void addLiveGhost(int account, long dialogId, TLRPC.Message msg, long whenMs) {
-        if (msg == null || !PlusUtil.validAccount(account)) {
-            return;
-        }
+        Cache cache = cacheFor(account);
+        if (cache == null || msg == null) return;
         synchronized (cacheLock) {
-            if (deletedWhenCache[account] == null) {
-                deletedWhenCache[account] = new LongSparseArray<>();
-            }
-            SparseArray<Long> map = deletedWhenCache[account].get(dialogId);
-            if (map != null) {
-                map.put(msg.id, whenMs);
-            }
-            if (deletedCache[account] != null) {
-                deletedCache[account].remove(dialogId);
-            }
+            SparseArray<Long> map = cache.when.get(dialogId);
+            if (map != null) map.put(msg.id, whenMs);
+            cache.deleted.remove(dialogId);
         }
     }
 
     public void addLiveEdited(int account, long dialogId, int mid) {
-        if (mid == 0 || !PlusUtil.validAccount(account)) {
-            return;
-        }
+        Cache cache = cacheFor(account);
+        if (cache == null || mid == 0) return;
         synchronized (cacheLock) {
-            if (editedMidsCache[account] != null) {
-                Set<Integer> old = editedMidsCache[account].get(dialogId);
-                if (old != null && !old.contains(mid)) {
-                    HashSet<Integer> next = new HashSet<>(old);
-                    next.add(mid);
-                    editedMidsCache[account].put(dialogId, Collections.unmodifiableSet(next));
-                }
-            }
+            Set<Integer> mids = cache.edited.get(dialogId);
+            if (mids != null) mids.add(mid);
         }
     }
 
@@ -1189,6 +1145,7 @@ public class MgMessageHistory {
                 || DialogObject.isEncryptedDialog(dialogId)) {
             return;
         }
+        final long owner = PlusUtil.archiveOwner(account);
         List<Entry> entries = getDeletedCached(account, dialogId);
         if (entries.isEmpty()) {
             return;
@@ -1244,17 +1201,17 @@ public class MgMessageHistory {
         ArrayList<TLRPC.Message> added = null;
         for (int i = 0, n = entries.size(); i < n; i++) {
             Entry e = entries.get(i);
-            TLRPC.Message m = e != null ? e.message : null;
-            if (m == null || m.id <= 0) {
+            if (e == null || e.mid <= 0 || e.mid >= upperExclusive) {
                 continue;
             }
-            if (m.id >= upperExclusive) {
-                continue;
-            }
-            if (m.id <= lowerExclusive) {
+            if (e.mid <= lowerExclusive) {
                 break;
             }
-            if (present.contains(m.id) || isExcluded(account, dialogId, m)) {
+            if (present.contains(e.mid)) {
+                continue;
+            }
+            TLRPC.Message m = e.newDisplayMessage();
+            if (m == null || isExcluded(account, dialogId, m)) {
                 continue;
             }
             if (threadMessageId != 0) {
@@ -1291,22 +1248,24 @@ public class MgMessageHistory {
         while (ai < added.size()) {
             merged.add(added.get(ai++));
         }
+        if (!PlusUtil.ownsArchive(account, owner)) return;
         res.messages.clear();
         res.messages.addAll(merged);
     }
 
     public void loadOfflineArchive(int account, long dialogId, long threadMessageId, MessagesStorage storage,
                                    org.telegram.messenger.Utilities.Callback2<TLRPC.messages_Messages, ArrayList<MessageObject>> onLoaded) {
+        final long owner = PlusUtil.archiveOwner(account);
         Utilities.globalQueue.postRunnable(() -> {
             TLRPC.TL_messages_messages res = new TLRPC.TL_messages_messages();
             ArrayList<MessageObject> objects = new ArrayList<>();
-            if (PlusUtil.validAccount(account) && dialogId != 0 && !DialogObject.isEncryptedDialog(dialogId)) {
+            if (PlusUtil.ownsArchive(account, owner) && dialogId != 0 && !DialogObject.isEncryptedDialog(dialogId)) {
                 List<Entry> entries = getDeletedCached(account, dialogId);
                 androidx.collection.LongSparseArray<TLRPC.User> usersDict = new androidx.collection.LongSparseArray<>();
                 androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict = new androidx.collection.LongSparseArray<>();
                 for (int i = 0, n = entries.size(); i < n; i++) {
                     Entry e = entries.get(i);
-                    TLRPC.Message m = e != null ? e.message : null;
+                    TLRPC.Message m = e != null ? e.newDisplayMessage() : null;
                     if (m == null || m.id <= 0 || isExcluded(account, dialogId, m)) {
                         continue;
                     }
@@ -1340,7 +1299,7 @@ public class MgMessageHistory {
                 }
             }
             org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
-                if (onLoaded != null) {
+                if (onLoaded != null && PlusUtil.ownsArchive(account, owner)) {
                     onLoaded.run(res, objects);
                 }
             });
@@ -1437,8 +1396,8 @@ public class MgMessageHistory {
      * server removal / ToS ban / wipe deletes {@code messages_v2}. Ensures Vanished chats
      * can open locally in full offline read-only mode.
      */
-    public int archiveDialogSnapshotSync(int account, long dialogId, MessagesStorage storage) {
-        if (storage == null || !PlusUtil.validAccount(account) || dialogId == 0
+    public int archiveDialogSnapshotSync(int account, long owner, long dialogId, MessagesStorage storage) {
+        if (storage == null || !PlusUtil.ownsArchive(account, owner) || dialogId == 0
                 || DialogObject.isEncryptedDialog(dialogId)
                 || !UserConfig.getInstance(account).mg.savedMessagesHistory
                 || !MgDeletedRetention.shouldSave(account, dialogId)) {
@@ -1464,8 +1423,8 @@ public class MgMessageHistory {
                 int note = MgHistoryMedia.hasSavableMedia(message)
                         ? MgDeletedRetention.mediaNote(account, dialogId, message, keep) : MgDeletedRetention.NOTE_KEPT;
                 MgHistoryMedia.Plan plan = note == MgDeletedRetention.NOTE_KEPT
-                        ? MgHistoryMedia.plan(account, dialogId, message, "v" + now) : null;
-                rows.add(makePending(account, dialogId, message, bytes, now, plan, true, note));
+                        ? MgHistoryMedia.plan(account, owner, dialogId, message, "v" + now) : null;
+                rows.add(makePending(owner, dialogId, message, bytes, now, plan, true, note));
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -1475,7 +1434,7 @@ public class MgMessageHistory {
             }
         }
         if (!rows.isEmpty()) {
-            storeBatch(account, TBL_DELETED, rows);
+            storeBatch(account, owner, TBL_DELETED, rows);
         }
         return rows.size();
     }

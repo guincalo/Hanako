@@ -50,14 +50,40 @@ public final class PlusReadLedger {
                 || !PlusGhost.readsHidden(account, dialogId)) {
             return;
         }
-        // comment and discussion threads are never clamped (only forum topics are): don't keep them
-        if (topicId != 0 && !MessagesController.getInstance(account).isForum(dialogId)) {
+        // Forum topics and comment threads use positive message ids. Mono-forums use peer ids.
+        if (topicId < 0 || (topicId != 0 && MessagesController.getInstance(account).isMonoForum(dialogId))) {
             return;
         }
         String k = key(account, dialogId, topicId);
         if (k == null) {
             return;
         }
+        recordReadPoint(k, maxId);
+    }
+
+    /** The broadcast post and the linked discussion root use different message ids. */
+    public static synchronized void recordCommentRead(int account, long broadcastId, long discussionId, int postId, int maxId) {
+        if (broadcastId >= 0 || discussionId >= 0 || broadcastId == discussionId || postId <= 0
+                || maxId <= 0 || maxId == Integer.MAX_VALUE || !PlusGhost.readsHidden(account, discussionId)) {
+            return;
+        }
+        String k = commentKey(account, broadcastId, -discussionId, postId);
+        if (k != null) recordReadPoint(k, maxId);
+    }
+
+    /** Local presentation only. Do not write a synthetic read into a server message. */
+    public static int commentReadMax(int account, long broadcastId, long discussionChannelId, int postId, int serverMax) {
+        String k = commentKey(account, broadcastId, discussionChannelId, postId);
+        return k == null ? serverMax : Math.max(serverMax, prefs().getInt(k, 0));
+    }
+
+    private static String commentKey(int account, long broadcastId, long discussionChannelId, int postId) {
+        if (broadcastId >= 0 || discussionChannelId <= 0 || postId <= 0) return null;
+        String scope = key(account, broadcastId, postId);
+        return scope == null ? null : scope + "_comments" + discussionChannelId;
+    }
+
+    private static void recordReadPoint(String k, int maxId) {
         SharedPreferences p = prefs();
         if (maxId > p.getInt(k, 0)) {
             p.edit().putInt(k, maxId).apply();
@@ -117,7 +143,123 @@ public final class PlusReadLedger {
         }
     }
 
-    /** Pull a server dialog up to the local read point. */
+    private static SharedPreferences reactionPrefs() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions", Context.MODE_PRIVATE);
+    }
+
+    private static String reactionKey(String scope, int mid, TLRPC.MessagePeerReaction event) {
+        return event == null || !event.unread ? null : reactionIdentity(scope, mid, event);
+    }
+
+    private static String reactionIdentity(String scope, int mid, TLRPC.MessagePeerReaction event) {
+        if (event == null || event.date <= 0) {
+            return null;
+        }
+        long sender = DialogObject.getPeerDialogId(event.peer_id);
+        if (sender == 0) {
+            return null;
+        }
+        String action;
+        if (event.reaction instanceof TLRPC.TL_reactionEmoji) {
+            String emoji = ((TLRPC.TL_reactionEmoji) event.reaction).emoticon;
+            if (emoji == null || emoji.isEmpty()) return null;
+            action = "e" + emoji;
+        } else if (event.reaction instanceof TLRPC.TL_reactionCustomEmoji) {
+            long documentId = ((TLRPC.TL_reactionCustomEmoji) event.reaction).document_id;
+            if (documentId == 0) return null;
+            action = "c" + documentId;
+        } else {
+            return null; // No usable event identity; leave it unread.
+        }
+        return scope + ":" + mid + ":" + sender + ":" + event.date + ":" + action;
+    }
+
+    /** A reaction can arrive on an old message: retain event identity, not a message-id cutoff. */
+    public static synchronized void recordReactions(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
+        if (mid <= 0 || !PlusGhost.readsHidden(account, dialogId)) {
+            return;
+        }
+        String scope = key(account, dialogId, topicId);
+        if (scope == null || reactions == null || reactions.recent_reactions == null) {
+            return;
+        }
+        SharedPreferences p = reactionPrefs();
+        Map<String, Object> seen = new java.util.HashMap<>(p.getAll());
+        SharedPreferences.Editor edit = p.edit();
+        boolean changed = false;
+        for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
+            String id = reactionKey(scope, mid, reaction);
+            if (id != null && !seen.containsKey(id)) {
+                seen.put(id, reaction.date);
+                edit.putInt(id, reaction.date);
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        if (seen.size() > MAX_KEYS) {
+            ArrayList<String> keys = new ArrayList<>(seen.keySet());
+            keys.sort((a, b) -> Integer.compare((Integer) seen.get(a), (Integer) seen.get(b)));
+            for (int i = 0; i < keys.size() - MAX_KEYS; i++) {
+                edit.remove(keys.get(i));
+            }
+        }
+        edit.apply();
+    }
+
+    /** A cached message may already be clamped, so prove identity independently of its unread bit. */
+    public static boolean onlySeenReactions(int account, long dialogId, long topicId, TLRPC.Message message) {
+        return onlySeenReactions(account, dialogId, topicId, message.id, message.reactions);
+    }
+
+    public static boolean onlySeenReactions(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
+        if (mid <= 0 || reactions == null || reactions.min || reactions.reactions_as_tags || reactions.results == null
+                || reactions.recent_reactions == null || reactions.recent_reactions.isEmpty()) return false;
+        int remaining = reactions.recent_reactions.size();
+        for (TLRPC.ReactionCount result : reactions.results) {
+            if (result == null || result.count <= 0 || result.count > remaining) return false;
+            remaining -= result.count;
+        }
+        if (remaining != 0) return false; // A truncated list may be missing a new reaction.
+        String scope = key(account, dialogId, topicId);
+        if (scope == null || !PlusGhost.readsHidden(account, dialogId)) return false;
+        // Ignore the unrelated, already-read events. If every bit was clamped, require all identities.
+        boolean hasUnread = false;
+        for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
+            if (event == null) return false;
+            hasUnread |= event.unread;
+        }
+        SharedPreferences p = reactionPrefs();
+        for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
+            if (hasUnread && !event.unread) continue;
+            String id = reactionIdentity(scope, mid, event);
+            if (id == null || p.getInt(id, 0) != event.date) return false;
+        }
+        return true;
+    }
+
+    /** Mask only replayed, fully identified events while read receipts are hidden. */
+    public static void clampReactions(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
+        if (mid <= 0 || reactions == null || reactions.recent_reactions == null || !PlusGhost.readsHidden(account, dialogId)) {
+            return;
+        }
+        String scope = key(account, dialogId, topicId);
+        if (scope == null) {
+            return;
+        }
+        SharedPreferences p = reactionPrefs();
+        for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
+            String id = reactionKey(scope, mid, reaction);
+            if (id != null && p.getInt(id, 0) == reaction.date) {
+                reaction.unread = false;
+            }
+        }
+    }
+
+    /** Pull a server dialog up to the local read point.
+     * Reaction totals are independent: new reactions can arrive on already-read messages.
+     */
     public static void clamp(int account, TLRPC.Dialog d) {
         if (d == null || d.id == 0) {
             return;
@@ -134,11 +276,42 @@ public final class PlusReadLedger {
         if (d.top_message <= local) {
             d.unread_count = 0;
             d.unread_mentions_count = 0;
-            d.unread_reactions_count = 0;
         } else {
             // ids are monotonic per channel / per account, so this is an upper bound for every chat type
             d.unread_count = Math.min(d.unread_count, d.top_message - local);
         }
+    }
+
+    /** Restore the local inbox point before a discussion chooses which replies to load. */
+    public static synchronized int clampDiscussion(int account, TLRPC.TL_messages_discussionMessage discussion) {
+        if (discussion == null || discussion.messages == null) {
+            return 0;
+        }
+        // ChatActivity uses the last available message as the thread root.
+        for (int i = discussion.messages.size() - 1; i >= 0; i--) {
+            TLRPC.Message root = discussion.messages.get(i);
+            if (root == null || root instanceof TLRPC.TL_messageEmpty) {
+                continue;
+            }
+            if (root.id <= 0) {
+                return 0;
+            }
+            long dialogId = DialogObject.getPeerDialogId(root.peer_id);
+            int local = get(account, dialogId, root.id);
+            if (local == 0) {
+                return 0;
+            }
+            if (discussion.read_inbox_max_id >= local) {
+                forget(account, dialogId, root.id);
+                return 0;
+            }
+            discussion.read_inbox_max_id = local;
+            if (discussion.max_id > 0) {
+                discussion.unread_count = Math.min(discussion.unread_count, Math.max(0, discussion.max_id - local));
+            }
+            return local;
+        }
+        return 0;
     }
 
     /** Same as {@link #clamp} for a forum topic. dialogId is the forum's dialog id (negative). */
@@ -158,7 +331,6 @@ public final class PlusReadLedger {
         if (t.top_message <= local) {
             t.unread_count = 0;
             t.unread_mentions_count = 0;
-            t.unread_reactions_count = 0;
         } else {
             t.unread_count = Math.min(t.unread_count, t.top_message - local);
         }

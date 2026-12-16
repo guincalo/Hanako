@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import it.belloworld.mercurygram.MgMessageHistory;
+import it.belloworld.mercurygram.PlusUtil;
 
 /**
  * Mercurygram — per-message edit-history viewer, reworked for Hanako.
@@ -100,8 +101,18 @@ public class MgMessageEditHistoryActivity extends UniversalFragment {
         return LocaleController.getString(R.string.MercurygramEditHistoryTitle);
     }
 
+    private long archiveOwner;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!PlusUtil.ownsArchive(currentAccount, archiveOwner)) finishFragment();
+    }
+
     @Override
     public boolean onFragmentCreate() {
+        archiveOwner = PlusUtil.archiveOwner(currentAccount);
+        if (archiveOwner == PlusUtil.NO_OWNER) return false;
         it.belloworld.mercurygram.HanakoTelemetry.count(it.belloworld.mercurygram.HanakoTelemetry.EDIT_HISTORY_OPEN); // hanako: usage statistics (off by default)
         loadEntries();
         return super.onFragmentCreate();
@@ -304,7 +315,6 @@ public class MgMessageEditHistoryActivity extends UniversalFragment {
             // replaced the in-memory chat row.
             TLRPC.Message fresh = MessagesStorage.getInstance(account).getMessage(did, mid);
             TLRPC.Message current = fresh != null ? fresh : fallback;
-            currentMessage = current;
 
             List<MgMessageHistory.Entry> rawEntries =
                     MgMessageHistory.getInstance().getEditHistoryFor(account, did, mid);
@@ -367,6 +377,8 @@ public class MgMessageEditHistoryActivity extends UniversalFragment {
             }
 
             AndroidUtilities.runOnUIThread(() -> {
+                if (account != currentAccount || !PlusUtil.ownsArchive(account, archiveOwner)) return;
+                currentMessage = current;
                 rows.clear();
                 rows.addAll(built);
                 loaded = true;

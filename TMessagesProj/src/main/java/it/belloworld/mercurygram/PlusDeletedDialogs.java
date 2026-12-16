@@ -15,6 +15,7 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.NativeByteBuffer;
@@ -56,7 +57,7 @@ public final class PlusDeletedDialogs {
     public static final int TYPE_CHANNEL = 3;
 
     private static final String PREFS = "plus_f07";
-    private static final String KEY_LOG = "log_dialogs_";
+    private static final String KEY_LOG = "log_dialogs";
     private static final String DB_NAME = "plus_f07_dialogs.db";
     private static final int DB_VERSION = 1;
     private static final String TBL = "deleted_dialogs";
@@ -65,6 +66,7 @@ public final class PlusDeletedDialogs {
 
     public static final class Entry {
         public long rowId;
+        private long owner;
         public int account;
         public long dialogId;
         public String title;
@@ -78,7 +80,7 @@ public final class PlusDeletedDialogs {
 
     private static final Object lock = new Object();
     private static volatile DbHelper helper;
-    private static final android.util.LongSparseArray<Long> recent = new android.util.LongSparseArray<>();
+    private static final java.util.HashMap<String, Long> recent = new java.util.HashMap<>();
 
     /** Records a ToS-banned / restricted / inaccessible chat and snapshots its cached history on storageQueue. */
     public static void recordBannedOrRestricted(int account, long dialogId, int cause) {
@@ -93,11 +95,13 @@ public final class PlusDeletedDialogs {
     }
 
     public static boolean isEnabled(int account) {
-        return prefs().getBoolean(KEY_LOG + account, true);
+        SharedPreferences p = prefs();
+        return p.getBoolean(PlusUtil.accountKey(p, KEY_LOG, account), true);
     }
 
     public static void setEnabled(int account, boolean enabled) {
-        prefs().edit().putBoolean(KEY_LOG + account, enabled).apply();
+        SharedPreferences p = prefs();
+        p.edit().putBoolean(PlusUtil.accountKey(p, KEY_LOG, account), enabled).apply();
     }
 
     private static final class DbHelper extends SQLiteOpenHelper {
@@ -143,7 +147,10 @@ public final class PlusDeletedDialogs {
                 return;
             }
             final long now = System.currentTimeMillis();
-            final long key = dialogId * 8 + account;
+            final long owner = PlusUtil.archiveOwner(account);
+            if (owner == PlusUtil.NO_OWNER || !UserConfig.getInstance(account).mg.savedMessagesHistory
+                    || !MgDeletedRetention.shouldSave(account, dialogId)) return;
+            final String key = owner + ":" + dialogId;
             synchronized (recent) {
                 Long last = recent.get(key);
                 if (last != null && now - last < DEDUP_MS) {
@@ -156,6 +163,7 @@ public final class PlusDeletedDialogs {
             }
             final Entry e = new Entry();
             e.account = account;
+            e.owner = owner;
             e.dialogId = dialogId;
             e.whenMs = now;
             MessagesController mc = MessagesController.getInstance(account);
@@ -178,8 +186,9 @@ public final class PlusDeletedDialogs {
             }
             final MessagesStorage storage = MessagesStorage.getInstance(account);
             storage.getStorageQueue().postRunnable(() -> {
+                if (!PlusUtil.ownsArchive(account, owner)) return;
                 readCache(storage, e);
-                int archived = MgMessageHistory.getInstance().archiveDialogSnapshotSync(account, dialogId, storage);
+                int archived = MgMessageHistory.getInstance().archiveDialogSnapshotSync(account, owner, dialogId, storage);
                 if (archived > e.cachedMessages) {
                     e.cachedMessages = archived;
                 }
@@ -225,8 +234,9 @@ public final class PlusDeletedDialogs {
                 if (data != null) {
                     TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
                     data.reuse();
-                    if (m != null) {
-                        e.lastMessage = preview(m);
+                    if (m != null && !MgMessageHistory.isExcluded(e.account, e.dialogId, m)) {
+                        int keep = MgDeletedRetention.keepFor(e.account, e.dialogId, MgDeletedRetention.senderOf(e.dialogId, m));
+                        if ((keep & MgDeletedRetention.KEEP_TEXT) != 0) e.lastMessage = preview(m);
                     }
                 }
             }
@@ -254,11 +264,12 @@ public final class PlusDeletedDialogs {
     }
 
     private static void insert(Entry e) {
+        if (!PlusUtil.ownsArchive(e.account, e.owner)) return;
         synchronized (lock) {
             try {
                 SQLiteDatabase db = db();
                 ContentValues cv = new ContentValues();
-                cv.put("account", e.account);
+                cv.put("account", e.owner);
                 cv.put("dialog_id", e.dialogId);
                 cv.put("title", e.title);
                 cv.put("username", e.username);
@@ -270,7 +281,7 @@ public final class PlusDeletedDialogs {
                 db.insert(TBL, null, cv);
                 db.execSQL("DELETE FROM " + TBL + " WHERE account=? AND rowid NOT IN (SELECT rowid FROM " + TBL
                                 + " WHERE account=? ORDER BY when_ms DESC LIMIT " + MAX_ROWS_PER_ACCOUNT + ")",
-                        new Object[]{e.account, e.account});
+                        new Object[]{e.owner, e.owner});
             } catch (Throwable t) {
                 FileLog.e(t);
             }
@@ -279,15 +290,17 @@ public final class PlusDeletedDialogs {
 
     /** Entries of one account, newest first. Call off the UI thread. */
     public static List<Entry> list(int account) {
+        final long owner = PlusUtil.archiveOwner(account);
         ArrayList<Entry> out = new ArrayList<>();
         synchronized (lock) {
             Cursor c = null;
             try {
                 c = db().rawQuery("SELECT rowid, dialog_id, title, username, type, cause, when_ms, cached, last_text FROM "
-                        + TBL + " WHERE account=? ORDER BY when_ms DESC", new String[]{Integer.toString(account)});
+                        + TBL + " WHERE account=? ORDER BY when_ms DESC", new String[]{Long.toString(owner)});
                 while (c.moveToNext()) {
                     Entry e = new Entry();
                     e.rowId = c.getLong(0);
+                    e.owner = owner;
                     e.account = account;
                     e.dialogId = c.getLong(1);
                     e.title = c.isNull(2) ? null : c.getString(2);
@@ -314,7 +327,7 @@ public final class PlusDeletedDialogs {
         synchronized (lock) {
             Cursor c = null;
             try {
-                c = db().rawQuery("SELECT COUNT(*) FROM " + TBL + " WHERE account=?", new String[]{Integer.toString(account)});
+                c = db().rawQuery("SELECT COUNT(*) FROM " + TBL + " WHERE account=?", new String[]{Long.toString(PlusUtil.archiveOwner(account))});
                 return c.moveToNext() ? c.getInt(0) : 0;
             } catch (Throwable t) {
                 FileLog.e(t);
@@ -327,20 +340,22 @@ public final class PlusDeletedDialogs {
         }
     }
 
-    public static void remove(long rowId) {
+    public static void remove(Entry e) {
+        if (!PlusUtil.ownsArchive(e.account, e.owner)) return;
         synchronized (lock) {
             try {
-                db().execSQL("DELETE FROM " + TBL + " WHERE rowid=?", new Object[]{rowId});
+                db().execSQL("DELETE FROM " + TBL + " WHERE account=? AND rowid=? AND when_ms=?", new Object[]{e.owner, e.rowId, e.whenMs});
             } catch (Throwable t) {
                 FileLog.e(t);
             }
         }
     }
 
-    public static void clear(int account) {
+    public static void clear(int account, long owner) {
+        if (!PlusUtil.ownsArchive(account, owner)) return;
         synchronized (lock) {
             try {
-                db().execSQL("DELETE FROM " + TBL + " WHERE account=?", new Object[]{account});
+                db().execSQL("DELETE FROM " + TBL + " WHERE account=?", new Object[]{owner});
             } catch (Throwable t) {
                 FileLog.e(t);
             }

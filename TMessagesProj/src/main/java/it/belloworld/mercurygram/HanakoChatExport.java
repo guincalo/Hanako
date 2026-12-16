@@ -204,14 +204,14 @@ public final class HanakoChatExport {
             exportHistory(peer);
         } catch (Throwable t) {
             if (!cancelled.get()) {
-                FileLog.e(t);
                 error = t;
             }
         } finally {
-            closeWriters();
+            error = closeWriters(error);
         }
         final Throwable err = error;
         final boolean wasCancelled = cancelled.get();
+        if (err != null && !wasCancelled) FileLog.e(err);
         waitSeconds = 0;
         final Progress p = snapshot();
         final Uri dir = exportDir;
@@ -599,42 +599,29 @@ public final class HanakoChatExport {
     }
 
     private void closeHtmlFile(boolean hasNext) throws IOException {
-        if (hasNext) {
-            html.write("     <a class=\"pagination block_link\" href=\"" + messagesFile(htmlFileIndex + 1) + "\">Next messages</a>\n");
-        }
-        html.write("    </div>\n   </div>\n  </div>\n </body>\n</html>\n");
-        html.flush();
+        writeHtmlFooter(html, hasNext);
         html.close();
         html = null;
     }
 
-    private void closeWriters() {
-        if (json != null) {
-            try {
-                json.endArray();
-                json.endObject();
-                json.flush();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            try {
-                json.close();
-            } catch (Exception ignore) {
-            }
-            json = null;
+    private void writeHtmlFooter(Writer writer, boolean hasNext) throws IOException {
+        if (hasNext) {
+            writer.write("     <a class=\"pagination block_link\" href=\"" + messagesFile(htmlFileIndex + 1) + "\">Next messages</a>\n");
         }
-        if (html != null) {
-            try {
-                closeHtmlFile(false);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            try {
-                if (html != null) html.close();
-            } catch (Exception ignore) {
-            }
-            html = null;
-        }
+        writer.write("    </div>\n   </div>\n  </div>\n </body>\n</html>\n");
+        writer.flush();
+    }
+
+    private Throwable closeWriters(Throwable error) {
+        error = HanakoExportFinalizer.finish(error, json, writer -> {
+            writer.endArray();
+            writer.endObject();
+            writer.flush();
+        });
+        json = null;
+        error = HanakoExportFinalizer.finish(error, html, writer -> writeHtmlFooter(writer, false));
+        html = null;
+        return error;
     }
 
     // =====================================================================================

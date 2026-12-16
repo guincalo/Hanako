@@ -2247,6 +2247,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         sharedMediaPreloader.addDelegate(this);
 
         getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addObserver(this, NotificationCenter.hanakoLastSeenHintChanged);
         getNotificationCenter().addObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().addObserver(this, NotificationCenter.closeChats);
         getNotificationCenter().addObserver(this, NotificationCenter.closeProfileActivity);
@@ -2387,6 +2388,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().removeObserver(this, NotificationCenter.hanakoLastSeenHintChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.closeChats);
         getNotificationCenter().removeObserver(this, NotificationCenter.closeProfileActivity);
         getNotificationCenter().removeObserver(this, NotificationCenter.didReceiveNewMessages);
@@ -9302,6 +9304,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
+        } else if (id == NotificationCenter.hanakoLastSeenHintChanged) {
+            if (account == currentAccount && userId != 0 && userId == (Long) args[0]) {
+                updateProfileData(false);
+            }
         } else if (id == NotificationCenter.updateInterfaces) {
             int mask = (Integer) args[0];
             boolean infoChanged = (mask & MessagesController.UPDATE_MASK_AVATAR) != 0 || (mask & MessagesController.UPDATE_MASK_NAME) != 0 || (mask & MessagesController.UPDATE_MASK_STATUS) != 0 || (mask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0;
@@ -9763,7 +9769,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         invalidateIsInLandscapeMode();
         if (listAdapter != null) {
-            // saveScrollPosition();
+            // A Hanako preference may have changed while this settings list was hidden.
+            if (hanakoRow >= 0 && (premiumRow >= 0) != getMessagesController().showPremiumSettingsRow()) {
+                updateRowsIds();
+            }
             firstLayout = true;
             listAdapter.notifyDataSetChanged();
         }
@@ -10813,7 +10822,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 forkRow = rowCount++;
                 hanakoRow = rowCount++;
                 forkSectionCell = rowCount++;
-                if (!getMessagesController().premiumFeaturesBlocked()) {
+                if (getMessagesController().showPremiumSettingsRow()) {
                     premiumRow = rowCount++;
                 }
                 if (getMessagesController().starsPurchaseAvailable()) {
@@ -14022,7 +14031,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == forkRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, true);
                     } else if (position == hanakoRow) {
-                        textCell.setTextAndIcon(LocaleController.getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, false);
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.HanakoSettingsTitle), R.drawable.mg_settings, false);
                     } else if (position == setAvatarRow) {
                         cellCameraDrawable.setCustomEndFrame(86);
                         cellCameraDrawable.setCurrentFrame(85, false);
@@ -15072,13 +15081,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(1055, getString(R.string.ExportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_EXPORT_SETTINGS))),
                     new SearchResult(1056, getString(R.string.ImportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_IMPORT_SETTINGS))),
                     new SearchResult(1057, getString(R.string.ShowBottomTabs), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_SHOW_BOTTOM_TABS))), // [classic] #61
-                    new SearchResult(2000, getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity())),
+                    new SearchResult(2000, getString(R.string.HanakoSettingsTitle), R.drawable.mg_settings, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity())),
                     new SearchResult(2001, getString(R.string.PlusGhostMode), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_GHOST)),
-                    new SearchResult(2002, getString(R.string.HanakoDeletedHistory), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_DELETED)),
-                    new SearchResult(2003, getString(R.string.HanakoPagePrivacy), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_PRIVACY)),
-                    new SearchResult(2004, getString(R.string.HanakoPageAppearance), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
-                    new SearchResult(2005, getString(R.string.HanakoBackupTitle), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoBackupActivity())),
-                    new SearchResult(2006, getString(R.string.HanakoTelemetryTitle), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoTelemetryActivity())),
+                    new SearchResult(2002, getString(R.string.HanakoPageDeleted), getString(R.string.HanakoSettingsTitle), R.drawable.msg_delete, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_DELETED)),
+                    new SearchResult(2003, getString(R.string.HanakoPagePrivacy), getString(R.string.HanakoSettingsTitle), R.drawable.msg2_secret, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_PRIVACY)),
+                    new SearchResult(2004, getString(R.string.HanakoPageAppearance), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
+                    new SearchResult(2005, getString(R.string.HanakoBackupTitle), getString(R.string.HanakoSettingsTitle), R.drawable.msg_download, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoBackupActivity())),
+                    new SearchResult(2006, getString(R.string.HanakoTelemetryTitle), getString(R.string.HanakoSettingsTitle), R.drawable.msg_stats, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoTelemetryActivity())),
+                    new SearchResult(2007, getString(R.string.HanakoHidePremium), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
+                    new SearchResult(2008, getString(R.string.HanakoHideSponsoredAds), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
             };
         }
 

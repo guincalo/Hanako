@@ -1,9 +1,12 @@
 package it.belloworld.mercurygram.ui;
 
 import android.app.Activity;
+import android.content.DialogInterface;
 import android.graphics.Typeface;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -28,6 +31,9 @@ import java.util.ArrayList;
 import it.belloworld.mercurygram.HanakoTelemetry;
 
 public class HanakoTelemetryActivity extends UniversalFragment {
+
+    // Match the submit limit in HanakoTelemetry.addFeedback.
+    private static final int MAX_FEEDBACK_NOTE_LENGTH = 1500;
 
     private static final int ID_ENABLED = 1;
     private static final int ID_FEEDBACK = 2;
@@ -90,6 +96,7 @@ public class HanakoTelemetryActivity extends UniversalFragment {
     private static String resultText(String r) {
         if ("ok".equals(r)) return LocaleController.getString(R.string.HanakoTelemetryResultOk);
         if ("proxy".equals(r)) return LocaleController.getString(R.string.HanakoTelemetryResultProxy);
+        if ("feedback unconfirmed".equals(r)) return LocaleController.getString(R.string.HanakoTelemetryFeedbackUnconfirmed);
         return r;
     }
 
@@ -101,10 +108,7 @@ public class HanakoTelemetryActivity extends UniversalFragment {
                 refresh();
                 break;
             case ID_FEEDBACK:
-                askFeedback(this, defaultScreen, () -> {
-                    toast(LocaleController.getString(R.string.HanakoTelemetrySending));
-                    refresh();
-                });
+                askFeedback(this, defaultScreen, this::refresh);
                 break;
             case ID_SEND_NOW:
                 toast(LocaleController.getString(R.string.HanakoTelemetrySending));
@@ -147,7 +151,7 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         return true;
     }
 
-    public static void askFeedback(org.telegram.ui.ActionBar.BaseFragment fragment, String screen, Runnable onSent) {
+    public static void askFeedback(org.telegram.ui.ActionBar.BaseFragment fragment, String screen, Runnable onResult) {
         Activity activity = fragment != null ? fragment.getParentActivity() : null;
         if (activity == null) return;
         Theme.ResourcesProvider rp = fragment.getResourceProvider();
@@ -156,7 +160,7 @@ public class HanakoTelemetryActivity extends UniversalFragment {
 
         final EditText screenField = new EditText(activity);
         screenField.setSingleLine(true);
-        screenField.setHint("Screen / area (optional)");
+        screenField.setHint(LocaleController.getString(R.string.HanakoTelemetryFeedbackArea));
         screenField.setText(TextUtils.isEmpty(screen) ? "general" : screen);
         screenField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         screenField.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, rp));
@@ -174,19 +178,66 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         noteField.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint, rp));
         layout.addView(noteField, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
 
+        TextView noteLength = new TextView(activity);
+        noteLength.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        layout.addView(noteLength, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 24, 0));
+
         AlertDialog.Builder b = new AlertDialog.Builder(activity, rp);
         b.setTitle(LocaleController.getString(R.string.HanakoTelemetryFeedbackBtn));
         b.setView(layout);
         b.setPositiveButton(LocaleController.getString(R.string.Send), (d, w) -> {
-            String note = noteField.getText() != null ? noteField.getText().toString().trim() : "";
+            String note = feedbackDraft(noteField);
+            if (note.isEmpty() || note.length() > MAX_FEEDBACK_NOTE_LENGTH) return;
             String area = screenField.getText() != null ? screenField.getText().toString().trim() : "general";
-            if (!TextUtils.isEmpty(note)) {
-                HanakoTelemetry.addFeedback(area, note);
-                if (onSent != null) onSent.run();
+            d.dismiss();
+            HanakoTelemetry.addFeedback(area, note, status -> {
+                Activity current = fragment.getParentActivity();
+                if (current == null || current.isFinishing()) return;
+                int message;
+                switch (status) {
+                    case STORED: message = R.string.HanakoTelemetryFeedbackStored; break;
+                    case QUEUED: message = R.string.HanakoTelemetryFeedbackQueued; break;
+                    case UNCONFIRMED: message = R.string.HanakoTelemetryFeedbackUnconfirmed; break;
+                    case QUEUE_FULL: message = R.string.HanakoTelemetryFeedbackFull; break;
+                    case CLEARED: message = R.string.HanakoTelemetryFeedbackCleared; break;
+                    default: message = R.string.HanakoTelemetryFeedbackNotSaved; break;
+                }
+                Toast.makeText(current, LocaleController.getString(message), Toast.LENGTH_LONG).show();
+                if (onResult != null) onResult.run();
+            });
+        });
+        b.setNegativeButton(LocaleController.getString(R.string.Cancel), (d, w) -> d.cancel());
+        AlertDialog dialog = b.create();
+        dialog.setDismissDialogByButtons(false);
+
+        Runnable updateNoteLength = () -> {
+            int length = feedbackDraft(noteField).length();
+            boolean tooLong = length > MAX_FEEDBACK_NOTE_LENGTH;
+            noteLength.setText(LocaleController.formatString(tooLong ? R.string.HanakoTelemetryFeedbackTooLong
+                    : R.string.HanakoTelemetryFeedbackLength, length, MAX_FEEDBACK_NOTE_LENGTH));
+            noteLength.setTextColor(Theme.getColor(tooLong ? Theme.key_text_RedRegular : Theme.key_dialogTextGray3, rp));
+            View send = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            if (send != null) send.setEnabled(length > 0 && !tooLong);
+        };
+        noteField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updateNoteLength.run();
             }
         });
-        b.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
-        fragment.showDialog(b.create());
+        fragment.showDialog(dialog);
+        updateNoteLength.run();
+    }
+
+    private static String feedbackDraft(EditText field) {
+        Editable draft = field.getText();
+        return draft == null ? "" : draft.toString().trim();
     }
 
     private void refresh() {

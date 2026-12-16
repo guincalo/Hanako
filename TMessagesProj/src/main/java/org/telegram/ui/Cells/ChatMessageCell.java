@@ -21067,8 +21067,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         arrow.setColorFilter(null);
         arrow.setAlpha(255);
         cx += size - dp(COMPACT_COMMENT_ARROW_INSET);
-        final TLRPC.MessageReplies replies = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty() ? (currentMessagesGroup.messages.get(0).hasReplies() ? currentMessagesGroup.messages.get(0).messageOwner.replies : null) : (currentMessageObject.hasReplies() ? currentMessageObject.messageOwner.replies : null);
-        if (replies != null && replies.read_max_id != 0 && replies.read_max_id < replies.max_id) {
+        MessageObject commentPost = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
+                ? currentMessagesGroup.messages.get(0) : currentMessageObject;
+        if (commentPost.hasUnreadComments()) {
             Theme.chat_docBackPaint.setColor(getThemedColor(Theme.key_chat_inInstant));
             canvas.drawCircle(cx + dp(8), y + size / 2f, dp(2.5f), Theme.chat_docBackPaint);
         }
@@ -21281,18 +21282,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     if (drawCommentNumber) {
                         commentUnreadX += commentNumberWidth + dp(4);
                     }
-                    TLRPC.MessageReplies replies = null;
-                    if (currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()) {
-                        MessageObject messageObject = currentMessagesGroup.messages.get(0);
-                        if (messageObject.hasReplies()) {
-                            replies = messageObject.messageOwner.replies;
-                        }
-                    } else {
-                        if (currentMessageObject.hasReplies()) {
-                            replies = currentMessageObject.messageOwner.replies;
-                        }
-                    }
-                    if (commentDrawUnread = (replies != null && replies.read_max_id != 0 && replies.read_max_id < replies.max_id)) {
+                    MessageObject commentPost = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
+                            ? currentMessagesGroup.messages.get(0) : currentMessageObject;
+                    if (commentDrawUnread = commentPost.hasUnreadComments()) {
                         int color = getThemedColor(Theme.key_chat_inInstant);
                         Theme.chat_docBackPaint.setColor(color);
                         int unreadX;

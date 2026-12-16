@@ -62,6 +62,7 @@ import java.util.Map;
 
 import it.belloworld.mercurygram.MgMessageHistory;
 import it.belloworld.mercurygram.PlusDeletedMedia;
+import it.belloworld.mercurygram.PlusUtil;
 
 /**
  * plus f20: media saved from deleted (and expired view-once) messages, for one chat or for
@@ -139,8 +140,18 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         this.chatFilter = dialogId;
     }
 
+    private long archiveOwner;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!PlusUtil.ownsArchive(currentAccount, archiveOwner)) finishFragment();
+    }
+
     @Override
     public boolean onFragmentCreate() {
+        archiveOwner = PlusUtil.archiveOwner(currentAccount);
+        if (archiveOwner == PlusUtil.NO_OWNER) return false;
         it.belloworld.mercurygram.HanakoTelemetry.count(it.belloworld.mercurygram.HanakoTelemetry.DELETED_MEDIA_OPEN); // hanako: usage statistics (off by default)
         reload();
         return super.onFragmentCreate();
@@ -349,6 +360,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         Utilities.globalQueue.postRunnable(() -> {
             ArrayList<PlusDeletedMedia.Item> items = PlusDeletedMedia.load(account, did);
             AndroidUtilities.runOnUIThread(() -> {
+                if (account != currentAccount || !PlusUtil.ownsArchive(account, archiveOwner)) return;
                 loading = false;
                 allItems.clear();
                 allItems.addAll(items);
@@ -675,6 +687,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         Utilities.globalQueue.postRunnable(() -> {
             int[] counts = MgMessageHistory.getInstance().countNotKept(account, did);
             AndroidUtilities.runOnUIThread(() -> {
+                if (account != currentAccount || !PlusUtil.ownsArchive(account, archiveOwner)) return;
                 if (notesDialog == did) {
                     notKept = counts;
                     applyFilters();

@@ -170,6 +170,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     @Keep
     int showAdsRow;
     int showAdsInfoRow;
+    private Boolean pendingShowAds;
     Drawable shadowDrawable;
     private FrameLayout buttonContainer;
     private FrameLayout buttonContainerInternal;
@@ -836,24 +837,32 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 return;
             }
             if (position == showAdsRow) {
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-                if (userFull == null) return;
+                long userId = getUserConfig().getClientUserId();
+                TLRPC.UserFull userFull = getMessagesController().getUserFull(userId);
+                if (userFull == null || pendingShowAds != null) return;
 
-                TextCell cell = (TextCell) view;
-                cell.setChecked(!cell.isChecked());
-                userFull.sponsored_enabled = cell.isChecked();
-
+                // Only the switch is optimistic. Do not persist a failed request or retain a recycled cell.
                 TL_account.toggleSponsoredMessages req = new TL_account.toggleSponsoredMessages();
-                req.enabled = userFull.sponsored_enabled;
+                req.enabled = !userFull.sponsored_enabled;
+                pendingShowAds = req.enabled;
+                ((TextCell) view).setChecked(req.enabled);
                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (err != null) {
-                        BulletinFactory.showError(err);
-                    } else if (!(res instanceof TLRPC.TL_boolTrue)) {
-                        BulletinFactory.of(PremiumPreviewFragment.this).createErrorBulletin(getString(R.string.UnknownError)).show();
+                    pendingShowAds = null;
+                    if (getUserConfig().getClientUserId() != userId) return;
+                    if (err == null && res instanceof TLRPC.TL_boolTrue) {
+                        TLRPC.UserFull current = getMessagesController().getUserFull(userId);
+                        if (current != null) {
+                            current.sponsored_enabled = req.enabled;
+                            getMessagesStorage().updateUserInfo(current, false);
+                        }
+                    } else if (getParentActivity() != null) {
+                        if (err != null) BulletinFactory.showError(err);
+                        else BulletinFactory.of(PremiumPreviewFragment.this).createErrorBulletin(getString(R.string.UnknownError)).show();
+                    }
+                    if (listView != null && listView.getAdapter() != null && showAdsRow >= 0) {
+                        listView.getAdapter().notifyItemChanged(showAdsRow);
                     }
                 }));
-
-                getMessagesStorage().updateUserInfo(userFull, false);
                 return;
             }
             if (view instanceof PremiumFeatureCell) {
@@ -1689,7 +1698,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 ((HeaderCell) holder.itemView).setText(getString(R.string.ShowAdsTitle));
             } else if (position == showAdsRow) {
                 TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-                ((TextCell) holder.itemView).setTextAndCheck(getString(R.string.ShowAds), userFull == null || userFull.sponsored_enabled, false);
+                boolean checked = pendingShowAds != null ? pendingShowAds : userFull == null || userFull.sponsored_enabled;
+                ((TextCell) holder.itemView).setTextAndCheck(getString(R.string.ShowAds), checked, false);
             }
         }
 

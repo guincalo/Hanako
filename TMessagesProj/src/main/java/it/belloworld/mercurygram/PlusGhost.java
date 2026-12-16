@@ -27,9 +27,8 @@ import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -86,9 +85,18 @@ public final class PlusGhost {
     private static final String[] OPT_KEYS = {"reads", "typing", "online", "stories", "read_on_send", "force_offline"};
     private static final boolean[] OPT_DEFAULTS = {true, true, true, true, true, false};
 
-    /** account -> (dialogId -> elapsedRealtime deadline) for manual mark-as-read. */
+    /** A slot may be signed into another account while a manual read is in flight. */
+    private static final class ReadWindow {
+        final long userId, until;
+
+        ReadWindow(long userId, long until) {
+            this.userId = userId;
+            this.until = until;
+        }
+    }
+
     @SuppressWarnings("unchecked")
-    private static final ConcurrentHashMap<Long, Long>[] allowedReads = new ConcurrentHashMap[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final ConcurrentHashMap<Long, ReadWindow>[] allowedReads = new ConcurrentHashMap[UserConfig.MAX_ACCOUNT_COUNT];
     /**
      * updateStatus objects built by PlusGhost itself; only these pass while Stay offline is on.
      * (0008 used a per-account "next packet may pass" flag instead. That flag was raised when the
@@ -104,28 +112,12 @@ public final class PlusGhost {
     private static final boolean[] selfStatusOnline = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
     /** 1 = the start-up stale-online check already ran for this account in this process. */
     private static final AtomicIntegerArray startChecked = new AtomicIntegerArray(UserConfig.MAX_ACCOUNT_COUNT);
-    private static final ConcurrentHashMap<Integer, Long> contentReadDialogs = new ConcurrentHashMap<>();
+    // The request lacks a peer. A message id alone can collide across accounts and chats.
+    private static final Map<TLObject, Long> contentReadDialogs = Collections.synchronizedMap(new WeakHashMap<>());
 
-    public static void noteContentRead(long dialogId, Collection<Integer> ids) {
-        if (dialogId == 0 || ids == null || ids.isEmpty()) {
-            return;
-        }
-        if (contentReadDialogs.size() > 512) {
-            contentReadDialogs.clear();
-        }
-        for (Integer id : ids) {
-            if (id != null && id > 0) {
-                contentReadDialogs.put(id, dialogId);
-            }
-        }
-    }
-
-    public static void noteContentRead(long dialogId, int id) {
-        if (dialogId != 0 && id > 0) {
-            if (contentReadDialogs.size() > 512) {
-                contentReadDialogs.clear();
-            }
-            contentReadDialogs.put(id, dialogId);
+    public static void noteContentRead(long dialogId, TLRPC.TL_messages_readMessageContents request) {
+        if (dialogId != 0 && request != null && request.id != null && !request.id.isEmpty()) {
+            contentReadDialogs.put(request, dialogId);
         }
     }
 
@@ -191,7 +183,10 @@ public final class PlusGhost {
     /** Let read receipts for this one dialog through for {@code ms} (manual "mark as read"). */
     public static void allowReads(int account, long dialogId, long ms) {
         if (validAccount(account) && dialogId != 0) {
-            allowedReads[account].put(dialogId, SystemClock.elapsedRealtime() + ms);
+            long userId = UserConfig.getInstance(account).getClientUserId();
+            if (userId > 0) {
+                allowedReads[account].put(dialogId, new ReadWindow(userId, SystemClock.elapsedRealtime() + ms));
+            }
         }
     }
 
@@ -210,12 +205,12 @@ public final class PlusGhost {
         if (!validAccount(account) || dialogId == 0) {
             return false;
         }
-        Long until = allowedReads[account].get(dialogId);
-        if (until == null) {
+        ReadWindow window = allowedReads[account].get(dialogId);
+        if (window == null) {
             return false;
         }
-        if (SystemClock.elapsedRealtime() >= until) {
-            allowedReads[account].remove(dialogId);
+        if (SystemClock.elapsedRealtime() >= window.until || window.userId != UserConfig.getInstance(account).getClientUserId()) {
+            allowedReads[account].remove(dialogId, window);
             return false;
         }
         return true;
@@ -277,13 +272,8 @@ public final class PlusGhost {
         } else if (o instanceof TLRPC.TL_messages_readPollVotes) {
             return peerDialogId(((TLRPC.TL_messages_readPollVotes) o).peer);
         } else if (o instanceof TLRPC.TL_messages_readMessageContents) {
-            ArrayList<Integer> ids = ((TLRPC.TL_messages_readMessageContents) o).id;
-            if (ids != null && !ids.isEmpty()) {
-                Long did = contentReadDialogs.get(ids.get(0));
-                if (did != null) {
-                    return did;
-                }
-            }
+            Long did = contentReadDialogs.get(o);
+            return did != null ? did : 0;
         }
         return 0;
     }
@@ -451,6 +441,13 @@ public final class PlusGhost {
         if (!goOffline && readDialog == 0) {
             return onComplete;
         }
+        final long userId = UserConfig.getInstance(account).getClientUserId();
+        Runnable sendReceipt = () -> {
+            if (userId > 0 && UserConfig.getInstance(account).getClientUserId() == userId
+                    && active(account, OPT_READS) && isHidden(account, OPT_READ_ON_SEND)) {
+                readNow(account, readDialog);
+            }
+        };
         if (goOffline) {
             lastActivityAt[account] = SystemClock.elapsedRealtime();
             markMaybeOnline(account);
@@ -459,7 +456,7 @@ public final class PlusGhost {
             // Never wrap a null callback: ConnectionsManager then routes Updates/timestamp
             // callbacks itself. Act once the request has had time to land.
             if (readDialog != 0) {
-                AndroidUtilities.runOnUIThread(() -> readNow(account, readDialog), OFFLINE_DELAY_MS);
+                AndroidUtilities.runOnUIThread(sendReceipt, OFFLINE_DELAY_MS);
             }
             if (goOffline) {
                 scheduleOffline(account, OFFLINE_DELAY_MS * 2);
@@ -474,7 +471,7 @@ public final class PlusGhost {
                 onComplete.run(response, error);
             } finally {
                 if (readDialog != 0 && error == null) {
-                    AndroidUtilities.runOnUIThread(() -> readNow(account, readDialog));
+                    AndroidUtilities.runOnUIThread(sendReceipt);
                 }
                 if (goOffline) {
                     scheduleOffline(account, OFFLINE_DELAY_MS);

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import it.belloworld.mercurygram.PlusDeletedDialogs;
+import it.belloworld.mercurygram.PlusUtil;
 
 /**
  * plus f07: list of chats that vanished (see {@link PlusDeletedDialogs}) for the
@@ -42,8 +43,18 @@ public class PlusDeletedDialogsActivity extends UniversalFragment {
         return LocaleController.getString(R.string.PlusF07DeletedDialogsTitle);
     }
 
+    private long archiveOwner;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!PlusUtil.ownsArchive(currentAccount, archiveOwner)) finishFragment();
+    }
+
     @Override
     public boolean onFragmentCreate() {
+        archiveOwner = PlusUtil.archiveOwner(currentAccount);
+        if (archiveOwner == PlusUtil.NO_OWNER) return false;
         it.belloworld.mercurygram.HanakoTelemetry.count(it.belloworld.mercurygram.HanakoTelemetry.VANISHED_CHATS_OPEN); // hanako: usage statistics (off by default)
         load();
         return super.onFragmentCreate();
@@ -58,6 +69,7 @@ public class PlusDeletedDialogsActivity extends UniversalFragment {
         Utilities.globalQueue.postRunnable(() -> {
             List<PlusDeletedDialogs.Entry> list = PlusDeletedDialogs.list(account);
             AndroidUtilities.runOnUIThread(() -> {
+                if (account != currentAccount || !PlusUtil.ownsArchive(account, archiveOwner)) return;
                 entries = list;
                 loading = false;
                 if (listView != null && listView.adapter != null) {
@@ -166,9 +178,8 @@ public class PlusDeletedDialogsActivity extends UniversalFragment {
                     Toast.makeText(context, LocaleController.getString(R.string.TextCopied), Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton(LocaleController.getString(R.string.Delete), (d, w) -> {
-                    final long rowId = e.rowId;
                     Utilities.globalQueue.postRunnable(() -> {
-                        PlusDeletedDialogs.remove(rowId);
+                        PlusDeletedDialogs.remove(e);
                         AndroidUtilities.runOnUIThread(this::load);
                     });
                 })
@@ -203,7 +214,7 @@ public class PlusDeletedDialogsActivity extends UniversalFragment {
                 .setMessage(LocaleController.getString(R.string.PlusF07DeletedDialogsClearConfirm))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.Delete), (d, w) -> Utilities.globalQueue.postRunnable(() -> {
-                    PlusDeletedDialogs.clear(account);
+                    PlusDeletedDialogs.clear(account, archiveOwner);
                     AndroidUtilities.runOnUIThread(this::load);
                 }))
                 .show();

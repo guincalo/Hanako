@@ -4,9 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 
@@ -61,32 +63,46 @@ public final class HnkLastSeen {
         }
         int now = ConnectionsManager.getInstance(account).getCurrentTime();
         int ts = serverDate > 0 && serverDate <= now + 60 ? serverDate : now;
-        record(account, userId, false, ts, kind);
+        if (record(account, userId, false, ts, kind) && hasAmbiguousStatus(user.status)) {
+            SharedPreferences p = prefs();
+            int exactTs = p.getInt(PlusUtil.accountKey(p, "e_" + userId, account) + "_ts", 0);
+            if (ts > exactTs) {
+                AndroidUtilities.runOnUIThread(() ->
+                        NotificationCenter.getInstance(account).postNotificationName(
+                                NotificationCenter.hanakoLastSeenHintChanged, userId));
+            }
+        }
     }
 
-    private static void record(int account, long userId, boolean exact, int ts, String kind) {
-        if (ts <= 0) return;
+    private static boolean record(int account, long userId, boolean exact, int ts, String kind) {
+        if (ts <= 0) return false;
         String base = (exact ? "e_" : "h_") + userId;
         SharedPreferences p = prefs();
         String key = PlusUtil.accountKey(p, base, account);
         int prevTs = p.getInt(key + "_ts", 0);
-        if (ts < prevTs) return;
+        if (ts < prevTs) return false;
+        boolean hasKind = !exact && !TextUtils.isEmpty(kind);
+        if (ts == prevTs && (!hasKind || TextUtils.equals(kind, p.getString(key + "_k", "")))) {
+            return false;
+        }
         SharedPreferences.Editor e = p.edit().putInt(key + "_ts", ts);
-        if (!exact && !TextUtils.isEmpty(kind)) {
+        if (hasKind) {
             e.putString(key + "_k", kind);
         }
         e.apply();
+        return true;
+    }
+
+    private static boolean hasAmbiguousStatus(TLRPC.UserStatus status) {
+        return !(status instanceof TLRPC.TL_userStatusOnline || status instanceof TLRPC.TL_userStatusOffline)
+                && (status == null || status.expires < 0 || status instanceof TLRPC.TL_userStatusEmpty);
     }
 
     public static String savedLastSeenSuffix(int account, TLRPC.User user) {
         if (!PlusUtil.validAccount(account) || user == null || user.bot || user.self || !isEnabled(account)) {
             return null;
         }
-        // Only annotate when last seen is hidden/ambiguous (expires < 0 or UserStatusEmpty).
-        if (user.status instanceof TLRPC.TL_userStatusOnline || user.status instanceof TLRPC.TL_userStatusOffline) {
-            return null;
-        }
-        if (user.status != null && user.status.expires >= 0 && !(user.status instanceof TLRPC.TL_userStatusEmpty)) {
+        if (!hasAmbiguousStatus(user.status)) {
             return null;
         }
         SharedPreferences p = prefs();
@@ -104,13 +120,29 @@ public final class HnkLastSeen {
         return null;
     }
 
+    // Only keys written by record(). A substring check for _u12 also matched _u123.
+    static boolean isSavedTimeKey(String key, long owner) {
+        if (key == null || owner <= 0) return false;
+        int split = key.indexOf("_u", 2);
+        if (split <= 2) return false;
+        try {
+            long peer = Long.parseLong(key.substring(2, split));
+            if (peer <= 0) return false;
+            String id = peer + "_u" + owner;
+            return key.equals("e_" + id + "_ts") || key.equals("h_" + id + "_ts") || key.equals("h_" + id + "_k");
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
     public static void clearAccount(int account) {
         if (!PlusUtil.validAccount(account)) return;
-        String suffix = "_u" + org.telegram.messenger.UserConfig.getInstance(account).getClientUserId();
+        long owner = org.telegram.messenger.UserConfig.getInstance(account).getClientUserId();
+        if (owner <= 0) return;
         SharedPreferences p = prefs();
         SharedPreferences.Editor e = p.edit();
         for (String k : p.getAll().keySet()) {
-            if (k.contains(suffix) && !k.startsWith(KEY_ON)) {
+            if (isSavedTimeKey(k, owner)) {
                 e.remove(k);
             }
         }

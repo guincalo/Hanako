@@ -3,6 +3,7 @@ package it.belloworld.mercurygram;
 import android.text.TextUtils;
 
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
@@ -21,7 +22,7 @@ import java.util.Collection;
 /**
  * Mercurygram saved-history media: copies the cached file of a message that is
  * being archived (deleted, or replaced by an edit, or a self-destructing media
- * that expires) into app-private storage ({@code files/mg_history_media}), so it
+ * that expires) into app-private storage ({@code files/mg_history_media/owned}), so it
  * survives a Telegram cache clear and keep-media cleanup.
  *
  * <p>Destination paths are decided up front ({@link #plan}) on the storage
@@ -49,12 +50,14 @@ public final class MgHistoryMedia {
     /** One planned copy: the message as archived plus its destination path(s). */
     public static final class Plan {
         public final int account;
+        final long owner;
         public final TLRPC.Message message;
         public final String mediaPath;
         public final String thumbPath;
 
-        Plan(int account, TLRPC.Message message, String mediaPath, String thumbPath) {
+        Plan(int account, long owner, TLRPC.Message message, String mediaPath, String thumbPath) {
             this.account = account;
+            this.owner = owner;
             this.message = message;
             this.mediaPath = mediaPath;
             this.thumbPath = thumbPath;
@@ -64,7 +67,7 @@ public final class MgHistoryMedia {
     public static File getDir() {
         File d = dir;
         if (d == null) {
-            d = new File(ApplicationLoader.getFilesDirFixed(), DIR_NAME);
+            d = new File(ApplicationLoader.getFilesDirFixed(), DIR_NAME + "/owned");
             dirPrefix = d.getAbsolutePath() + File.separator;
             dir = d;
         }
@@ -175,7 +178,7 @@ public final class MgHistoryMedia {
      * Decide where the media of {@code m} will be saved. No disk access, safe on
      * the storage queue. Returns null when the message has nothing to copy.
      */
-    public static Plan plan(int account, long dialogId, TLRPC.Message m, String tag) {
+    public static Plan plan(int account, long owner, long dialogId, TLRPC.Message m, String tag) {
         TLRPC.MessageMedia media = mediaOf(m);
         TLRPC.Photo photo = photoOf(media);
         TLRPC.Document document = documentOf(media);
@@ -185,8 +188,8 @@ public final class MgHistoryMedia {
         // hanako 2.01: deleted / edited copies are named by the photo / document id, so the
         // same picture posted many times (welcome spam, forwards) is stored once. View-once
         // copies ("x" tag) keep the per-message name the deleted-media browser reads.
-        String base = tag.startsWith("x") ? "a" + account + "_" + dialogId + "_" + m.id + "_" + tag
-                : "h" + (document != null ? document.id : photo.id);
+        String base = tag.startsWith("x") ? "a" + (-owner) + "_" + dialogId + "_" + m.id + "_" + tag
+                : "h" + (-owner) + "_" + (document != null ? document.id : photo.id);
         File d = getDir();
         String mediaPath;
         String thumbPath = null;
@@ -198,7 +201,7 @@ public final class MgHistoryMedia {
         } else {
             mediaPath = new File(d, base + ".jpg").getAbsolutePath();
         }
-        return new Plan(account, m, mediaPath, thumbPath);
+        return new Plan(account, owner, m, mediaPath, thumbPath);
     }
 
     public static void copyAsync(Collection<Plan> plans) {
@@ -222,7 +225,7 @@ public final class MgHistoryMedia {
 
     /** Copies the planned file(s) on the calling thread; false when the media file was not on the device. */
     public static boolean runCopy(Plan p) {
-        if (p == null) {
+        if (p == null || !PlusUtil.ownsArchive(p.account, p.owner)) {
             return false;
         }
         boolean ok = false;
@@ -246,15 +249,17 @@ public final class MgHistoryMedia {
                 candidates.add(fl.getPathToAttach(document, null, false, true));
                 candidates.add(fl.getPathToAttach(document, null, true, true));
             }
-            if (p.mediaPath != null) {
-                ok = copyFirst(candidates, new File(p.mediaPath));
+            long max = MgDeletedRetention.getMediaMax();
+            if (p.mediaPath == null || !copyFirst(candidates, new File(p.mediaPath), max)) {
+                return false;
             }
+            ok = true;
             TLRPC.PhotoSize thumb = pickThumb(document);
             if (p.thumbPath != null && thumb != null) {
                 ArrayList<File> thumbCandidates = new ArrayList<>();
                 thumbCandidates.add(fl.getPathToAttach(thumb, null, true, true));
                 thumbCandidates.add(fl.getPathToAttach(thumb, null, false, true));
-                copyFirst(thumbCandidates, new File(p.thumbPath));
+                copyFirst(thumbCandidates, new File(p.thumbPath), max);
             }
         } catch (Throwable e) {
             FileLog.e(e);
@@ -262,74 +267,54 @@ public final class MgHistoryMedia {
         return ok;
     }
 
-    private static boolean copyFirst(ArrayList<File> candidates, File dest) {
+    // Metadata can be absent or stale. Check the actual file before opening it.
+    static boolean copyFirst(ArrayList<File> candidates, File dest, long max) {
+        if (max == 0) return false;
         if (dest.exists()) {
-            return true;
+            return dest.isFile() && dest.length() > 0 && (max < 0 || dest.length() <= max);
         }
-        for (int i = 0; i < candidates.size(); i++) {
-            File src = candidates.get(i);
-            if (src == null || src.getPath().length() == 0) {
-                continue;
+        for (File src : candidates) {
+            if (src == null || src.getPath().isEmpty()) continue;
+            File key = null;
+            if (!src.isFile() || src.length() == 0) {
+                src = new File(src.getAbsolutePath() + ".enc");
+                if (!src.isFile()) continue;
+                key = new File(FileLoader.getInternalCacheDir(), src.getName() + ".key");
+                if (!key.isFile()) continue;
             }
-            if (src.isFile() && src.length() > 0) {
-                if (copyStream(src, null, dest)) {
-                    return true;
-                }
-                continue;
-            }
-            // Self-destructing media is cached encrypted: <name>.enc + <name>.enc.key.
-            File enc = new File(src.getAbsolutePath() + ".enc");
-            File key = new File(FileLoader.getInternalCacheDir(), enc.getName() + ".key");
-            if (enc.isFile() && key.isFile()) {
-                if (copyStream(enc, key, dest)) {
-                    return true;
-                }
-            }
+            long size = src.length();
+            if (size <= 0 || (max > 0 && size > max)) return false;
+            if (copyStream(src, key, dest, size)) return true;
         }
         return false;
     }
 
-    private static boolean copyStream(File src, File keyFile, File dest) {
+    private static boolean copyStream(File src, File keyFile, File dest, long remaining) {
         File parent = dest.getParentFile();
         if (parent != null && !parent.exists()) {
             parent.mkdirs();
         }
         File tmp = new File(dest.getAbsolutePath() + ".tmp");
-        InputStream in = null;
-        FileOutputStream out = null;
         boolean ok = false;
-        try {
-            in = keyFile != null ? new EncryptedFileInputStream(src, keyFile) : new FileInputStream(src);
-            out = new FileOutputStream(tmp);
+        try (InputStream in = keyFile != null ? new EncryptedFileInputStream(src, keyFile) : new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(tmp)) {
             byte[] buf = new byte[64 * 1024];
             int read;
             while ((read = in.read(buf, 0, buf.length)) > 0) {
+                remaining -= read;
+                if (remaining < 0) break;
                 out.write(buf, 0, read);
             }
-            out.getFD().sync();
-            ok = true;
+            if (remaining == 0) {
+                out.getFD().sync();
+                ok = true;
+            }
         } catch (Throwable e) {
+            ok = false;
             FileLog.e(e);
-        } finally {
-            try {
-                if (in != null) {
-                    in.close();
-                }
-            } catch (Throwable ignore) {
-            }
-            try {
-                if (out != null) {
-                    out.close();
-                }
-            } catch (Throwable ignore) {
-            }
         }
-        if (ok) {
-            ok = tmp.renameTo(dest);
-        }
-        if (!ok) {
-            tmp.delete();
-        }
+        if (ok) ok = tmp.renameTo(dest);
+        if (!ok) tmp.delete();
         return ok;
     }
 
@@ -360,19 +345,19 @@ public final class MgHistoryMedia {
         });
     }
 
-    /** Deletes every saved file (Clear saved history). */
-    public static void deleteAllAsync() {
+    /** Queue behind pending file work so a clear never needs a fixed refresh delay. */
+    public static void measureAsync(long owner, Utilities.Callback<Long> result) {
         getQueue().postRunnable(() -> {
-            try {
-                File[] files = getDir().listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        f.delete();
-                    }
+            long bytes = 0;
+            File[] files = getDir().listFiles();
+            if (files != null) {
+                String shared = "h" + (-owner) + "_", single = "a" + (-owner) + "_";
+                for (File file : files) {
+                    String name = file.getName();
+                    if (name.startsWith(shared) || name.startsWith(single)) bytes += file.length();
                 }
-            } catch (Throwable e) {
-                FileLog.e(e);
             }
+            result.run(bytes);
         });
     }
 

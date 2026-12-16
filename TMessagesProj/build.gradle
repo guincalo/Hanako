@@ -44,6 +44,7 @@ configurations.all {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303' // Real JSON methods in host-JVM telemetry tests.
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 
     implementation 'androidx.core:core:1.16.0'
