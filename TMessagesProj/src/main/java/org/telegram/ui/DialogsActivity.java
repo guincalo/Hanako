@@ -843,12 +843,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return true;
         }
 
-        @Override
-        public void invalidateBlur() {
-            super.invalidateBlur();
-            glassEngine.invalidate();
-        }
-
         public boolean checkTabsAnimationInProgress() {
             if (tabsAnimationInProgress) {
                 boolean cancel = false;
@@ -919,9 +913,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (child == blurredView) {
                 return true;
             }
-            if (SizeNotifierFrameLayout.drawingBlur) {
-                return super.drawChild(canvas, child, drawingTime);
-            }
             boolean result;
             if (child == viewPages[0] || (viewPages.length > 1 && child == viewPages[1]) || child == topPanelLayout || child == filterTabsView) {
                 canvas.save();
@@ -978,8 +969,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return result;
         }
 
-        @Override
-        public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
+        public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint) {
             // [classic] #8: paint the dialogs header as a flat opaque fill matching the opaque
             // folder-tabs strip, instead of the modern frosted-blur + 216/180-alpha composite.
             // This removes the visible seam between the header and the tabs. The paint passed in
@@ -1068,14 +1058,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 // (classic-disabled) liquid glass, not a flat fill. Extend the opaque fill by
                 // dp(SEARCH_FIELD_HEIGHT) * searchAnimationProgress so it meets the searchViewPager tabs
                 // gradient (top = actionBarHeight + dp(SEARCH_FIELD_HEIGHT) - 2) with no transparent gap.
-                drawBlurRect(canvas, 0, blurBounds, searchAnimationProgress == 1f ? actionBarSearchPaint : actionBarDefaultPaint, true);
+                drawBlurRect(canvas, 0, blurBounds, searchAnimationProgress == 1f ? actionBarSearchPaint : actionBarDefaultPaint);
                 if (searchAnimationProgress > 0 && searchAnimationProgress < 1f) {
                     actionBarSearchPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     if (searchIsShowed || !searchWasFullyShowed) {
                     } else {
                         // [classic] #45: keep the search-field band covered during the open animation too.
                         blurBounds.set(0, top, getMeasuredWidth(), top + actionBarHeight - dp(2 * searchAnimationProgress) + (int) (dp(SEARCH_FIELD_HEIGHT) * searchAnimationProgress));
-                        drawBlurRect(canvas, 0, blurBounds, actionBarSearchPaint, true);
+                        drawBlurRect(canvas, 0, blurBounds, actionBarSearchPaint);
                     }
                     if (fragmentSearchField != null) {
                         fragmentSearchField.setTranslationY(top + actionBarHeight - (actionBar.getHeight() + (filterTabsView != null ? filterTabsView.getMeasuredHeight() : 0)) + getSearchFieldAdditionOffset());
@@ -1085,10 +1075,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (progressToActionMode > 0) {
                     actionBarSearchPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     blurBounds.set(0, Math.max(0, top), getMeasuredWidth(), top + actionBarHeight - dp(2 * searchAnimationProgress));
-                    drawBlurRect(canvas, 0, blurBounds, actionBarSearchPaint, true);
+                    drawBlurRect(canvas, 0, blurBounds, actionBarSearchPaint);
                 } else {
                     blurBounds.set(0, Math.max(0, top), getMeasuredWidth(), top + actionBarHeight - dp(2 * searchAnimationProgress));
-                    drawBlurRect(canvas, 0, blurBounds, actionBarDefaultPaint, true);
+                    drawBlurRect(canvas, 0, blurBounds, actionBarDefaultPaint);
                 }
             }
             tabsYOffset = 0;
@@ -1177,11 +1167,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight);
             }
             wasDrawn = true;
-        }
-
-        @Override
-        protected boolean invalidateOptimized() {
-            return true;
         }
 
         private boolean wasPortrait;
@@ -1680,15 +1665,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         @Override
         public boolean hasOverlappingRendering() {
             return false;
-        }
-
-        @Override
-        protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
-            if (searchIsShowed) {
-                if (searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE) {
-                    searchViewPager.drawForBlur(blurCanvas);
-                }
-            }
         }
 
         @Override
@@ -2989,6 +2965,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
 
     private NotificationCenter.ObserversGroup observersGroup;
+
+    public void invalidateGlass() {
+        glassEngine.invalidate();
+    }
 
     @Override
     public boolean onFragmentCreate() {
@@ -4762,9 +4742,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
-                    if (contentView != null && (SharedConfig.chatBlurEnabled() || LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS))) {
-                        contentView.updateBlurContent();
-                    }
                     viewPage.dialogsItemAnimator.onListScroll(-dy);
                     final int firstVisiblePosition = viewPage.layoutManager.findFirstVisibleItemPosition();
                     checkListLoad(viewPage);
@@ -5149,7 +5126,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             commentView.shouldDrawBackground = true;
             contentView.setClipChildren(false);
             contentView.setClipToPadding(false);
-            commentView.allowBlur = false;
             commentView.forceSmoothKeyboard(true);
             commentView.setAllowStickersAndGifs(true, false, false);
             commentView.setForceShowSendButton(true, false);
@@ -5381,7 +5357,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         if (filterTabsView != null) {
             // [classic] #62: folder tabs share the action-bar band color (no seam, #8), not base.
-            filterTabsView.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
+            ThemeBind.backgroundColor(filterTabsView, Theme.key_actionBarDefault, getResourceProvider());
             filterTabsView.setOnUnreadOnlyBannerListeners(() -> {
                 getMessagesController().setFilterUnreadOnly(getUnreadOnlyBannerFilter(), false);
             }, () -> {
@@ -5672,7 +5648,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             FilesMigrationService.checkBottomSheet(this);
         }
-        actionBar.setDrawBlurBackground(contentView);
+        actionBar.setDrawBlurBackground(((ContentView) fragmentView)::drawBlurRect);
 
         rightSlidingDialogContainer = new RightSlidingDialogContainer(context) {
 

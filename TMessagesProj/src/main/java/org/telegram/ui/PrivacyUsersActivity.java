@@ -130,6 +130,7 @@ public class PrivacyUsersActivity extends BaseFragment implements NotificationCe
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (currentType == TYPE_BLOCKED) {

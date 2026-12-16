@@ -356,6 +356,7 @@ public class NotificationsCustomSettingsActivity extends BaseFragment implements
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         searching = false;
         searchWas = false;

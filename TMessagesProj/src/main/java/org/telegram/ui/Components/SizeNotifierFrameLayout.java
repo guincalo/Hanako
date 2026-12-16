@@ -64,7 +64,7 @@ import java.util.HashSet;
 public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colorable {
 
     public boolean DRAW_USING_RENDERNODE() {
-        return Build.VERSION.SDK_INT >= 31 && SharedConfig.useNewBlur;
+        return false;
     }
 
     private Rect rect = new Rect();

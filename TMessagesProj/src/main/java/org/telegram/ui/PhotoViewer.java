@@ -13574,9 +13574,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                 }
             };
-            photoPaintView.setBlurredBackgroundDrawableForTools(iBlur3FactoryFrostedLiquidGlass.create(photoPaintView.bottomLayout)
-                .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider)));
-
             containerView.addView(photoPaintView.getView(), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             photoPaintView.setOnDoneButtonClickedListener(() -> {
                 savedState = null;
@@ -22787,7 +22784,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     public boolean BLUR_RENDERNODE() {
         return !textureViewSkipRender
             && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            && SharedConfig.useNewBlur
             && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH
             && !AndroidUtilities.makingGlobalBlurBitmap;
     }

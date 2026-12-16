@@ -78,6 +78,7 @@ public class AutoDeleteMessagesActivity extends BaseFragment implements Notifica
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         simpleActionBar.setTitle(LocaleController.getString(R.string.AutoDeleteMessages));

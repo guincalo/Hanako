@@ -58,7 +58,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EllipsizeSpanAnimator;
 import org.telegram.ui.Components.FireworksEffect;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.ui.Components.SectionsScrollView;
 import org.telegram.ui.Components.SnowflakesEffect;
 
 import java.util.ArrayList;
@@ -195,7 +195,12 @@ public class ActionBar extends FrameLayout {
     private View.OnTouchListener interceptTouchEventListener;
     private final Theme.ResourcesProvider resourcesProvider;
 
-    SizeNotifierFrameLayout contentView;
+    /** Draws the frosted background under the action bar and its action mode. */
+    public interface BlurredBackgroundDrawer {
+        void drawBlurRect(Canvas canvas, float y, Rect rect, Paint scrimPaint);
+    }
+
+    private BlurredBackgroundDrawer blurredBackgroundDrawer;
     boolean blurredBackground;
     public Paint blurScrimPaint = new Paint();
     Rect rectTmp = new Rect();
@@ -682,25 +687,15 @@ public class ActionBar extends FrameLayout {
                 if (blurredBackground && drawBlur) {
                     rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
                     blurScrimPaint.setColor(actionModeColor);
-                    contentView.drawBlurRect(canvas, 0, rectTmp, blurScrimPaint, true);
+                    blurredBackgroundDrawer.drawBlurRect(canvas, 0, rectTmp, blurScrimPaint);
                 }
                 super.dispatchDraw(canvas);
             }
 
             @Override
-            protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (contentView != null) {
-                    contentView.blurBehindViews.add(this);
-                }
-            }
-
-            @Override
-            protected void onDetachedFromWindow() {
-                super.onDetachedFromWindow();
-                if (contentView != null) {
-                    contentView.blurBehindViews.remove(this);
-                }
+            public void setAlpha(float alpha) {
+                super.setAlpha(alpha);
+                ActionBar.this.invalidate();
             }
         };
         actionMode.isActionMode = true;
@@ -1954,10 +1949,9 @@ public class ActionBar extends FrameLayout {
         return Theme.getColor(key, resourcesProvider);
     }
 
-    public void setDrawBlurBackground(SizeNotifierFrameLayout contentView) {
+    public void setDrawBlurBackground(BlurredBackgroundDrawer drawer) {
         blurredBackground = true;
-        this.contentView = contentView;
-        contentView.blurBehindViews.add(this);
+        blurredBackgroundDrawer = drawer;
         setBackground(null);
     }
 
@@ -1966,7 +1960,7 @@ public class ActionBar extends FrameLayout {
         if (blurredBackground && actionBarColor != Color.TRANSPARENT) {
             rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             blurScrimPaint.setColor(actionBarColor);
-            contentView.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint, true);
+            blurredBackgroundDrawer.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint);
         }
         super.dispatchDraw(canvas);
     }

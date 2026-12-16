@@ -391,6 +391,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
+        tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
         tabs[INDEX_CONTACTS].setOnLongClickListener(this::openContactsSelector);
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
         tabs[INDEX_PROFILE].setOnLongClickListener(this::openAccountSelector);
@@ -511,6 +512,21 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         bg.getPaint().setShadowLayer(dp(6), 0, dp(1), Theme.multAlpha(0xFF000000, 0.15f));
         o.setScrimViewBackground(bg);
         o.show();
+        return true;
+    }
+
+    /** [NEWS-SETTINGS] A long press on News opens its settings, through the feed when it is open (it follows a change). */
+    private boolean openNewsSettings(View anchor) {
+        if (getContext() == null || getParentActivity() == null || !newsTabShown) return false;
+        anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+        for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
+            final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
+            if (fragment instanceof NewsActivity) {
+                ((NewsActivity) fragment).openNewsSettings();
+                return true;
+            }
+        }
+        presentFragment(new NewsSettingsActivity(null));
         return true;
     }
 
@@ -912,7 +928,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     protected BaseFragment createBaseFragmentAt(int position) {
         if (position == positionNewsOrContacts()) {
             if (newsTabShown) {
-                return new NewsActivity();
+                return new NewsActivity(this::returnToChats);
             }
             Bundle args = new Bundle();
             args.putBoolean("needPhonebook", true);
@@ -926,9 +942,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 args.putBoolean("hasMainTabs", true);
                 return new CallLogActivity(args);
             }
+            // [classic] #146: use the same Classic settings mode as the drawer.
             Bundle args = new Bundle();
+            args.putLong("user_id", getUserConfig().getClientUserId());
             args.putBoolean("hasMainTabs", true);
-            return new SettingsActivity(args);
+            return new ClassicSettingsTab(args);
         } else if (position == positionChats()) {
             Bundle args = new Bundle();
             args.putBoolean("hasMainTabs", true);
@@ -946,9 +964,45 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         return null;
     }
 
+    // [classic] #146: a pager child must not close the whole navigation stack.
+    private final class ClassicSettingsTab extends ProfileActivity implements TabFragmentDelegate {
+        ClassicSettingsTab(Bundle args) {
+            super(args);
+        }
+
+        @Override
+        public boolean finishFragment(boolean animated) {
+            if (getCurrentVisibleFragment() != this) {
+                return false;
+            }
+            returnToChats();
+            return true;
+        }
+
+        @Override
+        public void onParentScrollToTop() {
+            if (getListView() != null) {
+                getListView().smoothScrollToPosition(0);
+            }
+        }
+    }
+
     /** [NEWS-PREVIEW] A tab (News) hides the tab bar while its preview stands over the blurred screen. */
     public void setTabsVisibleByTab(boolean visible) {
-        animatorTabsVisible.setValue(visible, true);
+        animatorTabsVisible.setValue(visible && !getUserConfig().getMainTabsHiddenFork(), true);
+    }
+
+    public void openNewsFromDrawer() {
+        checkOptionalTabs();
+        if (viewPager != null && newsTabShown && getMessagesController().newsTabAllowed()) {
+            selectTab(positionNewsOrContacts(), true);
+            viewPager.scrollToPosition(positionNewsOrContacts());
+        }
+    }
+
+    private void returnToChats() {
+        selectTab(positionChats(), true);
+        viewPager.scrollToPosition(positionChats());
     }
 
     public DialogsActivity getDialogsActivity() {
@@ -1026,12 +1080,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     @Override
-    protected boolean canScrollForward(MotionEvent ev) {
-        return false;
-    }
-
-    @Override
-    protected boolean canScrollBackward(MotionEvent ev) {
+    protected boolean isPagerSwipeEnabled() {
+        // [classic] #141: a programmatic tab before Chats must not claim drawer swipes.
         return false;
     }
 

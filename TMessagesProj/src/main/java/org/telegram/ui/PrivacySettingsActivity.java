@@ -288,6 +288,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
 
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);

@@ -29,6 +29,7 @@ public class DrawerItemsHelper {
     public static final int ID_CONTACTS = 6;
     public static final int ID_CALLS = 10;
     public static final int ID_SAVED_MESSAGES = 11;
+    public static final int ID_ARCHIVE = 20;
     public static final int ID_INVITE_FRIENDS = 7;
     public static final int ID_TELEGRAM_FEATURES = 13;
 
@@ -52,6 +53,7 @@ public class DrawerItemsHelper {
         new Entry(ID_CONTACTS, R.string.Contacts),
         new Entry(ID_CALLS, R.string.Calls),
         new Entry(ID_SAVED_MESSAGES, R.string.SavedMessages),
+        new Entry(ID_ARCHIVE, R.string.ArchivedChats),
         new Entry(ID_INVITE_FRIENDS, R.string.InviteFriends),
         new Entry(ID_TELEGRAM_FEATURES, R.string.TelegramFeatures),
     };
@@ -69,7 +71,8 @@ public class DrawerItemsHelper {
     }
 
     public static boolean isHidden(int id) {
-        return MessagesController.getGlobalMainSettings().getBoolean(key(id), false);
+        // [classic] #145: the archive shortcut is opt-in; existing items stay visible by default.
+        return MessagesController.getGlobalMainSettings().getBoolean(key(id), id == ID_ARCHIVE);
     }
 
     public static void setHidden(int id, boolean hidden) {

@@ -240,6 +240,7 @@ public class NotificationsSoundActivity extends BaseFragment implements ChatAtta
 
     @Override
     public View createView(final Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {

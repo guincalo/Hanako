@@ -124,6 +124,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
 
         searching = false;

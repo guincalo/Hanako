@@ -39,6 +39,7 @@ object VoiceTimecodes {
         if (scheduled || message == null) return
         if (!message.out && !message.post) return
         if (!MessageObject.isVoiceMessage(message)) return
+        if (!MessageObject.canEditMessage(account, message, null, false)) return
         if (!VoiceTimecodesConfig.isConfigured()) return
 
         val duration = getDuration(message)
@@ -63,11 +64,10 @@ object VoiceTimecodes {
             return
         }
 
-        val dialogId = message.dialog_id
         val messageId = message.id
         executor.submit {
             try {
-                processVoice(account, message, tempFile)
+                processVoice(account, message, tempFile, automatic = true)
             } catch (e: Exception) {
                 FileLog.e("VoiceTimecodes: processing error for msg $messageId: $e")
             } finally {
@@ -147,7 +147,13 @@ object VoiceTimecodes {
         }
     }
 
-    private fun processVoice(account: Int, message: TLRPC.Message, audioFile: File): Boolean {
+    private fun processVoice(
+        account: Int,
+        message: TLRPC.Message,
+        audioFile: File,
+        automatic: Boolean = false
+    ): Boolean {
+        if (automatic && !MessageObject.canEditMessage(account, message, null, false)) return false
         val dialogId = message.dialog_id
         val messageId = message.id
         val sttUrl = VoiceTimecodesConfig.sttUrl()
@@ -187,6 +193,7 @@ object VoiceTimecodes {
         } catch (e: Exception) {
             null
         }
+        if (automatic && latestMessage == null) return false
         val existingMsg = latestMessage ?: message
         val existingText = existingMsg.message ?: ""
         val userText = extractUserText(existingText)
@@ -208,7 +215,7 @@ object VoiceTimecodes {
         }
 
         FileLog.d("VoiceTimecodes: applying caption (${finalCaption.length} chars, userText=${userText.length}) to msg $messageId")
-        applyCaption(account, dialogId, messageId, finalCaption, preservedEntities)
+        applyCaption(account, dialogId, messageId, finalCaption, preservedEntities, if (automatic) existingMsg else null)
         return true
     }
 
@@ -340,9 +347,13 @@ object VoiceTimecodes {
         dialogId: Long,
         messageId: Int,
         caption: String,
-        entities: ArrayList<TLRPC.MessageEntity>? = null
+        entities: ArrayList<TLRPC.MessageEntity>?,
+        automaticMessage: TLRPC.Message?
     ) {
         AndroidUtilities.runOnUIThread {
+            if (automaticMessage != null && !MessageObject.canEditMessage(account, automaticMessage, null, false)) {
+                return@runOnUIThread
+            }
             val req = TLRPC.TL_messages_editMessage()
             req.peer = MessagesController.getInstance(account).getInputPeer(dialogId)
             req.id = messageId

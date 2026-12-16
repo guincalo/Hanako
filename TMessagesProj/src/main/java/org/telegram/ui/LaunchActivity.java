@@ -152,6 +152,7 @@ import org.telegram.messenger.voip.VoIPPendingCall;
 import org.telegram.messenger.voip.VoIPPreNotificationService;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.messenger.forkgram.AppUpdater;
+import org.telegram.messenger.forkgram.DrawerItemsHelper;
 import org.telegram.messenger.forkgram.ExtractMediaFromPreview;
 import org.telegram.messenger.forkgram.ForkSettings;
 import org.telegram.messenger.forkgram.GoTo;
@@ -975,6 +976,28 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         sideMenu.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false));
         sideMenu.setAllowItemsInteractionDuringAnimation(false);
         sideMenu.setAdapter(drawerLayoutAdapter = new DrawerLayoutAdapter(this, itemAnimator, drawerLayoutContainer));
+        new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0) {
+            @Override
+            public int getDragDirs(RecyclerView recyclerView, RecyclerView.ViewHolder holder) {
+                return holder.itemView instanceof DrawerUserCell
+                        && drawerLayoutAdapter.canReorderAccount(holder.getAdapterPosition())
+                        ? super.getDragDirs(recyclerView, holder) : 0;
+            }
+
+            @Override
+            public boolean canDropOver(RecyclerView recyclerView, RecyclerView.ViewHolder current, RecyclerView.ViewHolder target) {
+                return getDragDirs(recyclerView, target) != 0;
+            }
+
+            @Override
+            public boolean onMove(RecyclerView recyclerView, RecyclerView.ViewHolder source, RecyclerView.ViewHolder target) {
+                return drawerLayoutAdapter.moveAccount(source.getAdapterPosition(), target.getAdapterPosition());
+            }
+
+            @Override
+            public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
+            }
+        }).attachToRecyclerView(sideMenu);
         // [classic] #94: tapping the emoji status next to the name in the drawer header opens the picker.
         drawerLayoutAdapter.setOnPremiumDrawableClick(e -> showSelectStatusDialog());
         sideMenuContainer.addView(sideMenu, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -1087,6 +1110,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
                     presentFragment(new ChatActivity(args));
                     drawerLayoutContainer.closeDrawer(false);
+                } else if (id == DrawerItemsHelper.ID_ARCHIVE) {
+                    drawerLayoutContainer.closeDrawer(false);
+                    BaseFragment top = actionBarLayout.getLastFragment();
+                    if (!(top instanceof DialogsActivity) || !((DialogsActivity) top).isArchive()) {
+                        Bundle args = new Bundle();
+                        args.putInt("folderId", 1);
+                        presentFragment(new DialogsActivity(args));
+                    }
                 } else if (id == 13) {
                     if (MessagesController.getInstance(currentAccount).isFrozen()) {
                         AccountFrozenAlert.show(currentAccount);
@@ -1110,6 +1141,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     args.putLong("dialog_id", UserConfig.getInstance(currentAccount).getClientUserId());
                     args.putInt("type", org.telegram.ui.Components.MediaActivity.TYPE_STORIES);
                     presentFragment(new org.telegram.ui.Components.MediaActivity(args, null));
+                } else if (id == DrawerLayoutAdapter.ID_NEWS) {
+                    drawerLayoutContainer.closeDrawer(false);
+                    if (actionBarLayout.getLastFragment() instanceof MainTabsActivity) {
+                        ((MainTabsActivity) actionBarLayout.getLastFragment()).openNewsFromDrawer();
+                    }
                 } else if (id == 18) {
                     // [classic] #61: "New Message" drawer item — mirrors DialogsActivity.openWriteContacts()
                     // (opens the contact picker to start a new chat). Moved here from the top-right overflow.

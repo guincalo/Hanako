@@ -82,6 +82,7 @@ public class ReactionsDoubleTapManageActivity extends BaseFragment implements No
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         simpleActionBar.setTitle(LocaleController.getString(R.string.Reactions));
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
@@ -96,6 +97,7 @@ public class ReactionsDoubleTapManageActivity extends BaseFragment implements No
         });
 
         final FrameLayout frameLayout = new FrameLayout(context);
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray, getResourceProvider());
 
         listView = new RecyclerListView(context);
         // [classic] #5: flat full-width rows — zero the modern card inset+radius (see ThemeActivity).
@@ -410,6 +412,11 @@ public class ReactionsDoubleTapManageActivity extends BaseFragment implements No
             updateRows();
             listAdapter.notifyDataSetChanged();
         }
+    }
+
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
     }
 
     @Override

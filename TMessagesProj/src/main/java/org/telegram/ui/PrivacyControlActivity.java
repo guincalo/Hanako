@@ -533,6 +533,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         if (rulesType == PRIVACY_RULES_TYPE_FORWARDS) {
             messageCell = new MessageCell(context);

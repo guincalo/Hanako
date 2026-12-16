@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+    public static final int ID_NEWS = 19;
 
     private Context mContext;
     private DrawerLayoutContainer mDrawerLayoutContainer;
@@ -210,21 +211,31 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
         return 3;
     }
 
-    public void swapElements(int fromIndex, int toIndex) {
-        int idx1 = fromIndex - 2;
-        int idx2 = toIndex - 2;
-        if (idx1 < 0 || idx2 < 0 || idx1 >= accountNumbers.size() || idx2 >= accountNumbers.size()) {
-            return;
+    public boolean canReorderAccount(int position) {
+        return accountsShown && accountNumbers.size() > 1
+                && position >= 2 && position - 2 < accountNumbers.size();
+    }
+
+    public boolean moveAccount(int fromPosition, int toPosition) {
+        if (fromPosition == toPosition || !canReorderAccount(fromPosition)
+                || !canReorderAccount(toPosition)) {
+            return false;
         }
-        final UserConfig userConfig1 = UserConfig.getInstance(accountNumbers.get(idx1));
-        final UserConfig userConfig2 = UserConfig.getInstance(accountNumbers.get(idx2));
-        final int tempLoginTime = userConfig1.loginTime;
-        userConfig1.loginTime = userConfig2.loginTime;
-        userConfig2.loginTime = tempLoginTime;
-        userConfig1.saveConfig(false);
-        userConfig2.saveConfig(false);
-        Collections.swap(accountNumbers, idx1, idx2);
-        notifyItemMoved(fromIndex, toIndex);
+        int account = accountNumbers.remove(fromPosition - 2).intValue();
+        accountNumbers.add(toPosition - 2, account);
+
+        // A slot can be reused after logout. Save the user IDs, not account slots or login times.
+        StringBuilder order = new StringBuilder();
+        for (int slot : accountNumbers) {
+            if (order.length() != 0) {
+                order.append(',');
+            }
+            order.append(UserConfig.getInstance(slot).getClientUserId());
+        }
+        MessagesController.getGlobalMainSettings().edit()
+                .putString("drawerAccountOrder", order.toString()).apply();
+        notifyItemMoved(fromPosition, toPosition);
+        return true;
     }
 
     private void resetItems() {
@@ -234,16 +245,25 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
                 accountNumbers.add(a);
             }
         }
-        Collections.sort(accountNumbers, (o1, o2) -> {
-            long l1 = UserConfig.getInstance(o1).loginTime;
-            long l2 = UserConfig.getInstance(o2).loginTime;
-            if (l1 > l2) {
-                return 1;
-            } else if (l1 < l2) {
-                return -1;
+        Collections.sort(accountNumbers, (o1, o2) -> Integer.compare(
+                UserConfig.getInstance(o1).loginTime, UserConfig.getInstance(o2).loginTime));
+        String saved = MessagesController.getGlobalMainSettings().getString("drawerAccountOrder", "");
+        if (!saved.isEmpty()) {
+            ArrayList<Long> order = new ArrayList<>();
+            for (String id : saved.split(",")) {
+                try {
+                    order.add(Long.parseLong(id));
+                } catch (NumberFormatException ignored) {
+                    // Ignore a malformed entry and keep the default order for unlisted accounts.
+                }
             }
-            return 0;
-        });
+            Collections.sort(accountNumbers, (o1, o2) -> {
+                int first = order.indexOf(UserConfig.getInstance(o1).getClientUserId());
+                int second = order.indexOf(UserConfig.getInstance(o2).getClientUserId());
+                return Integer.compare(first < 0 ? order.size() : first,
+                        second < 0 ? order.size() : second);
+            });
+        }
 
         items.clear();
         if (!UserConfig.getInstance(UserConfig.selectedAccount).isClientActivated()) {
@@ -306,8 +326,13 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
         addUnlessHidden(new Item(3, LocaleController.getString(R.string.NewSecretChat), newSecretIcon));
         addUnlessHidden(new Item(4, LocaleController.getString(R.string.NewChannel), newChannelIcon));
         addUnlessHidden(new Item(6, LocaleController.getString(R.string.Contacts), contactsIcon));
+        // [classic] #141: the News tab needs an entry when bottom navigation is off.
+        if (me.getMainTabsHiddenFork() && MessagesController.getInstance(UserConfig.selectedAccount).newsTabAllowed()) {
+            items.add(new Item(ID_NEWS, LocaleController.getString(R.string.NewsTitle), R.drawable.tabs_news_24));
+        }
         addUnlessHidden(new Item(10, LocaleController.getString(R.string.Calls), callsIcon));
         addUnlessHidden(new Item(11, LocaleController.getString(R.string.SavedMessages), savedIcon));
+        addUnlessHidden(new Item(DrawerItemsHelper.ID_ARCHIVE, LocaleController.getString(R.string.ArchivedChats), R.drawable.msg_archive));
         items.add(new Item(8, LocaleController.getString(R.string.Settings), settingsIcon));
         items.add(null); // divider
         addUnlessHidden(new Item(7, LocaleController.getString(R.string.InviteFriends), inviteIcon));

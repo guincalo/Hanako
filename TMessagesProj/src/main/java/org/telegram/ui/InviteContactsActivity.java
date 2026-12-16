@@ -439,7 +439,6 @@ public class InviteContactsActivity extends BaseFragment implements Notification
 
         // [classic] #36: classic white body + themed action bar (was redesign grey on both).
         contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        contentView.addView(emptyView);
 
         layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false);
 

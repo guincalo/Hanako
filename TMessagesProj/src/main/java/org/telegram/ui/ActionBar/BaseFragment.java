@@ -63,6 +63,7 @@ import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SectionsScrollView;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Stories.StoryViewer;
 import org.telegram.ui.bots.BotWebViewAttachedSheet;
@@ -294,7 +295,7 @@ public abstract class BaseFragment {
                 if (useFadeDrawableForActionBar() && header != null) {
                     header.setBackground(simpleGlass.createActionBarFadeDrawable(header));
                 }
-                BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, mSystemInsets.top, mSystemInsets.bottom, ActionBar.getCurrentActionBarHeight(), 0);
+                setSimpleActionBarListParams(listViewForSimpleGlass, mSystemInsets.top, mSystemInsets.bottom, 0);
 
                 if (drawEdgeNavigationBar()) {
                     navigationBarFadeView = new View(context);
@@ -503,6 +504,24 @@ public abstract class BaseFragment {
             simpleActionBar.setOccupyStatusBar(false);
         }
         return simpleActionBar;
+    }
+
+    protected final void useClassicSimpleActionBar(boolean solidHeader) {
+        if (simpleActionBar != null) {
+            simpleActionBar.useClassicStyle(solidHeader);
+        }
+    }
+
+    protected final void setSimpleActionBarListParams(ViewGroup listView, int insetTop, int insetBottom, int extraBottom) {
+        if (simpleActionBar == null || !simpleActionBar.hasClassicSolidHeader()) {
+            BaseFragmentSimpleGlass.setListViewParams(listView, insetTop, insetBottom, ActionBar.getCurrentActionBarHeight(), extraBottom);
+            return;
+        }
+        // [classic] #148: place rows below the part of the header that actually draws a solid fill.
+        final int top = simpleActionBar.getClassicHeaderBottom();
+        final int overscanBottom = BaseFragmentSimpleGlass.getOverscan(insetBottom);
+        AndroidUtilities.setViewLayoutMargins(listView, 0, top, 0, -overscanBottom);
+        listView.setPadding(0, 0, 0, insetBottom + extraBottom + overscanBottom);
     }
 
     @Nullable
@@ -1340,6 +1359,10 @@ public abstract class BaseFragment {
     // subclass overrides resolve, but don't dispatch from here.
     private @Nullable BaseFragmentSimpleGlass simpleGlass;
 
+    public BlurredBackgroundColorProvider getItemOptionsGlassColors() {
+        return null;
+    }
+
     protected BaseFragmentSimpleGlass getBaseSimpleGlass() {
         if (simpleGlass == null) {
             simpleGlass = new BaseFragmentSimpleGlass(glassEngine, () -> getThemedColor(Theme.key_windowBackgroundGray));
@@ -1389,7 +1412,7 @@ public abstract class BaseFragment {
                     : insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
             mSystemInsets = sys;
             if (listViewForSimpleGlass != null) {
-                BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, sys.top, sys.bottom, ActionBar.getCurrentActionBarHeight(), 0);
+                setSimpleActionBarListParams(listViewForSimpleGlass, sys.top, sys.bottom, 0);
             }
             if (navigationBarFadeView != null) {
                 navigationBarFadeView.getLayoutParams().height = sys.bottom;
@@ -1479,7 +1502,9 @@ public abstract class BaseFragment {
         Theme.ResourcesProvider resourcesProvider = getResourceProvider();
         int color;
         int key = Theme.key_actionBarDefault;
-        if (actionBar != null && actionBar.isActionModeShowed()) {
+        if (actionBar != null && actionBar.isActionModeShowed()
+                || simpleActionBar != null && simpleActionBar.hasClassicSolidHeader()
+                && simpleActionBar.isActionModeShowed()) {
             key = Theme.key_actionBarActionModeDefault;
         }
         if (resourcesProvider != null) {

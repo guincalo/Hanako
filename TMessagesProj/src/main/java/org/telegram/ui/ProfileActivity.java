@@ -3184,6 +3184,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else {
                         listView.setBottomGlowOffset(0);
                     }
+                    paddingBottom = Math.max(paddingBottom, getSettingsTabBottomInset());
                     int currentPaddingTop = listView.getPaddingTop();
                     View view = null;
                     int pos = RecyclerView.NO_POSITION;
@@ -4611,7 +4612,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 null,
                                 BuildVars.DEBUG_VERSION ? "Clear Mini Apps Permissions and Files" : null,
                                 BuildVars.DEBUG_PRIVATE_VERSION ? "Clear all login tokens" : null,
-                                SharedConfig.canBlurChat() && Build.VERSION.SDK_INT >= 31 ? (SharedConfig.useNewBlur ? "back to cpu blur" : "use new gpu blur") : null,
+                                null,
                                 SharedConfig.adaptableColorInBrowser ? "Disabled adaptive browser colors" : "Enable adaptive browser colors",
                                 SharedConfig.debugVideoQualities ? "Disable video qualities debug" : "Enable video qualities debug",
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? getString(SharedConfig.useSystemBoldFont ? R.string.DebugMenuDontUseSystemBoldFont : R.string.DebugMenuUseSystemBoldFont) : null,
@@ -4898,8 +4899,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 SetupEmojiStatusSheet.clear();
                             } else if (which == 30) {
                                 AuthTokensHelper.clearLogInTokens();
-                            } else if (which == 31) {
-                                SharedConfig.toggleUseNewBlur();
                             } else if (which == 32) {
                                 SharedConfig.toggleBrowserAdaptableColors();
                             } else if (which == 33) {
@@ -5110,7 +5109,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             listView.setPadding(0, getHeaderExtraHeight(), 0, AndroidUtilities.dp(48));
             listView.setBottomGlowOffset(AndroidUtilities.dp(48));
         } else {
-            listView.setPadding(0, getHeaderExtraHeight(), 0, 0);
+            listView.setPadding(0, getHeaderExtraHeight(), 0, getSettingsTabBottomInset());
         }
 
         topView = new TopView(context);
@@ -9875,6 +9874,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     public boolean isSettings() {
         return imageUpdater != null && !myProfile;
+    }
+
+    // [classic] #146: keep the last settings row reachable above the tab dock.
+    private int getSettingsTabBottomInset() {
+        return hasMainTabs && isSettings()
+                ? dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) + AndroidUtilities.navigationBarHeight
+                : 0;
     }
 
     @Override
@@ -15043,6 +15049,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(1023, getString(R.string.DisableSlideToNextChannel), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_DISABLE_SLIDE_TO_NEXT_CHANNEL))),
                     new SearchResult(1024, getString(R.string.FormatWithSeconds), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_FORMAT_WITH_SECONDS))),
                     new SearchResult(1025, getString(R.string.HideAiEditor), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_HIDE_AI_EDITOR))),
+                    new SearchResult(1070, getString(R.string.ShowQuickEditButton), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_SHOW_QUICK_EDIT_BUTTON))),
                     new SearchResult(1058, getString(R.string.ShowAiSummary), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_SHOW_AI_SUMMARY))), // [classic] #118
                     // forkgram-classic: 12.10.4 added the settings lock; this screen is pinned, so its search entry has to be re-added here.
                     new SearchResult(1059, getString(R.string.ForkSettingsLock), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_FORK_SETTINGS_LOCK))),

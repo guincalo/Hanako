@@ -458,10 +458,13 @@ public class DrawerLayoutContainer extends FrameLayout {
 
             if ((allowOpenDrawerBySwipe || drawerOpened) && allowOpenDrawer && parentActionBarLayout.getFragmentStack().size() == 1 && parentActionBarLayout.allowSwipe() && (parentActionBarLayout.getLastFragment().getLastSheet() == null || !parentActionBarLayout.getLastFragment().getLastSheet().attachedToParent())) {
                 if (ev != null && (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getAction() == MotionEvent.ACTION_MOVE) && !startedTracking && !maybeStartTracking) {
-                   View scrollingChild = findScrollingChild(this, ev.getX(),ev.getY());
-                   if (scrollingChild != null) {
-                       return false;
-                   }
+                    // [classic] #141: only the drawer can own a swipe once it covers the content.
+                    View scrollingChild = drawerOpened
+                            ? findScrollingChild(drawerLayout, ev.getX() - drawerLayout.getX(), ev.getY() - drawerLayout.getY(), 1)
+                            : findScrollingChild(this, ev.getX(), ev.getY(), -1);
+                    if (scrollingChild != null) {
+                        return false;
+                    }
                     parentActionBarLayout.getView().getHitRect(rect);
                     startedTrackingX = (int) ev.getX();
                     startedTrackingY = (int) ev.getY();
@@ -536,7 +539,7 @@ public class DrawerLayoutContainer extends FrameLayout {
         return false;
     }
 
-    private View findScrollingChild(ViewGroup parent, float x, float y) {
+    private View findScrollingChild(ViewGroup parent, float x, float y, int direction) {
         int n = parent.getChildCount();
         for (int i = 0; i < n; i++) {
             View child = parent.getChildAt(i);
@@ -545,10 +548,10 @@ public class DrawerLayoutContainer extends FrameLayout {
             }
             child.getHitRect(rect);
             if (rect.contains((int) x, (int) y)) {
-                if (child.canScrollHorizontally(-1)) {
+                if (child.canScrollHorizontally(direction)) {
                     return child;
                 } else if (child instanceof ViewGroup) {
-                    View v = findScrollingChild((ViewGroup) child, x - rect.left, y - rect.top);
+                    View v = findScrollingChild((ViewGroup) child, x - rect.left, y - rect.top, direction);
                     if (v != null) {
                         return v;
                     }

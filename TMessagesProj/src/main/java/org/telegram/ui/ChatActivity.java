@@ -2271,10 +2271,14 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             showVoiceHint(true, false);
         }
 
+        private boolean hasSuggestionsTextSelection() {
+            return chatMode == MODE_SUGGESTIONS && editTextItem != null && editTextItem.getTag() != null;
+        }
+
         @Override
         public void onUpdateSlowModeButton(View button, boolean show, CharSequence time) {
             showSlowModeHint(button, show, time);
-            if (headerItem != null && headerItem.getVisibility() != View.VISIBLE) {
+            if (!hasSuggestionsTextSelection() && headerItem != null && headerItem.getVisibility() != View.VISIBLE) {
                 headerItem.setVisibility(View.VISIBLE);
                 if (attachItem != null) {
                     attachItem.setVisibility(View.GONE);
@@ -2296,12 +2300,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (suggestEmojiPanel != null) {
                 suggestEmojiPanel.onTextSelectionChanged(start, end);
             }
+            final boolean replaceChatMenu = chatMode == MODE_SAVED
+                    && getSavedDialogId() == getUserConfig().getClientUserId()
+                    || (chatMode == MODE_DEFAULT && (threadMessageId == 0 || isTopic)
+                            || chatMode == MODE_SUGGESTIONS)
+                    && !UserObject.isReplyUser(currentUser) && !isReport();
             if (end - start > 0) {
                 if (editTextItem.getTag() == null) {
                     editTextItem.setTag(1);
 
                     if (editTextItem.getVisibility() != View.VISIBLE) {
-                        if (chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId() || chatMode == 0 && (threadMessageId == 0 || isTopic) && !UserObject.isReplyUser(currentUser) && !isReport()) {
+                        if (replaceChatMenu) {
                             editTextItem.setVisibility(View.VISIBLE);
                             checkEditTextItemMenu();
                             if (headerItem != null) {
@@ -2339,16 +2348,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (editTextItem.getTag() != null) {
                     editTextItem.setTag(null);
                     if (editTextItem.getVisibility() != View.GONE) {
-                        if (chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId() || chatMode == 0 && (threadMessageId == 0 || isTopic) && !UserObject.isReplyUser(currentUser) && !isReport()) {
+                        if (replaceChatMenu) {
                             editTextItem.setVisibility(View.GONE);
 
-                            if (chatActivityEnterView.hasText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer())) {
+                            if (attachItem != null && chatActivityEnterView.hasText()
+                                    && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer())) {
                                 if (headerItem != null) {
                                     headerItem.setVisibility(View.GONE);
                                 }
-                                if (attachItem != null) {
-                                    attachItem.setVisibility(View.VISIBLE);
-                                }
+                                attachItem.setVisibility(View.VISIBLE);
                             } else {
                                 if (headerItem != null) {
                                     headerItem.setVisibility(View.VISIBLE);
@@ -2439,7 +2447,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
         @Override
         public void onAttachButtonHidden() {
-            if (actionBar.isSearchFieldVisible()) {
+            if (actionBar.isSearchFieldVisible() || chatMode == MODE_SUGGESTIONS) {
                 return;
             }
             if (editTextItem != null && !isEditTextItemVisibilitySuppressed) {
@@ -2457,7 +2465,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
         @Override
         public void onAttachButtonShow() {
-            if (actionBar.isSearchFieldVisible()) {
+            if (actionBar.isSearchFieldVisible() || chatMode == MODE_SUGGESTIONS) {
                 return;
             }
             if (headerItem != null) {
@@ -2768,8 +2776,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         super(args);
     }
 
+    private NotificationCenter.ObserversGroup observersGroup;
+
     @Override
     public boolean onFragmentCreate() {
+        if (arguments.getBoolean("from_news", false)) {
+            getMessagesController().setSkipPeerDialogOnLoad(classGuid, true);
+        }
         final long chatId = arguments.getLong("chat_id", 0);
         final long userId = arguments.getLong("user_id", 0);
         final int encId = arguments.getInt("enc_id", 0);
@@ -3481,6 +3494,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onFragmentDestroy() {
+        TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
+        getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         if (messageMetricsView != null) {
             messageMetricsView.finish();
         }
@@ -4956,7 +4971,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     final MessageObject preview = messagesDict[0].get(newsAnchorMessageId);
                     final int index = preview != null ? messages.indexOf(preview) : -1;
                     if (index >= 0) {
-                        chatLayoutManager.scrollToPositionWithOffset(chatAdapter.messagesStartRow + index, Math.max(getScrollOffsetForMessage(preview) + dp(50), getNewsTopPanelsReserve()), false);
+                        // [NEWS] Whether the post is the channel's last isn't known until its history loads: a post that fits
+                        // stands at the bottom (as the last one would), so the newest post leaves no empty space under it.
+                        // A taller one shows its top under the panels that may appear above it.
+                        final int position = chatAdapter.messagesStartRow + index;
+                        final int reserve = getNewsTopPanelsReserve();
+                        final int space = getMeasuredHeight() - getPaddingBottom() - (int) chatListViewPaddingTop - reserve;
+                        if (getHeightForMessage(preview, false) <= space) {
+                            chatLayoutManager.scrollToPositionWithOffset(position, 0, true);
+                        } else {
+                            chatLayoutManager.scrollToPositionWithOffset(position, Math.max(getScrollOffsetForMessage(preview) + dp(50), reserve), false);
+                        }
                     }
                 }
                 super.onLayout(changed, l, t, r, b);
@@ -6163,7 +6188,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     cell = (ChatMessageCell) child;
                     isAnimatingBounds = cell.transitionParams.animateBackgroundBoundsInner;
                 }
-                if (!SizeNotifierFrameLayout.drawingBlur && (child.getY() > getMeasuredHeight() || child.getY() + child.getMeasuredHeight() < cilpTop) && !isAnimatingBounds || child.getVisibility() == View.INVISIBLE || child.getVisibility() == View.GONE) {
+                if ((child.getY() > getMeasuredHeight() || child.getY() + child.getMeasuredHeight() < cilpTop) && !isAnimatingBounds || child.getVisibility() == View.INVISIBLE || child.getVisibility() == View.GONE) {
                     skipDraw = true;
                 }
 
@@ -6978,9 +7003,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             @Override
             public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
                 chatListView.invalidate();
-                if (contentView != null) {
-                    contentView.updateBlurContent();
-                }
                 if (chatListThanosEffect != null) {
                     chatListThanosEffect.scroll(dx, dy);
                 }
@@ -7021,7 +7043,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                 }
                 if (dy != 0) {
-                    contentView.invalidateBlur();
                     hideHints(true);
                 }
                 if (dy != 0 && scrollingFloatingDate && !currentFloatingTopIsNotMessage) {
@@ -9501,7 +9522,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 updateMessagesVisiblePart(false);
             }
         };
-        actionBar.setDrawBlurBackground(contentView);
+        actionBar.setDrawBlurBackground((canvas, y, bounds, paint) -> contentView.drawBlurRect(canvas, y, bounds, paint, true));
 
         if (isTopic) {
             reactionsMentionCount = forumTopic.unread_reactions_count;
@@ -16919,10 +16940,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (view instanceof ChatMessageCell) {
                 messageCell = (ChatMessageCell) view;
             }
-            if (messageCell != null) {
-                messageCell.isBlurred = (top < clipTop && bottom > clipTop) || (bottom > chatListView.getMeasuredHeight() - blurredViewBottomOffset && top < chatListView.getMeasuredHeight() - blurredViewBottomOffset);
-            }
-
             if (bottom <= clipTopFinal || top > clipBottomFinal) {
                 if (messageCell != null) {
                     if (blurEnabled) {
@@ -18207,9 +18224,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                     contentPanTranslation = y;
                     contentPanTranslationT = progress;
-                    if (contentView != null) {
-                        contentView.updateBlurContent();
-                    }
                     if (chatAttachAlert != null && chatAttachAlert.isShowing()) {
                         setNonNoveTranslation(y);
                     } else {
@@ -18370,9 +18384,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         cell.drawBackgroundInternal(blurCanvas, true);
                         blurCanvas.restore();
                     }
-                    if (views != null) {
-                        views.add(cell);
-                    }
                     cell.setCaching(top, true);
                     // [classic] #74: this pinned 12.1.1 blur snapshot draws each message
                     // cell with a raw RecordingCanvas (upstream uses a SimplerCanvas that
@@ -18385,8 +18396,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     // the emoji positions are preserved.
                     boolean prevDrawForBlur = cell.drawForBlur;
                     cell.drawForBlur = true;
-                    cell.drawCached(blurCanvas);
-                    cell.drawForBlur = prevDrawForBlur;
+                    try {
+                        cell.drawCached(blurCanvas);
+                    } finally {
+                        cell.drawForBlur = prevDrawForBlur;
+                    }
 //                    if (cell.hasOutboundsContent()) {
 //                        if (drawAsChild) {
 //                            blurCanvas.save();
@@ -18402,9 +18416,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     cell.setCaching(top, true);
                     cell.drawCached(blurCanvas);
                     cell.drawOutboundsContent(blurCanvas);
-                    if (views != null) {
-                        views.add(cell);
-                    }
                 } else {
                     child.draw(blurCanvas);
                     if (views != null && child instanceof IViewWithInvalidateCallback) {
@@ -18426,21 +18437,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                 }
             }
-        }
-
-        @Override
-        protected int getScrollOffset() {
-            return chatListView.computeVerticalScrollOffset();
-        }
-
-        @Override
-        protected float getBottomOffset() {
-            return chatListView.getBottom();
-        }
-
-        @Override
-        protected float getListTranslationY() {
-            return chatListView.getTranslationY();
         }
 
         @Override
@@ -19762,9 +19758,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             contentPanTranslation = 0;
             contentPanTranslationT = 0;
             contentView.setBackgroundTranslation(0);
-            if (contentView != null) {
-                contentView.updateBlurContent();
-            }
             if (instantCameraView != null) {
                 instantCameraView.onPanTranslationUpdate(0);
             }
@@ -39756,7 +39749,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (audioCallIconItem != null && showAudioCallAsIcon) {
                     audioCallIconItem.setVisibility(View.GONE);
                 }
-            } else if (chatActivityEnterView.hasText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && (currentChat == null || ChatObject.canSendPlain(currentChat))) {
+            } else if (attachItem != null && chatActivityEnterView.hasText()
+                    && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer())
+                    && (currentChat == null || ChatObject.canSendPlain(currentChat))) {
                 if (headerItem != null) {
                     headerItem.setVisibility(View.GONE);
                 }
@@ -40366,6 +40361,51 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             );
 
             return bulletin.allowBlur().show(bulletin.getLayout() instanceof Bulletin.LottieLayoutWithReactions);
+        }
+
+        @Override
+        public void didPressRepeatButton(ChatMessageCell cell) {
+            MessageObject messageObject = cell.getMessageObject();
+            if (messageObject == null || chatActivityEnterView == null) {
+                return;
+            }
+            CharSequence text = messageObject.messageText;
+            if (TextUtils.isEmpty(text)) {
+                return;
+            }
+            chatActivityEnterView.setFieldText(text);
+            if (chatActivityEnterView.getEditField() != null) {
+                chatActivityEnterView.getEditField().requestFocus();
+            }
+        }
+
+        @Override
+        public boolean canQuickEditMessage(MessageObject message) {
+            return chatMode == MODE_DEFAULT && !isInsideContainer && currentEncryptedChat == null
+                && getParentActivity() != null && canPerformActions() && !actionBar.isSearchFieldVisible()
+                && chatActivityEnterView != null && mentionContainer != null
+                && !chatActivityEnterView.hasAudioToSend() && !chatActivityEnterView.isRecordingAudioVideo()
+                && !chatActivityEnterView.isEditingMessage() && !getMessagesController().isFrozen()
+                && chatActivityEnterView.getVisibility() == View.VISIBLE
+                && (currentChat == null || ChatObject.canSendMessages(currentChat)
+                    && (!ChatObject.isChannel(currentChat) || currentChat.megagroup || ChatObject.canPost(currentChat))
+                    && (!ChatObject.isNotInChat(currentChat) || ChatObject.isMonoForum(currentChat) || isThreadChat()))
+                && message.isOutOwner() && message.isSent() && message.getId() > 0 && !message.isEditing()
+                && !message.scheduled && !message.isSponsored() && !message.isExpiredStory()
+                && message.getDialogId() == dialog_id && message.getGroupId() == 0
+                && (threadMessageObjects == null || !threadMessageObjects.contains(message))
+                && message.type != MessageObject.TYPE_STORY && message.type != MessageObject.TYPE_POLL
+                && message.canEditMessage(currentChat);
+        }
+
+        @Override
+        public boolean didPressQuickEditButton(ChatMessageCell cell) {
+            final MessageObject message = cell.getMessageObject();
+            if (message == null || !canQuickEditMessage(message)) {
+                return false;
+            }
+            startEditingMessageObject(message);
+            return true;
         }
 
         @Override
@@ -42878,11 +42918,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
         public boolean isLandscape() {
             return contentView.getMeasuredWidth() > contentView.getMeasuredHeight();
-        }
-
-        @Override
-        public void invalidateBlur() {
-            contentView.invalidateBlur();
         }
 
         @Override

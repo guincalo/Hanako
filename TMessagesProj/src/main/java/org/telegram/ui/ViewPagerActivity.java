@@ -159,6 +159,10 @@ public abstract class ViewPagerActivity extends BaseFragment {
         }
     }
 
+    protected boolean isPagerSwipeEnabled() {
+        return true;
+    }
+
     protected boolean canScrollBackward(MotionEvent ev) {
         return true;
     }
@@ -541,13 +545,18 @@ public abstract class ViewPagerActivity extends BaseFragment {
         }
 
         @Override
+        public boolean canScrollHorizontally(int direction) {
+            return isPagerSwipeEnabled() && super.canScrollHorizontally(direction);
+        }
+
+        @Override
         protected boolean canScrollBackward(MotionEvent e) {
-            return ViewPagerActivity.this.canScrollBackward(e);
+            return isPagerSwipeEnabled() && ViewPagerActivity.this.canScrollBackward(e);
         }
 
         @Override
         protected boolean canScrollForward(MotionEvent e) {
-            return ViewPagerActivity.this.canScrollForward(e);
+            return isPagerSwipeEnabled() && ViewPagerActivity.this.canScrollForward(e);
         }
 
         @Override
