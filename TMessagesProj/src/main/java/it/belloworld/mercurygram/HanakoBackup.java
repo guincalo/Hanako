@@ -267,6 +267,13 @@ public final class HanakoBackup {
             if (password == null || password.length < MIN_PASSWORD_LENGTH) {
                 throw new IllegalArgumentException("password too short");
             }
+            SecureRandom random = new SecureRandom();
+            byte[] salt = new byte[SALT_LEN];
+            byte[] nonce = new byte[NONCE_LEN];
+            random.nextBytes(salt);
+            random.nextBytes(nonce);
+            byte[] header = header(PBKDF2_ITERATIONS, salt, nonce);
+            int maxPlainBytes = MAX_FILE_BYTES - header.length - GCM_TAG_BITS / Byte.SIZE;
             int written = 0;
             int skipped = 0;
             DataOutputStream out = new DataOutputStream(plain);
@@ -276,32 +283,42 @@ public final class HanakoBackup {
                 TLRPC.User user = uc.getCurrentUser();
                 byte[] session = readSession(slotDir(context, a));
                 if (user == null || session == null) {
+                    if (session != null) Arrays.fill(session, (byte) 0);
                     FileLog.d("hanako backup: no session for slot " + a);
                     skipped++;
                     continue;
                 }
-                SerializedData data = new SerializedData(user.getObjectSize());
-                user.serializeToStream(data);
-                byte[] userBytes = data.toByteArray();
-                data.cleanup();
-                out.writeByte(1);
-                out.writeInt(userBytes.length);
-                out.write(userBytes);
-                out.writeInt(session.length);
-                out.write(session);
-                Arrays.fill(session, (byte) 0);
-                written++;
+                byte[] userBytes = null;
+                try {
+                    SerializedData data = new SerializedData(user.getObjectSize());
+                    try {
+                        user.serializeToStream(data);
+                        userBytes = data.toByteArray();
+                    } finally {
+                        data.cleanup();
+                    }
+                    if (userBytes.length == 0 || userBytes.length > MAX_ENTRY_BYTES) {
+                        throw new IOException("account entry exceeds the backup restore limit");
+                    }
+                    // Reserve the account tag, two length words and the final tag.
+                    long plainBytes = (long) plain.size() + 2 * Byte.BYTES + 2 * Integer.BYTES
+                            + userBytes.length + session.length;
+                    if (plainBytes > maxPlainBytes) throw new IOException("backup exceeds the restore size limit");
+                    out.writeByte(1);
+                    out.writeInt(userBytes.length);
+                    out.write(userBytes);
+                    out.writeInt(session.length);
+                    out.write(session);
+                    written++;
+                } finally {
+                    if (userBytes != null) Arrays.fill(userBytes, (byte) 0);
+                    Arrays.fill(session, (byte) 0);
+                }
             }
             out.writeByte(0);
             if (written == 0) {
                 throw new InvalidBackupException(ERR_NO_ACCOUNTS, "no accounts");
             }
-            SecureRandom random = new SecureRandom();
-            byte[] salt = new byte[SALT_LEN];
-            byte[] nonce = new byte[NONCE_LEN];
-            random.nextBytes(salt);
-            random.nextBytes(nonce);
-            byte[] header = header(PBKDF2_ITERATIONS, salt, nonce);
             key = pbkdf2(password, salt, PBKDF2_ITERATIONS);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(GCM_TAG_BITS, nonce));
@@ -403,7 +420,7 @@ public final class HanakoBackup {
         try {
             int tag;
             while ((tag = in.readUnsignedByte()) == 1) {
-                if (b.accounts.size() >= 64) throw new InvalidBackupException(ERR_DAMAGED, "too many accounts");
+                if (b.accounts.size() >= UserConfig.MAX_ACCOUNT_COUNT) throw new InvalidBackupException(ERR_DAMAGED, "too many accounts");
                 byte[] userBytes = readEntry(in);
                 byte[] tgnet = readEntry(in);
                 SerializedData data = new SerializedData(userBytes);
