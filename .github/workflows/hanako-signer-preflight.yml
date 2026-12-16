@@ -1,0 +1,105 @@
+name: Hanako signer preflight (no APK)
+
+"on":
+  push:
+    branches: [hanako-debug-preflight]
+
+permissions:
+  contents: read
+
+jobs:
+  signing-config:
+    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-debug-preflight'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle configuration inputs
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media
+          sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdk" --licenses > /dev/null)
+          "$sdk" "build-tools;36.0.0" "platforms;android-36"
+
+      - name: Create the disposable APK signer
+        shell: bash
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/hanako-ci-debug.p12"
+          cert="$RUNNER_TEMP/hanako-debug-cert.der"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keyalg RSA -keysize 2048 \
+            -validity 3650 -dname "CN=Hanako CI Debug" -alias hanako-ci-debug \
+            -keystore "$key" -storepass android -keypass android
+          keytool -exportcert -alias hanako-ci-debug -keystore "$key" -storepass android -file "$cert"
+
+      - name: Read forkTestDebug signing configuration only
+        shell: bash
+        run: |
+          # These changes stay in this runner and do not touch release configuration.
+          export HANAKO_CI_DEBUG_KEYSTORE="$RUNNER_TEMP/hanako-ci-debug.p12"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace(file, before, after):
+              path = Path(file)
+              source = path.read_text()
+              if source.count(before) != 1:
+                  raise SystemExit(f"Build configuration changed: {file}")
+              path.write_text(source.replace(before, after, 1))
+
+          replace("TMessagesProj/build.gradle",
+                  "'ndk=' + ndkDir, 'arm', 'arm64'",
+                  "'ndk=' + ndkDir, 'arm64'")
+          app = "TMessagesProj_App/build.gradle"
+          replace(app, "    signingConfigs {\n", """    signingConfigs {
+                  create("hanakoCiPreview") {
+                      storeFile file(System.getenv("HANAKO_CI_DEBUG_KEYSTORE"))
+                      storeType "PKCS12"
+                      storePassword "android"
+                      keyAlias "hanako-ci-debug"
+                      keyPassword "android"
+                  }
+          """)
+          replace(app, 'abiFilters "arm64-v8a", "armeabi-v7a"', 'abiFilters "arm64-v8a"')
+          replace(app, "debug {\n            debuggable false", "debug {\n            debuggable true")
+          replace(app,
+                  "jniDebuggable true\n            if (!fdroid) signingConfig signingConfigs.debug\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled true",
+                  "jniDebuggable true\n            signingConfig signingConfigs.hanakoCiPreview\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled false")
+          PY
+          unset HANAKO_TELEMETRY_ENDPOINT HANAKO_TELEMETRY_KEY
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > local.properties
+          export NATIVE_DEPS_NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          gradle=(./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
+            -PF_DROID=1 -PCHECK_UPDATES=0 -Parm64-v8a
+            -PAPP_ID=0 -PAPP_HASH= -PLASTFM_API_KEY= -PLASTFM_API_SECRET=)
+          # Check this variant's real AGP signing configuration before native compilation.
+          report="$RUNNER_TEMP/hanako-signing-report"
+          "${gradle[@]}" :TMessagesProj_App:signingReport > "$report"
+          signing_sha=$(awk -v store="$HANAKO_CI_DEBUG_KEYSTORE" '
+            /^Variant: / { active = ($0 == "Variant: forkTestDebug"); if (active) count++ }
+            active && $0 == "Config: hanakoCiPreview" { config = 1 }
+            active && $0 == "Store: " store { same_store = 1 }
+            active && $0 == "Alias: hanako-ci-debug" { same_alias = 1 }
+            active && /^SHA-256: / { digest = $2; gsub(/:/, "", digest) }
+            END {
+              if (count != 1 || !config || !same_store || !same_alias || length(digest) != 64) exit 1
+              print tolower(digest)
+            }
+          ' "$report") || { echo "::error::forkTestDebug does not use the disposable CI signing config"; exit 1; }
+          expected="$(sha256sum "$RUNNER_TEMP/hanako-debug-cert.der" | cut -d ' ' -f1)"
+          [[ "$signing_sha" == "$expected" ]] || { echo "::error::forkTestDebug signing digest mismatch"; exit 1; }
+          echo "forkTestDebug signing preflight passed"
+
