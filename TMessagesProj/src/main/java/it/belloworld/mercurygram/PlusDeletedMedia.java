@@ -4,9 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
-import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.media.ThumbnailUtils;
@@ -54,8 +52,6 @@ import java.util.regex.Pattern;
  */
 public final class PlusDeletedMedia {
 
-    /** ChatActivity header-menu id (f20 range 2000-2099). */
-
     public static final int CAT_PHOTO = 1;
     public static final int CAT_VIDEO = 2;
     public static final int CAT_FILE = 3;
@@ -67,7 +63,6 @@ public final class PlusDeletedMedia {
     public static final int ORIGIN_VIEW_ONCE = 1;
     public static final int ORIGIN_EDITED = 2;
 
-    private static final String PREFS = "plus_f20";
     private static final int LOAD_LIMIT = 3000;
     private static final long SHARE_TTL_MS = 60 * 60 * 1000L;
 
@@ -142,13 +137,6 @@ public final class PlusDeletedMedia {
             return viewerObject != null;
         }
     }
-
-    // ---- prefs ----
-
-    private static SharedPreferences prefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-    }
-
 
     // ---- viewer guard ----
 
