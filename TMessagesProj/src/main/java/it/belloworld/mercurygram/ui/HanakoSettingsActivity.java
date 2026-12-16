@@ -127,11 +127,13 @@ public class HanakoSettingsActivity extends UniversalFragment {
     }
 
     public static void open(BaseFragment from, int page) {
-        if (from != null) {
-            HanakoSettingsActivity target = new HanakoSettingsActivity(page);
-            target.setCurrentAccount(from.getCurrentAccount());
-            from.presentFragment(target);
-        }
+        if (from != null) presentForAccount(from, new HanakoSettingsActivity(page));
+    }
+
+    // BaseFragment defaults to the globally selected account, not the presenting screen's.
+    static void presentForAccount(BaseFragment from, BaseFragment target) {
+        target.setCurrentAccount(from.getCurrentAccount());
+        from.presentFragment(target);
     }
 
     @Override
@@ -231,9 +233,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
             highlight(result);
         } else {
             HanakoSettingsActivity target = new HanakoSettingsActivity(result.page);
-            target.setCurrentAccount(getCurrentAccount());
             target.pendingRow = result;
-            presentFragment(target);
+            presentForAccount(this, target);
         }
     }
 
@@ -579,7 +580,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
         if (item.id >= ID_RULE && item.id < ID_RULE + shownRules.size()) {
             MgDeletedRetention.Rule r = shownRules.get(item.id - ID_RULE);
-            presentFragment(new HanakoKeepRuleActivity(r.chat, r.user));
+            presentForAccount(this, new HanakoKeepRuleActivity(r.chat, r.user));
             return;
         }
         if (item.id >= ID_SEND_PROMPT && item.id < ID_SEND_PROMPT + PlusSendPrompts.KIND_COUNT) {
@@ -602,11 +603,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 PlusGhostSilent.setEnabled(acc, !PlusGhostSilent.isEnabled(acc));
                 refresh();
                 break;
-            case ID_GHOST_EXCEPTIONS:
-                PlusGhostExceptionsActivity exceptions = new PlusGhostExceptionsActivity();
-                exceptions.setCurrentAccount(acc);
-                presentFragment(exceptions);
-                break;
+            case ID_GHOST_EXCEPTIONS: presentForAccount(this, new PlusGhostExceptionsActivity()); break;
             case ID_SAVED_HISTORY:
                 getUserConfig().mg.savedMessagesHistory = !getUserConfig().mg.savedMessagesHistory;
                 getUserConfig().saveConfig(false);
@@ -616,8 +613,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
             case ID_MEDIA_CAP:
                 showMediaPicker(item.id == ID_MEDIA_CAP);
                 break;
-            case ID_DELETED_MEDIA: presentFragment(new PlusDeletedMediaActivity(0)); break;
-            case ID_RULE_ADD: presentFragment(new HanakoKeepRuleActivity(0, 0)); break;
+            case ID_DELETED_MEDIA: presentForAccount(this, new PlusDeletedMediaActivity(0)); break;
+            case ID_RULE_ADD: presentForAccount(this, new HanakoKeepRuleActivity(0, 0)); break;
             case ID_KEEP_REACTIONS:
                 PlusDeletedReactions.setKeepEnabled(!PlusDeletedReactions.isKeepEnabled());
                 refresh();
@@ -626,7 +623,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 PlusDeletedDialogs.setEnabled(acc, !PlusDeletedDialogs.isEnabled(acc));
                 refresh();
                 break;
-            case ID_OPEN_VANISHED: presentFragment(new PlusDeletedDialogsActivity()); break;
+            case ID_OPEN_VANISHED: presentForAccount(this, new PlusDeletedDialogsActivity()); break;
             case ID_CLEAR_HISTORY: confirmClearSavedHistory(); break;
             case ID_FILTERS: presentFragment(new PlusMessageFiltersActivity()); break;
             case ID_LAST_SEEN_ON:

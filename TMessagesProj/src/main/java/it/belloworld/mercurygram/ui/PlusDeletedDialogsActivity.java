@@ -200,7 +200,7 @@ public class PlusDeletedDialogsActivity extends UniversalFragment {
         if (!TextUtils.isEmpty(e.title)) {
             args.putString("hanako_offline_title", e.title);
         }
-        presentFragment(new ChatActivity(args));
+        HanakoSettingsActivity.presentForAccount(this, new ChatActivity(args));
     }
 
     private void confirmClear() {

@@ -127,7 +127,7 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
         if (item.id == ID_CHAT) {
             pickChat();
         } else if (item.id == ID_USER) {
-            presentFragment(new PickUser(chat, user, uid -> {
+            HanakoSettingsActivity.presentForAccount(this, new PickUser(chat, user, uid -> {
                 user = uid;
                 refresh();
             }));
@@ -164,7 +164,7 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
             fragment.finishFragment();
             return true;
         });
-        presentFragment(picker);
+        HanakoSettingsActivity.presentForAccount(this, picker);
     }
 
     private void refresh() {

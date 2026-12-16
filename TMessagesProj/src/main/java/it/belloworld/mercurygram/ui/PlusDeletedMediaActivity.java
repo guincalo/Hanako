@@ -180,7 +180,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
                 } else if (id == MENU_TYPE_STICKER) {
                     setTypeFilter(PlusDeletedMedia.CAT_STICKER);
                 } else if (id == MENU_RULE) {
-                    presentFragment(new HanakoKeepRuleActivity(chatFilter, 0));
+                    openRule();
                 } else if (id == MENU_CHATS) {
                     showChatPicker();
                 } else if (id == MENU_DELETE_SHOWN) {
@@ -306,7 +306,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
             }
             if (row.type == ROW_NOTE) {
                 if (chatFilter != 0) {
-                    presentFragment(new HanakoKeepRuleActivity(chatFilter, 0));
+                    openRule();
                 }
                 return;
             }
@@ -723,11 +723,15 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         return sb.length() > 0 ? sb : null;
     }
 
+    private void openRule() {
+        HanakoSettingsActivity.presentForAccount(this, new HanakoKeepRuleActivity(chatFilter, 0));
+    }
+
     /** One chat's deleted media, as its own screen with the current type filter. */
     private void openChat(long did) {
         PlusDeletedMediaActivity f = new PlusDeletedMediaActivity(did);
         f.typeFilter = typeFilter;
-        presentFragment(f);
+        HanakoSettingsActivity.presentForAccount(this, f);
     }
 
     /** The deleted message in its chat, where it stays as a grayed-out "deleted" bubble. */
@@ -741,7 +745,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         if (mid > 0) {
             args.putInt("message_id", mid);
         }
-        presentFragment(new ChatActivity(args));
+        HanakoSettingsActivity.presentForAccount(this, new ChatActivity(args));
     }
 
     /** Sticker shown whole, animated (Lottie / video stickers play), on a plain dialog. */
