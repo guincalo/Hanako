@@ -35,17 +35,19 @@ public final class MgChatGhostController {
         divertedGhosts = null;
         ArrayList<MessageObject> mgGhosts = null;
         ArrayList<Integer> mgDeleteList = markAsDeletedMessages;
-        if (host.getUserConfig().mg.savedMessagesHistory && host.getChatMode() == ChatActivity.MODE_DEFAULT && !movedToScheduled
-                && it.belloworld.mercurygram.MgDeletedRetention.shouldSave(host.getCurrentAccount(), host.getDialogId())) {
-            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(host.getCurrentAccount(), -channelId);
+        if (host.getUserConfig().mg.savedMessagesHistory && host.getChatMode() == ChatActivity.MODE_DEFAULT && !movedToScheduled) {
+            final int account = host.getCurrentAccount();
+            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(account, -channelId);
             long now = System.currentTimeMillis();
             for (int i = 0; i < resolved.size(); i++) {
                 MessageObject mo = resolved.get(i);
-                if (!mo.scheduled && remote.contains(mo.getId()) && !MgMessageHistory.isExcluded(host.getCurrentAccount(), host.getDialogId(), mo.messageOwner)) {
+                long dialogId = mo.getDialogId();
+                if (!mo.scheduled && remote.contains(mo.getId())
+                        && MgMessageHistory.keepMaskForArchive(account, dialogId, mo.messageOwner) != 0) {
                     mo.mgDeletedGhost = true;
                     mo.mgDeletedWhenMs = now;
                     it.belloworld.mercurygram.PlusDeletedReactions.onGhost(mo);
-                    MgMessageHistory.getInstance().addLiveGhost(host.getCurrentAccount(), mo.getDialogId(), mo.messageOwner, now);
+                    MgMessageHistory.getInstance().addLiveGhost(account, dialogId, mo.messageOwner, now);
                     if (mgGhosts == null) {
                         mgGhosts = new ArrayList<>();
                     }

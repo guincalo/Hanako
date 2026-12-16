@@ -207,9 +207,19 @@ public class MgMessageHistory {
                 || message == null;
     }
 
-    /** {@link #isExcluded(long, TLRPC.Message)} plus the junk rule (service messages, bots in groups). */
+    /** {@link #isExcluded(long, TLRPC.Message)} plus the service-message exclusion. */
     public static boolean isExcluded(int account, long dialogId, TLRPC.Message message) {
         return isExcluded(dialogId, message) || MgDeletedRetention.skipMessage(account, dialogId, message);
+    }
+
+    /** Shared archive decision for persistent snapshots and live deleted rows. */
+    public static int keepMaskForArchive(int account, long dialogId, TLRPC.Message message) {
+        if (!UserConfig.getInstance(account).mg.savedMessagesHistory
+                || isExcluded(account, dialogId, message) || !MgDeletedRetention.shouldSave(account, dialogId)) {
+            return 0;
+        }
+        int keep = MgDeletedRetention.keepFor(account, dialogId, MgDeletedRetention.senderOf(dialogId, message));
+        return MgDeletedRetention.keepsMessage(keep, message) ? keep : 0;
     }
 
     private static byte[] serialize(TLRPC.Message message) {
@@ -398,15 +408,9 @@ public class MgMessageHistory {
                     long uid = cursor.longValue(0);
                     byte[] bytes = cursor.byteArrayValue(1);
                     TLRPC.Message message = deserialize(bytes);
-                    if (message == null || message.id <= 0 || isExcluded(account, uid, message)
-                            || !MgDeletedRetention.shouldSave(account, uid)) { // hanako: retention "Don't save"
-                        continue;
-                    }
-                    // hanako 2.02: keep rules per chat / person
-                    final int keep = MgDeletedRetention.keepFor(account, uid, MgDeletedRetention.senderOf(uid, message));
-                    if (!MgDeletedRetention.keepsMessage(keep, message)) {
-                        continue;
-                    }
+                    if (message == null || message.id <= 0) continue;
+                    final int keep = keepMaskForArchive(account, uid, message);
+                    if (keep == 0) continue;
                     MgHistoryMedia.Plan plan = null;
                     // hanako 2.01: media rules; a message whose media is not kept says why
                     int note = MgHistoryMedia.hasSavableMedia(message)
