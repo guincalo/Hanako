@@ -1,0 +1,131 @@
+name: Hanako debug APK
+
+"on":
+  push:
+    branches: [hanako-debug]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hanako-debug
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-debug'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+
+    steps:
+      - name: Check runner disk space
+        run: df -h .
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android toolchain
+        shell: bash
+        run: |
+          git submodule status --recursive | tee "$RUNNER_TEMP/submodule-pins"
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/submodule-pins"; then exit 1; fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
+          sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdk" --licenses > /dev/null)
+          "$sdk" "ndk;27.2.12479018" "cmake;3.22.1" "build-tools;36.0.0" "platforms;android-36"
+          while IFS= read -r dir; do
+            (cd "$dir" && rustup target add aarch64-linux-android)
+          done < <(find TMessagesProj/jni -maxdepth 3 -type f \
+            \( -name rust-toolchain -o -name rust-toolchain.toml \) -printf '%h\n' | sort -u)
+
+      - name: Build the ARM64 test package
+        shell: bash
+        run: |
+          # These changes stay in this runner and do not touch release configuration.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace(file, before, after):
+              path = Path(file)
+              source = path.read_text()
+              if source.count(before) != 1:
+                  raise SystemExit(f"Build configuration changed: {file}")
+              path.write_text(source.replace(before, after, 1))
+
+          replace("TMessagesProj/build.gradle",
+                  "'ndk=' + ndkDir, 'arm', 'arm64'",
+                  "'ndk=' + ndkDir, 'arm64'")
+          app = "TMessagesProj_App/build.gradle"
+          replace(app, 'abiFilters "arm64-v8a", "armeabi-v7a"', 'abiFilters "arm64-v8a"')
+          replace(app, "debug {\n            debuggable false", "debug {\n            debuggable true")
+          replace(app,
+                  "jniDebuggable true\n            if (!fdroid) signingConfig signingConfigs.debug\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled true",
+                  "jniDebuggable true\n            if (!fdroid) signingConfig signingConfigs.debug\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled false")
+          PY
+          unset HANAKO_TELEMETRY_ENDPOINT HANAKO_TELEMETRY_KEY
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > local.properties
+          export NATIVE_DEPS_NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          ./gradlew --no-daemon --no-parallel --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g" \
+            -PF_DROID=1 -PCHECK_UPDATES=0 -Parm64-v8a \
+            -PAPP_ID=0 -PAPP_HASH= -PLASTFM_API_KEY= -PLASTFM_API_SECRET= \
+            :TMessagesProj_App:assembleForkTestDebug
+
+      - name: Verify the test APK
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(TMessagesProj_App/build/outputs/apk/forkTest/debug/*.apk)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          android="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$android" manifest application-id "$apk")" = moe.hanako.chan.test
+          test "$("$android" manifest debuggable "$apk")" = true
+          sig="$("$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$apk")"
+          mapfile -t digests < <(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($2) }' <<<"$sig")
+          test "${#digests[@]}" -eq 1
+          expected="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" \
+            -storepass android | sha256sum | cut -d ' ' -f1)"
+          test -n "$expected"
+          test "${digests[0]}" = "$expected"
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              libs = {n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              required = {"lib/arm64-v8a/libtmessages.49.so", "lib/arm64-v8a/libtwidget.so"}
+              if not required <= libs or not all(n.startswith("lib/arm64-v8a/") for n in libs):
+                  raise SystemExit("Missing required native libs or wrong ABI")
+              for lib in libs:
+                  with apk.open(lib) as file:
+                      elf = file.read(20)
+                  if elf[:6] != b"\x7fELF\x02\x01" or int.from_bytes(elf[18:20], "little") != 183:
+                      raise SystemExit(f"Non-AArch64 ELF: {lib}")
+          PY
+          mkdir -p dist
+          cp "$apk" dist/Hanako-test-arm64.apk
+          git rev-parse HEAD > dist/source-commit.txt
+          printf '%s\n' "$expected" > dist/debug-cert.sha256
+          (cd dist && sha256sum Hanako-test-arm64.apk > Hanako-test-arm64.apk.sha256)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hanako-debug-arm64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

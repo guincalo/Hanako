@@ -67,18 +67,23 @@ public final class MgDeletedRetention {
 
     // ---- chat type ----
 
-    /** Type of a dialog, from memory; unknown chats count as groups. */
+    private static final int TYPE_UNKNOWN = -1;
+
+    /** Keep the existing group bucket for menus and exception lists only. */
     public static int typeOf(int account, long dialogId) {
+        int type = cachedType(account, dialogId);
+        return type == TYPE_UNKNOWN ? TYPE_GROUP : type;
+    }
+
+    private static int cachedType(int account, long dialogId) {
         if (DialogObject.isUserDialog(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
             return TYPE_PRIVATE;
         }
         TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+        if (chat == null && DialogObject.isChatDialog(dialogId)) {
+            return TYPE_UNKNOWN;
+        }
         return ChatObject.isChannelAndNotMegaGroup(chat) ? TYPE_CHANNEL : TYPE_GROUP;
-    }
-
-    /** True when the chat type cannot be told from memory (chat not loaded). */
-    private static boolean typeUnknown(int account, long dialogId) {
-        return DialogObject.isChatDialog(dialogId) && MessagesController.getInstance(account).getChat(-dialogId) == null;
     }
 
     // ---- per-type periods ----
@@ -175,13 +180,18 @@ public final class MgDeletedRetention {
 
     // ---- effective rule ----
 
-    /** Effective period for a chat: its exception, else its type's period. */
+    /** Use a chat's exception first. An unloaded chat needs matching group and channel rules. */
     public static int periodFor(int account, long dialogId) {
         int e = getException(account, dialogId);
         if (e != KEEP_DEFAULT) {
             return e;
         }
-        return getTypePeriod(account, typeOf(account, dialogId));
+        int type = cachedType(account, dialogId);
+        if (type != TYPE_UNKNOWN) {
+            return getTypePeriod(account, type);
+        }
+        int group = getTypePeriod(account, TYPE_GROUP);
+        return group == getTypePeriod(account, TYPE_CHANNEL) ? group : KEEP_OFF;
     }
 
     /** Whether new deletions / edits in this chat are saved at all. */
@@ -202,10 +212,11 @@ public final class MgDeletedRetention {
         if (e != KEEP_DEFAULT) {
             period = e;
         } else {
-            if (typeUnknown(account, dialogId)) {
+            int type = cachedType(account, dialogId);
+            if (type == TYPE_UNKNOWN) {
                 return 0;
             }
-            period = getTypePeriod(account, typeOf(account, dialogId));
+            period = getTypePeriod(account, type);
         }
         if (period == KEEP_FOREVER || period == KEEP_OFF) {
             return 0;

@@ -19836,7 +19836,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 } else {
                     int totalCount = getMessagesController().getTopicsController().updatePollVotesUnread(dialogId, topicId, finalNewUnreadCount, true);
                     if (totalCount >= 0) {
-                        getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, totalCount, true);
+                        getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, totalCount);
                         // if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) {
                             getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, totalCount, newUnreadMessages);
                         // }
