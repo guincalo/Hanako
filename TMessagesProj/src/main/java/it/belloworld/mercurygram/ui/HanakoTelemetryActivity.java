@@ -6,7 +6,6 @@ import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +18,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.utils.TextWatcherImpl;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
@@ -31,9 +31,6 @@ import java.util.ArrayList;
 import it.belloworld.mercurygram.HanakoTelemetry;
 
 public class HanakoTelemetryActivity extends UniversalFragment {
-
-    // Match the submit limit in HanakoTelemetry.addFeedback.
-    private static final int MAX_FEEDBACK_NOTE_LENGTH = 1500;
 
     private static final int ID_ENABLED = 1;
     private static final int ID_FEEDBACK = 2;
@@ -186,11 +183,22 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         b.setTitle(LocaleController.getString(R.string.HanakoTelemetryFeedbackBtn));
         b.setView(layout);
         b.setPositiveButton(LocaleController.getString(R.string.Send), (d, w) -> {
-            String note = feedbackDraft(noteField);
-            if (note.isEmpty() || note.length() > MAX_FEEDBACK_NOTE_LENGTH) return;
+            String note = HanakoTelemetry.feedbackDraft(noteField.getText());
+            if (!noteField.isEnabled() || note.isEmpty() || note.length() > HanakoTelemetry.MAX_FEEDBACK_NOTE_LENGTH) return;
             String area = screenField.getText() != null ? screenField.getText().toString().trim() : "general";
-            d.dismiss();
+            View send = ((AlertDialog) d).getButton(DialogInterface.BUTTON_POSITIVE);
+            noteField.setEnabled(false);
+            screenField.setEnabled(false);
+            if (send != null) send.setEnabled(false);
             HanakoTelemetry.addFeedback(area, note, status -> {
+                if (status == HanakoTelemetry.FeedbackStatus.STORED || status == HanakoTelemetry.FeedbackStatus.QUEUED
+                        || status == HanakoTelemetry.FeedbackStatus.UNCONFIRMED) {
+                    d.dismiss();
+                } else {
+                    noteField.setEnabled(true);
+                    screenField.setEnabled(true);
+                    if (send != null) send.setEnabled(true);
+                }
                 Activity current = fragment.getParentActivity();
                 if (current == null || current.isFinishing()) return;
                 int message;
@@ -211,21 +219,15 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         dialog.setDismissDialogByButtons(false);
 
         Runnable updateNoteLength = () -> {
-            int length = feedbackDraft(noteField).length();
-            boolean tooLong = length > MAX_FEEDBACK_NOTE_LENGTH;
+            int length = HanakoTelemetry.feedbackDraft(noteField.getText()).length();
+            boolean tooLong = length > HanakoTelemetry.MAX_FEEDBACK_NOTE_LENGTH;
             noteLength.setText(LocaleController.formatString(tooLong ? R.string.HanakoTelemetryFeedbackTooLong
-                    : R.string.HanakoTelemetryFeedbackLength, length, MAX_FEEDBACK_NOTE_LENGTH));
+                    : R.string.HanakoTelemetryFeedbackLength, length, HanakoTelemetry.MAX_FEEDBACK_NOTE_LENGTH));
             noteLength.setTextColor(Theme.getColor(tooLong ? Theme.key_text_RedRegular : Theme.key_dialogTextGray3, rp));
             View send = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
-            if (send != null) send.setEnabled(length > 0 && !tooLong);
+            if (send != null) send.setEnabled(noteField.isEnabled() && length > 0 && !tooLong);
         };
-        noteField.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
+        noteField.addTextChangedListener(new TextWatcherImpl() {
             @Override
             public void afterTextChanged(Editable s) {
                 updateNoteLength.run();
@@ -233,11 +235,6 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         });
         fragment.showDialog(dialog);
         updateNoteLength.run();
-    }
-
-    private static String feedbackDraft(EditText field) {
-        Editable draft = field.getText();
-        return draft == null ? "" : draft.toString().trim();
     }
 
     private void refresh() {

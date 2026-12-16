@@ -54,6 +54,7 @@ public final class HanakoTelemetry {
     public static final int SCHEMA = 1;
     private static final int MAX_ERRORS = 50;
     private static final int MAX_FEEDBACK = 30;
+    public static final int MAX_FEEDBACK_NOTE_LENGTH = 1500;
     private static final int MAX_FRAMES = 25;
     private static final int MAX_DAYS = 30;
     private static final int MAX_BODY = 256 * 1024;
@@ -209,12 +210,17 @@ public final class HanakoTelemetry {
         void onResult(FeedbackStatus status);
     }
 
+    public static String feedbackDraft(CharSequence note) {
+        return note == null ? "" : note.toString().trim();
+    }
+
     /** A manually submitted note is separate from consent to passive diagnostics. */
     public static void addFeedback(String screen, String note, FeedbackResult result) {
-        if (TextUtils.isEmpty(note)) return;
-        String cleaned = note.trim();
-        String cleanNote = cleaned.length() > 1500 ? cleaned.substring(0, 1500) : cleaned;
-        if (cleanNote.isEmpty()) return;
+        String cleanNote = feedbackDraft(note);
+        if (cleanNote.isEmpty() || cleanNote.length() > MAX_FEEDBACK_NOTE_LENGTH) {
+            if (result != null) AndroidUtilities.runOnUIThread(() -> result.onResult(FeedbackStatus.NOT_SAVED));
+            return;
+        }
         String cleanScreen = !TextUtils.isEmpty(screen) && isSafeEnum(screen) ? screen : "telemetry";
         long version;
         synchronized (lock) {
