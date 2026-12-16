@@ -571,12 +571,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
         if (item.id >= ID_KEEP_TYPE && item.id < ID_KEEP_TYPE + MgDeletedRetention.TYPE_COUNT) {
             HanakoKeepDeletedActivity.showTypeMenu(this, view, acc, item.id - ID_KEEP_TYPE, () -> {
+                countsRequested = false;
+                sizeRequested = false;
                 refresh();
-                AndroidUtilities.runOnUIThread(() -> {
-                    countsRequested = false;
-                    sizeRequested = false;
-                    refresh();
-                }, 700);
             });
             return;
         }
@@ -790,10 +787,13 @@ public class HanakoSettingsActivity extends UniversalFragment {
             cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
             layout.addView(cell);
             cell.setOnClickListener(v -> {
-                if (cap) MgDeletedRetention.setMediaCap(value); else MgDeletedRetention.setMediaMax(value);
+                if (cap) {
+                    MgDeletedRetention.setMediaCap(value);
+                    sizeRequested = false;
+                } else {
+                    MgDeletedRetention.setMediaMax(value);
+                }
                 if (dialogRef.get() != null) dialogRef.get().dismiss();
-                sizeRequested = false;
-                AndroidUtilities.runOnUIThread(this::refresh, 500);
                 refresh();
             });
         }

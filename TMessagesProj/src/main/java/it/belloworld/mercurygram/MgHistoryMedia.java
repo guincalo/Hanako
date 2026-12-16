@@ -345,9 +345,9 @@ public final class MgHistoryMedia {
         });
     }
 
-    /** Queue behind pending file work so a clear never needs a fixed refresh delay. */
+    /** Cap and retention jobs on globalQueue enqueue deletions on the file queue. Wait behind both. */
     public static void measureAsync(long owner, Utilities.Callback<Long> result) {
-        getQueue().postRunnable(() -> {
+        Utilities.globalQueue.postRunnable(() -> getQueue().postRunnable(() -> {
             long bytes = 0;
             File[] files = getDir().listFiles();
             if (files != null) {
@@ -358,7 +358,7 @@ public final class MgHistoryMedia {
                 }
             }
             result.run(bytes);
-        });
+        }));
     }
 
     private static boolean exists(String path) {
