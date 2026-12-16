@@ -4453,7 +4453,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else if (position == forkRow) {
                 presentFragment(new ForkSettingsActivity());
             } else if (position == hanakoRow) {
-                presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity());
+                it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_HUB);
             } else if (position == questionRow) {
                 showDialog(AlertsCreator.createSupportAlert(ProfileActivity.this, resourcesProvider));
             } else if (position == faqRow) {
@@ -15081,7 +15081,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(1055, getString(R.string.ExportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_EXPORT_SETTINGS))),
                     new SearchResult(1056, getString(R.string.ImportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_IMPORT_SETTINGS))),
                     new SearchResult(1057, getString(R.string.ShowBottomTabs), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_SHOW_BOTTOM_TABS))), // [classic] #61
-                    new SearchResult(2000, getString(R.string.HanakoSettingsTitle), R.drawable.mg_settings, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity())),
+                    new SearchResult(2000, getString(R.string.HanakoSettingsTitle), R.drawable.mg_settings, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_HUB)),
                     new SearchResult(2001, getString(R.string.PlusGhostMode), getString(R.string.HanakoSettingsTitle), R.drawable.plus_ghost, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_GHOST)),
                     new SearchResult(2002, getString(R.string.HanakoPageDeleted), getString(R.string.HanakoSettingsTitle), R.drawable.msg_delete, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_DELETED)),
                     new SearchResult(2003, getString(R.string.HanakoPagePrivacy), getString(R.string.HanakoSettingsTitle), R.drawable.msg2_secret, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_PRIVACY)),

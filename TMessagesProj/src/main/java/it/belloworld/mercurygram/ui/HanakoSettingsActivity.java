@@ -604,7 +604,11 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 PlusGhostSilent.setEnabled(acc, !PlusGhostSilent.isEnabled(acc));
                 refresh();
                 break;
-            case ID_GHOST_EXCEPTIONS: presentFragment(new PlusGhostExceptionsActivity()); break;
+            case ID_GHOST_EXCEPTIONS:
+                PlusGhostExceptionsActivity exceptions = new PlusGhostExceptionsActivity();
+                exceptions.setCurrentAccount(acc);
+                presentFragment(exceptions);
+                break;
             case ID_SAVED_HISTORY:
                 getUserConfig().mg.savedMessagesHistory = !getUserConfig().mg.savedMessagesHistory;
                 getUserConfig().saveConfig(false);

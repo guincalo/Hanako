@@ -867,7 +867,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 presentFragment(new ForkSettingsActivity());
                 break;
             case 100:
-                presentFragment(new it.belloworld.mercurygram.ui.HanakoSettingsActivity());
+                it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(SettingsActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_HUB);
                 break;
             case 99:
                 ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
