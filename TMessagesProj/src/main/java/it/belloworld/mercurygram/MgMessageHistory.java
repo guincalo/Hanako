@@ -1071,18 +1071,21 @@ public class MgMessageHistory {
             List<Entry> cached = cache.deleted.get(dialogId);
             if (cached != null) return cached;
         }
-        pruneDialog(account, cache.owner, dialogId);
-        List<Entry> loaded = Collections.unmodifiableList(loadDeletedSnapshots(cache.owner, dialogId));
-        SparseArray<Long> whenMap = new SparseArray<>(loaded.size());
-        for (Entry e : loaded) {
-            whenMap.put(e.mid, e.whenMs);
+        // Keep the database snapshot and cache publication ordered with purge/invalidation.
+        synchronized (writeLock) {
+            pruneDialog(account, cache.owner, dialogId);
+            List<Entry> loaded = Collections.unmodifiableList(loadDeletedSnapshots(cache.owner, dialogId));
+            SparseArray<Long> whenMap = new SparseArray<>(loaded.size());
+            for (Entry e : loaded) {
+                whenMap.put(e.mid, e.whenMs);
+            }
+            if (!PlusUtil.ownsArchive(account, cache.owner)) return Collections.emptyList();
+            synchronized (cacheLock) {
+                cache.deleted.put(dialogId, loaded);
+                cache.when.put(dialogId, whenMap);
+            }
+            return loaded;
         }
-        if (!PlusUtil.ownsArchive(account, cache.owner)) return Collections.emptyList();
-        synchronized (cacheLock) {
-            cache.deleted.put(dialogId, loaded);
-            cache.when.put(dialogId, whenMap);
-        }
-        return loaded;
     }
 
     public boolean isDeletedCached(int account, long dialogId, int mid) {
@@ -1098,11 +1101,13 @@ public class MgMessageHistory {
             Set<Integer> cached = cache.edited.get(dialogId);
             if (cached != null) return cached.contains(mid);
         }
-        Set<Integer> loaded = getMidsForDialog(cache.owner, dialogId, true);
-        if (!PlusUtil.ownsArchive(account, cache.owner)) return false;
-        synchronized (cacheLock) {
-            cache.edited.put(dialogId, loaded);
-            return loaded.contains(mid);
+        synchronized (writeLock) {
+            Set<Integer> loaded = getMidsForDialog(cache.owner, dialogId, true);
+            if (!PlusUtil.ownsArchive(account, cache.owner)) return false;
+            synchronized (cacheLock) {
+                cache.edited.put(dialogId, loaded);
+                return loaded.contains(mid);
+            }
         }
     }
 
