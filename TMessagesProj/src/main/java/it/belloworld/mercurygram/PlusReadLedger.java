@@ -121,13 +121,15 @@ public final class PlusReadLedger {
                 kept.add(en);
             }
         }
-        if (kept.size() > MAX_KEYS) {
-            kept.sort((x, y) -> Integer.compare((Integer) x.getValue(), (Integer) y.getValue()));
-            for (int i = 0; i < kept.size() - MAX_KEYS; i++) {
-                e.remove(kept.get(i).getKey());
-            }
-        }
+        if (kept.size() > MAX_KEYS) trim(e, kept);
         e.apply();
+    }
+
+    private static void trim(SharedPreferences.Editor edit, ArrayList<Map.Entry<String, ?>> entries) {
+        entries.sort((a, b) -> Integer.compare((Integer) a.getValue(), (Integer) b.getValue()));
+        for (int i = 0; i < entries.size() - MAX_KEYS; i++) {
+            edit.remove(entries.get(i).getKey());
+        }
     }
 
     /** Highest locally read inbox id that the server does not know about, or 0. */
@@ -184,27 +186,24 @@ public final class PlusReadLedger {
             return;
         }
         SharedPreferences p = reactionPrefs();
-        Map<String, Object> seen = new java.util.HashMap<>(p.getAll());
-        SharedPreferences.Editor edit = p.edit();
-        boolean changed = false;
+        Map<String, Object> seen = null;
+        SharedPreferences.Editor edit = null;
         for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
             String id = reactionKey(scope, mid, reaction);
-            if (id != null && !seen.containsKey(id)) {
+            if (id == null) continue;
+            // Read All visits every loaded message. Snapshot only on the first new event.
+            if (seen == null) {
+                if (p.contains(id)) continue;
+                seen = new java.util.HashMap<>(p.getAll());
+                edit = p.edit();
+            }
+            if (!seen.containsKey(id)) {
                 seen.put(id, reaction.date);
                 edit.putInt(id, reaction.date);
-                changed = true;
             }
         }
-        if (!changed) {
-            return;
-        }
-        if (seen.size() > MAX_KEYS) {
-            ArrayList<String> keys = new ArrayList<>(seen.keySet());
-            keys.sort((a, b) -> Integer.compare((Integer) seen.get(a), (Integer) seen.get(b)));
-            for (int i = 0; i < keys.size() - MAX_KEYS; i++) {
-                edit.remove(keys.get(i));
-            }
-        }
+        if (seen == null) return;
+        if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
         edit.apply();
     }
 
