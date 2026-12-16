@@ -58,6 +58,86 @@ jobs:
           done < <(find TMessagesProj/jni -maxdepth 3 -type f \
             \( -name rust-toolchain -o -name rust-toolchain.toml \) -printf '%h\n' | sort -u)
 
+      - name: Fingerprint the build cache
+        id: cache-key
+        shell: bash
+        continue-on-error: true
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/hanako-gradle" >> "$GITHUB_ENV"
+          shopt -s inherit_errexit
+          key=$(
+            {
+              printf '%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageVersion:-unknown}" arm64-v8a
+              git rev-parse HEAD:TMessagesProj/jni
+              sed -n '/name: Build the ARM64 test package/,/^      - name:/p' .github/workflows/hanako-debug.yml
+              git ls-files -s -- '*.gradle' '*.gradle.kts' '*gradle.properties' \
+                '*.versions.toml' '*gradle.lockfile' gradle/wrapper buildSrc
+              awk '{print $1, $2}' "$RUNNER_TEMP/submodule-pins"
+              cat "$ANDROID_SDK_ROOT/ndk/27.2.12479018/source.properties"
+              dpkg-query -W gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
+              java -version 2>&1
+              cmake --version
+              go version
+              rustc --version
+            } | sha256sum | cut -d ' ' -f1
+          )
+          echo "key=hanako-debug-arm64-v2-$key" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/native-manifest.sh" <<'SH'
+          set -euo pipefail
+          cd TMessagesProj/jni
+          lib=prebuild/lib/arm64-v8a
+          hdr=prebuild/include
+          marker=cache_keys/prebuild
+          [[ -d "$hdr" && -d "$lib" && -f "$marker" ]]
+          [[ -z "$(find "$lib" "$hdr" "$marker" ! -type f ! -type d -print -quit)" ]]
+          [[ -z "$(find "$lib" -type f ! -name '*.a' -print -quit)" ]]
+          [[ -z "$(find "$hdr" -type f ! \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \
+                  -o -name RUST_BUNDLE_COMMITS -o -name NOVA_COMMIT \) -print -quit)" ]]
+          [[ "$(wc -c < "$marker")" == 40 ]]
+          grep -Exq '[0-9a-f]{40}' "$marker"
+          for a in avcodec avformat avutil crypto dav1d nova_embed_ffi openh264 opus \
+                   sqlite ssl swresample swscale tde2e tdutils tgrust vpx; do
+            test -s "$lib/lib$a.a"
+          done
+          for h in nova/nova_engine.h sqlite/sqlite3.h tinyasr/tinyasr.h \
+                   wallet-engine/wallet_engine.hpp RUST_BUNDLE_COMMITS nova/NOVA_COMMIT; do
+            test -s "$hdr/$h"
+          done
+          find "$lib" "$hdr" "$marker" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --
+          SH
+
+      - name: Restore build cache
+        if: steps.cache-key.outcome == 'success'
+        id: build-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: &build-cache-paths |
+            ${{ runner.temp }}/hanako-gradle/caches/modules-2
+            ${{ runner.temp }}/hanako-gradle/wrapper/dists
+            TMessagesProj/jni/prebuild/lib/arm64-v8a
+            TMessagesProj/jni/prebuild/include
+            TMessagesProj/jni/cache_keys/prebuild
+            ${{ runner.temp }}/hanako-native.sha256
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Validate cache restore
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == true ]] &&
+             bash "$RUNNER_TEMP/native-manifest.sh" > "$RUNNER_TEMP/native-actual.sha256" &&
+             cmp -s "$RUNNER_TEMP/hanako-native.sha256" "$RUNNER_TEMP/native-actual.sha256"; then
+            echo "ARM64 native cache verified"
+          else
+            rm -f -- TMessagesProj/jni/cache_keys/prebuild
+            if [[ -d "$RUNNER_TEMP/hanako-gradle" ]]; then
+              mv -- "$RUNNER_TEMP/hanako-gradle" "$RUNNER_TEMP/hanako-gradle-discarded"
+            fi
+            echo "Cold build: no intact cache for these inputs"
+          fi
+
       - name: Build the ARM64 test package
         shell: bash
         run: |
@@ -92,6 +172,26 @@ jobs:
             -PF_DROID=1 -PCHECK_UPDATES=0 -Parm64-v8a \
             -PAPP_ID=0 -PAPP_HASH= -PLASTFM_API_KEY= -PLASTFM_API_SECRET= \
             :TMessagesProj_App:assembleForkTestDebug
+
+      - name: Check cache before saving
+        if: steps.cache-key.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
+        id: seal-cache
+        shell: bash
+        continue-on-error: true
+        run: |
+          mib=$(du -cm "$GRADLE_USER_HOME/caches/modules-2" "$GRADLE_USER_HOME/wrapper/dists" \
+            TMessagesProj/jni/prebuild/{lib/arm64-v8a,include} | awk 'END {print $1}')
+          [[ "$mib" =~ ^[0-9]+$ ]] && ((mib <= 2560)) || exit 1
+          bash "$RUNNER_TEMP/native-manifest.sh" > "$RUNNER_TEMP/hanako-native.sha256"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save build cache before APK verification
+        if: steps.seal-cache.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: *build-cache-paths
+          key: ${{ steps.cache-key.outputs.key }}
 
       - name: Verify the test APK
         shell: bash
