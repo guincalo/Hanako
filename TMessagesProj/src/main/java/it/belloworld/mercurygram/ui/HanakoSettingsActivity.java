@@ -15,6 +15,7 @@ import android.widget.Toast;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
@@ -658,23 +659,24 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 refresh();
                 break;
             case ID_APPLY_RIN:
-                Theme.ThemeInfo rin = Theme.getTheme("Rin");
-                if (rin != null) Theme.applyTheme(rin, true);
-                break;
             case ID_APPLY_HANAKO:
-                Theme.ThemeInfo hanako = Theme.getTheme("Hanako");
-                if (hanako != null) Theme.applyTheme(hanako, false);
+                boolean night = item.id == ID_APPLY_RIN;
+                Theme.ThemeInfo theme = Theme.getTheme(night ? "Rin" : "Hanako");
+                if (theme != null) {
+                    NotificationCenter.getGlobalInstance().postNotificationName(
+                            NotificationCenter.needSetDayNightTheme, theme, night, null, -1);
+                }
                 break;
             case ID_HIDE_PREMIUM_PROMO:
                 getUserConfig().mg.hidePremiumPromo = !getUserConfig().mg.hidePremiumPromo;
                 getUserConfig().saveConfig(false);
-                getNotificationCenter().postNotificationName(org.telegram.messenger.NotificationCenter.premiumPromoUpdated);
+                getNotificationCenter().postNotificationName(NotificationCenter.premiumPromoUpdated);
                 refresh();
                 break;
             case ID_HIDE_SPONSORED_ADS:
                 getUserConfig().mg.hideSponsoredAds = !getUserConfig().mg.hideSponsoredAds;
                 getUserConfig().saveConfig(false);
-                getNotificationCenter().postNotificationName(org.telegram.messenger.NotificationCenter.hanakoSponsoredAdsChanged);
+                getNotificationCenter().postNotificationName(NotificationCenter.hanakoSponsoredAdsChanged);
                 refresh();
                 break;
             case ID_PITCH_BLACK:
