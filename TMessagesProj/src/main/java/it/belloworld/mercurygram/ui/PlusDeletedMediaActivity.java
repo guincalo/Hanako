@@ -633,8 +633,8 @@ public class PlusDeletedMediaActivity extends BaseFragment {
         if (item == null || getParentActivity() == null) {
             return;
         }
-        CharSequence save = LocaleController.getString(!toGallery(item)
-                ? R.string.PlusF20SaveDownloads : R.string.PlusF20SaveGallery);
+        CharSequence save = LocaleController.getString(PlusDeletedMedia.exportsToGallery(item)
+                ? R.string.PlusF20SaveGallery : R.string.PlusF20SaveDownloads);
         final long did = item.entry.dialogId;
         CharSequence[] labels = {
                 LocaleController.getString(R.string.PlusF20Open),
@@ -671,10 +671,6 @@ public class PlusDeletedMediaActivity extends BaseFragment {
             }
         });
         showDialog(builder.create());
-    }
-
-    private static boolean toGallery(PlusDeletedMedia.Item item) {
-        return item.category == PlusDeletedMedia.CAT_PHOTO || item.category == PlusDeletedMedia.CAT_VIDEO;
     }
 
     // ---- hanako 2.01: what was not kept, and "stop keeping media here" ----
@@ -775,7 +771,7 @@ public class PlusDeletedMediaActivity extends BaseFragment {
             return;
         }
         PlusDeletedMedia.export(item, ok -> toast(LocaleController.getString(ok
-                ? (!toGallery(item) ? R.string.PlusF20SavedDownloads : R.string.PlusF20SavedGallery)
+                ? (PlusDeletedMedia.exportsToGallery(item) ? R.string.PlusF20SavedGallery : R.string.PlusF20SavedDownloads)
                 : R.string.PlusF20SaveFailed)));
     }
 

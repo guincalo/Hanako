@@ -362,6 +362,12 @@ public final class PlusDeletedMedia {
         });
     }
 
+    /** The label and both export backends must agree on the destination. */
+    public static boolean exportsToGallery(Item item) {
+        return item.category == CAT_PHOTO
+                || item.category == CAT_VIDEO && item.mime != null && item.mime.startsWith("video/");
+    }
+
     @RequiresApi(29)
     private static boolean exportMediaStore(Item item) throws Exception {
         ContentResolver resolver = ApplicationLoader.applicationContext.getContentResolver();
@@ -370,7 +376,7 @@ public final class PlusDeletedMedia {
         if (item.category == CAT_PHOTO) {
             collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
             relative = Environment.DIRECTORY_PICTURES + File.separator + "Telegram";
-        } else if (item.category == CAT_VIDEO && item.mime != null && item.mime.startsWith("video/")) {
+        } else if (exportsToGallery(item)) {
             collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
             relative = Environment.DIRECTORY_MOVIES + File.separator + "Telegram";
         } else {
@@ -386,27 +392,33 @@ public final class PlusDeletedMedia {
         if (uri == null) {
             return false;
         }
-        boolean ok = false;
-        try (InputStream in = new FileInputStream(item.file); OutputStream out = resolver.openOutputStream(uri)) {
-            if (out != null) {
+        boolean published = false;
+        try {
+            try (InputStream in = new FileInputStream(item.file); OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) {
+                    return false;
+                }
                 copy(in, out);
-                ok = true;
             }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            published = resolver.update(uri, done, null, null) == 1;
+            return published;
         } finally {
-            if (ok) {
-                ContentValues done = new ContentValues();
-                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                resolver.update(uri, done, null, null);
-            } else {
-                resolver.delete(uri, null, null);
+            if (!published) {
+                try {
+                    resolver.delete(uri, null, null);
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
             }
         }
-        return ok;
     }
 
     private static boolean exportLegacy(Item item) throws Exception {
-        String type = item.category == CAT_PHOTO ? Environment.DIRECTORY_PICTURES
-                : item.category == CAT_VIDEO ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_DOWNLOADS;
+        boolean gallery = exportsToGallery(item);
+        String type = !gallery ? Environment.DIRECTORY_DOWNLOADS
+                : item.category == CAT_PHOTO ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_MOVIES;
         File dir = new File(Environment.getExternalStoragePublicDirectory(type), "Telegram");
         if (!dir.exists() && !dir.mkdirs()) {
             return false;
@@ -415,7 +427,7 @@ public final class PlusDeletedMedia {
         try (InputStream in = new FileInputStream(item.file); OutputStream out = new FileOutputStream(dest)) {
             copy(in, out);
         }
-        if (item.category == CAT_PHOTO || item.category == CAT_VIDEO) {
+        if (gallery) {
             AndroidUtilities.addMediaToGallery(dest);
         }
         return true;
