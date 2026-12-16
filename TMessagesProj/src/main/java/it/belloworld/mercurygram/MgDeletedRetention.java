@@ -241,22 +241,12 @@ public final class MgDeletedRetention {
      * Saved copies older than this (ms since epoch, by save time) are dropped;
      * 0 keeps everything. "Don't save" only stops new copies: what is already
      * saved stays until the user clears it (never delete data on a toggle).
-     * Returns 0 when the chat type is unknown and it has no exception, so
-     * nothing is deleted on a guess.
+     * An unloaded chat uses a shared group/channel limit only when both rules
+     * agree. Conflicting rules don't delete anything on a guess.
      */
     public static long cutoffFor(int account, long dialogId, long now) {
-        int e = getException(account, dialogId);
-        int period;
-        if (e != KEEP_DEFAULT) {
-            period = e;
-        } else {
-            int type = cachedType(account, dialogId);
-            if (type == TYPE_UNKNOWN) {
-                return 0;
-            }
-            period = getTypePeriod(account, type);
-        }
-        if (period == KEEP_FOREVER || period == KEEP_OFF) {
+        int period = periodFor(account, dialogId);
+        if (!isTimed(period)) {
             return 0;
         }
         return now - period * DAY_MS;
