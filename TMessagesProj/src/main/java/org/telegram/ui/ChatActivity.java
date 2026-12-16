@@ -24537,10 +24537,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 return;
             }
             int loadIndex = did == dialog_id ? 0 : 1;
-            doOnIdle(() -> {
-                replaceMessageObjects(messageObjects, loadIndex, false);
-                mgGhost.onReplaceMessages(did, messageObjects);
-            });
+            doOnIdle(() -> replaceMessageObjects(messageObjects, loadIndex, false));
         } else if (id == NotificationCenter.notificationsSettingsUpdated) {
             updateTitleIcons();
             if (ChatObject.isChannel(currentChat) || UserObject.isReplyUser(currentUser) || currentUser != null && currentUser.id == UserObject.VERIFY) {

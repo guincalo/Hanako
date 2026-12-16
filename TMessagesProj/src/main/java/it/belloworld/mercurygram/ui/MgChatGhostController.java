@@ -2,9 +2,7 @@ package it.belloworld.mercurygram.ui;
 
 import android.util.SparseArray;
 
-import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ChatActivity;
 
 import java.util.ArrayList;
@@ -124,24 +122,10 @@ public final class MgChatGhostController {
         divertedGhosts = null;
     }
 
-    public void onReplaceMessages(long did, ArrayList<MessageObject> messageObjects) {
-        if (did == host.getDialogId() && host.getUserConfig().mg.savedMessagesHistory
-                && !DialogObject.isEncryptedDialog(host.getDialogId())) {
-            MgMessageHistory mh = MgMessageHistory.getInstance();
-            for (int i = 0; i < messageObjects.size(); i++) {
-                MessageObject mo = messageObjects.get(i);
-                if (mo != null && mo.messageOwner != null && mo.messageOwner.edit_date != 0
-                        && !MgMessageHistory.isExcluded(host.getCurrentAccount(), host.getDialogId(), mo.messageOwner)) {
-                    mh.addLiveEdited(host.getCurrentAccount(), host.getDialogId(), mo.getId());
-                }
-            }
-        }
-    }
-
     public boolean isEditHistoryCandidate(MessageObject selectedObject) {
         return host.getUserConfig().mg.savedMessagesHistory
                 && selectedObject != null
                 && selectedObject.messageOwner != null
-                && MgMessageHistory.getInstance().isEditedCached(host.getCurrentAccount(), host.getDialogId(), selectedObject.getId());
+                && MgMessageHistory.getInstance().isEditedCached(host.getCurrentAccount(), selectedObject.getDialogId(), selectedObject.getId());
     }
 }

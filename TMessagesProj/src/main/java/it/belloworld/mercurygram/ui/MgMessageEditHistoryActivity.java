@@ -90,6 +90,9 @@ public class MgMessageEditHistoryActivity extends UniversalFragment {
     }
 
     public MgMessageEditHistoryActivity(MessageObject current) {
+        if (current != null) {
+            setCurrentAccount(current.currentAccount);
+        }
         this.fallbackMessage = current != null ? current.messageOwner : null;
         this.currentMessage = this.fallbackMessage;
         this.dialogId = current != null ? current.getDialogId() : 0;

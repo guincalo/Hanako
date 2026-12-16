@@ -1125,15 +1125,6 @@ public class MgMessageHistory {
         }
     }
 
-    public void addLiveEdited(int account, long dialogId, int mid) {
-        Cache cache = cacheFor(account);
-        if (cache == null || mid == 0) return;
-        synchronized (cacheLock) {
-            Set<Integer> mids = cache.edited.get(dialogId);
-            if (mids != null) mids.add(mid);
-        }
-    }
-
     /**
      * Merges archived deleted ghost messages directly into {@code res.messages} on the
      * loader thread before {@link MessageObject} construction and UI dispatch, so chats and
