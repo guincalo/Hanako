@@ -677,6 +677,14 @@ public class MgMessageHistory {
         }
     }
 
+    /** Order explicit purges after already queued captures for the same account. */
+    private void afterPendingArchive(int account, long owner, Runnable work) {
+        if (!PlusUtil.ownsArchive(account, owner)) return;
+        MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
+            if (PlusUtil.ownsArchive(account, owner)) work.run();
+        });
+    }
+
     /** Drop saved deleted messages the user removed from a chat themselves. */
     public void forgetDeleted(int account, long dialogId, Collection<Integer> mids) {
         final long owner = PlusUtil.archiveOwner(account);
@@ -684,7 +692,7 @@ public class MgMessageHistory {
             return;
         }
         final String ids = android.text.TextUtils.join(",", mids);
-        Utilities.globalQueue.postRunnable(() -> deleteWhereIn(TBL_DELETED,
+        afterPendingArchive(account, owner, () -> deleteWhereIn(TBL_DELETED,
                 " WHERE account=? AND dialog_id=? AND mid IN (" + ids + ")",
                 new String[]{Long.toString(owner), Long.toString(dialogId)}));
     }
@@ -737,7 +745,7 @@ public class MgMessageHistory {
             return;
         }
         final String table = kind == KIND_EDITED ? TBL_EDITED : TBL_DELETED;
-        Utilities.globalQueue.postRunnable(() -> {
+        afterPendingArchive(account, owner, () -> {
             deleteWhereIn(table, " WHERE account=? AND dialog_id=? AND mid=? AND media_path=?",
                     new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid), mediaPath});
             if (onDone != null) {
@@ -928,7 +936,7 @@ public class MgMessageHistory {
     /** Removes every saved copy (deleted and edits) of one chat, with its media. */
     public void clearDialog(int account, long dialogId, Runnable onDone) {
         final long owner = PlusUtil.archiveOwner(account);
-        Utilities.globalQueue.postRunnable(() -> {
+        afterPendingArchive(account, owner, () -> {
             deleteWhere(" WHERE account=? AND dialog_id=?",
                     new String[]{Long.toString(owner), Long.toString(dialogId)});
             if (onDone != null) {
@@ -940,7 +948,7 @@ public class MgMessageHistory {
     /** Removes one pre-edit version, identified by when it was saved. */
     public void forgetRevision(int account, long dialogId, int mid, long whenMs, Runnable onDone) {
         final long owner = PlusUtil.archiveOwner(account);
-        Utilities.globalQueue.postRunnable(() -> {
+        afterPendingArchive(account, owner, () -> {
             deleteWhereIn(TBL_EDITED, " WHERE account=? AND dialog_id=? AND mid=? AND when_ms=?",
                     new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid), Long.toString(whenMs)});
             if (onDone != null) {
@@ -1025,11 +1033,12 @@ public class MgMessageHistory {
     }
     // hanako end
 
-    /** Invoked by the account-scoped Settings confirmation, off the UI thread. */
-    public void clearAccount(int account, long owner) {
-        if (PlusUtil.ownsArchive(account, owner)) {
+    /** Clears this owner's archive after pending captures. Completion runs off the UI thread. */
+    public void clearAccount(int account, long owner, Runnable onDone) {
+        afterPendingArchive(account, owner, () -> {
             deleteWhere(" WHERE account=?", new String[]{Long.toString(owner)});
-        }
+            if (onDone != null) onDone.run();
+        });
     }
 
     private void invalidateDialogCache(long owner, long dialogId) {

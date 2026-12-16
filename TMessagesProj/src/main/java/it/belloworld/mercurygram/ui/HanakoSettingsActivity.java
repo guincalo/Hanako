@@ -833,16 +833,15 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 .setTitle(LocaleController.getString(R.string.MercurygramClearSavedHistory))
                 .setMessage(LocaleController.getString(R.string.MercurygramClearSavedHistoryConfirm))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
-                    MgMessageHistory.getInstance().clearAccount(account, owner);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        savedCounts = null;
-                        countsRequested = false;
-                        sizeRequested = false;
-                        deletedMediaSize = "";
-                        refresh();
-                    });
-                }))
+                .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) ->
+                        MgMessageHistory.getInstance().clearAccount(account, owner, () -> AndroidUtilities.runOnUIThread(() -> {
+                            if (getCurrentAccount() != account || !PlusUtil.ownsArchive(account, owner)) return;
+                            savedCounts = null;
+                            countsRequested = false;
+                            sizeRequested = false;
+                            deletedMediaSize = "";
+                            refresh();
+                        })))
                 .show();
     }
 }
