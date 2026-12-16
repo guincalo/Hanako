@@ -11752,9 +11752,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0; a < dialogsRes.dialogs.size(); a++) {
                 TLRPC.Dialog d = dialogsRes.dialogs.get(a);
                 DialogObject.initDialog(d);
-                if (loadType != DIALOGS_LOAD_TYPE_CACHE) {
-                    it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d);
-                }
+                it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d, isCacheLoad || fromCache);
                 if (d.id == 0) {
                     continue;
                 }

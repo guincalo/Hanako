@@ -261,6 +261,11 @@ public final class PlusReadLedger {
      * Reaction totals are independent: new reactions can arrive on already-read messages.
      */
     public static void clamp(int account, TLRPC.Dialog d) {
+        clamp(account, d, false);
+    }
+
+    /** The inbox point in a cached row may be our own local write, not a server acknowledgement. */
+    public static void clamp(int account, TLRPC.Dialog d, boolean fromCache) {
         if (d == null || d.id == 0) {
             return;
         }
@@ -269,7 +274,7 @@ public final class PlusReadLedger {
             return;
         }
         if (d.read_inbox_max_id >= local) {
-            forget(account, d.id, 0); // the server caught up, it wins from now on
+            if (!fromCache) forget(account, d.id, 0);
             return;
         }
         d.read_inbox_max_id = local;
