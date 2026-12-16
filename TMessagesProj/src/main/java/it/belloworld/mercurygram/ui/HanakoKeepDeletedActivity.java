@@ -4,6 +4,8 @@ import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
 
+import androidx.core.view.OneShotPreDrawListener;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
@@ -122,9 +124,9 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
                 : DialogsActivity.DIALOGS_TYPE_USERS_ONLY);
         args.putBoolean("allowGlobalSearch", false);
         DialogsActivity picker = new DialogsActivity(args);
+        final int acc = getCurrentAccount();
+        picker.setCurrentAccount(acc);
         picker.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
-            fragment.finishFragment();
-            final int acc = getCurrentAccount();
             long last = 0;
             for (MessagesStorage.TopicKey key : dids) {
                 long did = key.dialogId;
@@ -139,25 +141,32 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
                 }
                 last = did;
             }
-            refresh();
             final long focus = last;
             if (focus != 0) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    int idx = shown.indexOf(focus);
-                    View row = idx >= 0 && listView != null ? listView.findViewByItemId(ID_CHAT_BASE + idx) : null;
-                    if (row != null) {
-                        showPeriodMenu(this, row, acc, focus, true, this::refresh);
-                    }
-                }, 350);
+                whenFullyVisible(() -> {
+                    final UniversalRecyclerView list = listView;
+                    if (list == null) return;
+                    OneShotPreDrawListener.add(list, () -> {
+                        if (list != listView || isPaused() || !isLastFragment()
+                                || inTransitionAnimation || acc != getCurrentAccount()) return;
+                        int idx = shown.indexOf(focus);
+                        View row = idx >= 0 ? list.findViewByItemId(ID_CHAT_BASE + idx) : null;
+                        if (row != null && row.isAttachedToWindow()) {
+                            showPeriodMenu(this, row, acc, focus, true, this::refresh);
+                        }
+                    });
+                    list.invalidate();
+                });
             }
+            fragment.finishFragment();
             return true;
         });
         presentFragment(picker);
     }
 
     private void refresh() {
-        if (listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
+        if (!isPaused() && listView != null && listView.adapter != null) {
+            listView.adapter.update(false);
         }
     }
 
@@ -174,28 +183,35 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
     public static void showPeriodMenu(BaseFragment f, View anchor, int acc, long did, boolean exceptionList, Runnable onChanged) {
         try {
             int current = MgDeletedRetention.getException(acc, did);
-            ItemOptions io = ItemOptions.makeOptions(f, anchor);
+            ItemOptions io = ItemOptions.makeOptions(f, anchor).setDismissWithButtons(false);
             if (!exceptionList) {
                 int typePeriod = MgDeletedRetention.getTypePeriod(acc, MgDeletedRetention.typeOf(acc, did));
                 io.addChecked(current == MgDeletedRetention.KEEP_DEFAULT,
                         LocaleController.formatString(R.string.HanakoKeepDeletedDefaultValue, MgDeletedRetention.periodLabel(typePeriod)),
-                        () -> set(acc, did, MgDeletedRetention.KEEP_DEFAULT, onChanged));
+                        closeBefore(io, () -> set(acc, did, MgDeletedRetention.KEEP_DEFAULT, onChanged)));
                 io.addGap();
             }
             for (int p : MgDeletedRetention.PERIODS) {
-                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), () -> set(acc, did, p, onChanged));
+                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), closeBefore(io, () -> set(acc, did, p, onChanged)));
             }
             io.addChecked(current == MgDeletedRetention.KEEP_OFF, MgDeletedRetention.periodLabel(MgDeletedRetention.KEEP_OFF),
-                    () -> set(acc, did, MgDeletedRetention.KEEP_OFF, onChanged));
+                    closeBefore(io, () -> set(acc, did, MgDeletedRetention.KEEP_OFF, onChanged)));
             if (exceptionList) {
                 io.addGap();
                 io.add(R.drawable.msg_delete, LocaleController.getString(R.string.HanakoKeepDeletedRemoveException), true,
-                        () -> set(acc, did, MgDeletedRetention.KEEP_DEFAULT, onChanged));
+                        closeBefore(io, () -> set(acc, did, MgDeletedRetention.KEEP_DEFAULT, onChanged)));
             }
             io.show();
         } catch (Exception e) {
             FileLog.e(e);
         }
+    }
+
+    private static Runnable closeBefore(ItemOptions menu, Runnable action) {
+        return () -> {
+            menu.dismiss(false);
+            action.run();
+        };
     }
 
     private static void set(int acc, long did, int period, Runnable onChanged) {
@@ -212,22 +228,26 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
     public static void showTypeMenu(BaseFragment f, View anchor, int acc, int type, Runnable onChanged) {
         try {
             int current = MgDeletedRetention.getTypePeriod(acc, type);
-            ItemOptions io = ItemOptions.makeOptions(f, anchor);
+            ItemOptions io = ItemOptions.makeOptions(f, anchor).setDismissWithButtons(false);
             for (int p : MgDeletedRetention.PERIODS) {
-                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), () -> {
+                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), closeBefore(io, () -> {
                     MgDeletedRetention.setTypePeriod(acc, type, p);
                     if (onChanged != null) onChanged.run();
-                });
+                }));
             }
-            io.addChecked(current == MgDeletedRetention.KEEP_OFF, MgDeletedRetention.periodLabel(MgDeletedRetention.KEEP_OFF), () -> {
+            io.addChecked(current == MgDeletedRetention.KEEP_OFF, MgDeletedRetention.periodLabel(MgDeletedRetention.KEEP_OFF), closeBefore(io, () -> {
                 MgDeletedRetention.setTypePeriod(acc, type, MgDeletedRetention.KEEP_OFF);
                 if (onChanged != null) onChanged.run();
-            });
+            }));
             io.addGap();
             int n = MgDeletedRetention.exceptionsOf(acc, type).size();
             io.add(R.drawable.msg_customize, n == 0
                     ? LocaleController.getString(R.string.AddAnException)
-                    : LocaleController.formatPluralString("ExceptionShort", n), () -> f.presentFragment(new HanakoKeepDeletedActivity(type)));
+                    : LocaleController.formatPluralString("ExceptionShort", n), closeBefore(io, () -> {
+                        HanakoKeepDeletedActivity target = new HanakoKeepDeletedActivity(type);
+                        target.setCurrentAccount(acc);
+                        f.presentFragment(target);
+                    }));
             io.show();
         } catch (Exception e) {
             FileLog.e(e);
@@ -251,23 +271,23 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
         try {
             int current = MgDeletedRetention.getException(acc, did);
             int typePeriod = MgDeletedRetention.getTypePeriod(acc, MgDeletedRetention.typeOf(acc, did));
-            ItemOptions io = ItemOptions.makeOptions(chat, anchor);
+            ItemOptions io = ItemOptions.makeOptions(chat, anchor).setDismissWithButtons(false);
             io.addText(LocaleController.getString(R.string.HanakoKeepDeletedChatTitle), 13);
             io.addChecked(current == MgDeletedRetention.KEEP_DEFAULT,
                     LocaleController.formatString(R.string.HanakoKeepDeletedDefaultValue, MgDeletedRetention.periodLabel(typePeriod)),
-                    () -> MgDeletedRetention.setException(acc, did, MgDeletedRetention.KEEP_DEFAULT));
+                    closeBefore(io, () -> MgDeletedRetention.setException(acc, did, MgDeletedRetention.KEEP_DEFAULT)));
             for (int p : MgDeletedRetention.PERIODS) {
-                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), () -> MgDeletedRetention.setException(acc, did, p));
+                io.addChecked(current == p, MgDeletedRetention.periodLabel(p), closeBefore(io, () -> MgDeletedRetention.setException(acc, did, p)));
             }
             io.addChecked(current == MgDeletedRetention.KEEP_OFF, MgDeletedRetention.periodLabel(MgDeletedRetention.KEEP_OFF),
-                    () -> MgDeletedRetention.setException(acc, did, MgDeletedRetention.KEEP_OFF));
+                    closeBefore(io, () -> MgDeletedRetention.setException(acc, did, MgDeletedRetention.KEEP_OFF)));
             io.addGap();
             io.add(R.drawable.msg_media, LocaleController.getString(R.string.PlusF20Title),
-                    () -> chat.presentFragment(new PlusDeletedMediaActivity(did)));
+                    closeBefore(io, () -> chat.presentFragment(new PlusDeletedMediaActivity(did))));
             io.add(R.drawable.msg_customize, LocaleController.getString(R.string.HanakoRuleChatMenu),
-                    () -> chat.presentFragment(new HanakoKeepRuleActivity(did, 0)));
+                    closeBefore(io, () -> chat.presentFragment(new HanakoKeepRuleActivity(did, 0))));
             io.add(R.drawable.msg_clear, LocaleController.getString(R.string.HanakoDeletedClearChat), true,
-                    () -> confirmClearChat(chat, acc, did));
+                    closeBefore(io, () -> confirmClearChat(chat, acc, did)));
             io.show();
         } catch (Exception e) {
             FileLog.e(e);
@@ -279,7 +299,8 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
             return;
         }
         it.belloworld.mercurygram.MgMessageHistory.getInstance().countsAsync(acc, did, c -> {
-            if (chat.getParentActivity() == null) {
+            if (chat.getParentActivity() == null || chat.isPaused() || !chat.isLastFragment()
+                    || acc != chat.getCurrentAccount() || did != chat.getDialogId()) {
                 return;
             }
             String body = c[0] == 0 && c[1] == 0

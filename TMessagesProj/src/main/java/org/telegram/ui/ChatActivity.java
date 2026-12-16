@@ -3898,6 +3898,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(final int id) {
+                // A new Hanako window/page must not open over the closing chat overflow.
+                if (headerItem != null && (id == hanako_ghost_exc || id == hanako_keep_rule
+                        || id == hanako_deleted_media || id == hanako_export_chat)) {
+                    headerItem.closeSubMenu(false);
+                }
                 if (id == -1) {
                     if (isInPollAddOptionMode()) {
                         pollAddOptionModeClose();
