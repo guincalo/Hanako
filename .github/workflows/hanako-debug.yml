@@ -96,20 +96,35 @@ jobs:
       - name: Verify the test APK
         shell: bash
         run: |
+          fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
+          trap 'printf "::error::APK verifier stopped at shell line %s\n" "$LINENO" >&2' ERR
           shopt -s nullglob
           apks=(TMessagesProj_App/build/outputs/apk/forkTest/debug/*.apk)
-          test "${#apks[@]}" -eq 1
+          if (("${#apks[@]}" != 1)); then
+            find TMessagesProj_App/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null || true
+            fail "expected exactly one forkTest debug APK; found ${#apks[@]}"
+          fi
           apk="${apks[0]}"
           android="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
-          test "$("$android" manifest application-id "$apk")" = moe.hanako.chan.test
-          test "$("$android" manifest debuggable "$apk")" = true
-          sig="$("$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$apk")"
+          signer="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          app_id="$("$android" manifest application-id "$apk")" || fail "could not read APK application ID"
+          printf 'APK path: %s\nApplication ID: %s\n' "$apk" "$app_id"
+          [[ "$app_id" == moe.hanako.chan.test ]] || fail "unexpected APK application ID: $app_id"
+          debuggable="$("$android" manifest debuggable "$apk")" || fail "could not read APK debug flag"
+          printf 'Debuggable: %s\n' "$debuggable"
+          [[ "$debuggable" == true ]] || fail "APK is not debuggable"
+          sig="$("$signer" verify --verbose --print-certs "$apk")" || fail "APK signature does not verify"
+          printf '%s\n' "$sig"
           mapfile -t digests < <(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($2) }' <<<"$sig")
-          test "${#digests[@]}" -eq 1
-          expected="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" \
-            -storepass android | sha256sum | cut -d ' ' -f1)"
-          test -n "$expected"
-          test "${digests[0]}" = "$expected"
+          [[ "${#digests[@]}" -eq 1 ]] || fail "expected one APK certificate digest; found ${#digests[@]}"
+          keystore="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
+          [[ -s "$keystore" ]] || fail "runner debug keystore is missing at the configured Android user location"
+          cert="$RUNNER_TEMP/hanako-debug-cert.der"
+          keytool -exportcert -alias androiddebugkey -keystore "$keystore" \
+            -storepass android -file "$cert" || fail "could not export runner debug certificate"
+          expected="$(sha256sum "$cert" | cut -d ' ' -f1)" || fail "could not hash runner debug certificate"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || fail "runner debug certificate digest is invalid"
+          [[ "${digests[0]}" == "$expected" ]] || fail "APK is not signed with the runner debug certificate"
           python3 - "$apk" <<'PY'
           import sys
           import zipfile
