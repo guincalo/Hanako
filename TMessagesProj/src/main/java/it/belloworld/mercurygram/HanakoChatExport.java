@@ -1308,6 +1308,19 @@ public final class HanakoChatExport {
 
     private Uri lastWritten;
 
+    /** Only discard the new, incomplete document, never the chosen folder. */
+    private String failedFile(Uri out) {
+        if (out != null) {
+            try {
+                DocumentsContract.deleteDocument(resolver, out);
+            } catch (Exception ignored) {
+                // A provider can refuse cleanup. Keep the original write failure.
+            }
+        }
+        if (!cancelled.get()) failedCount++;
+        return FAILED;
+    }
+
     private String writeBytes(String folder, String name, String mime, byte[] data) throws IOException {
         return writeBytes(folder, name, mime, data, true);
     }
@@ -1316,17 +1329,13 @@ public final class HanakoChatExport {
         lastWritten = null;
         Uri dir = subdir(folder);
         Uri out = DocumentsContract.createDocument(resolver, dir, mime, name);
-        if (out == null) {
-            failedCount++;
-            return FAILED;
-        }
+        if (out == null) return failedFile(null);
         try (OutputStream os = resolver.openOutputStream(out, "w")) {
-            if (os == null) {
-                DocumentsContract.deleteDocument(resolver, out); // no empty file left in the export
-                failedCount++;
-                return FAILED;
-            }
+            if (os == null) return failedFile(out);
             os.write(data);
+        } catch (Exception failure) {
+            failedFile(out);
+            throw failure;
         }
         if (count) mediaCount++;
         lastWritten = out;
@@ -1370,17 +1379,10 @@ public final class HanakoChatExport {
         if (cancelled.get()) return FAILED;
         Uri dir = subdir(folder);
         Uri out = DocumentsContract.createDocument(resolver, dir, mime, name);
-        if (out == null) {
-            failedCount++;
-            return FAILED;
-        }
+        if (out == null) return failedFile(null);
         boolean ok = false;
         try (OutputStream os = resolver.openOutputStream(out, "w")) {
-            if (os == null) {
-                DocumentsContract.deleteDocument(resolver, out); // no empty file left in the export
-                failedCount++;
-                return FAILED;
-            }
+            if (os == null) return failedFile(out);
             long offset = 0;
             boolean refreshed = false;
             while (!cancelled.get()) {
@@ -1408,24 +1410,19 @@ public final class HanakoChatExport {
                     break;
                 }
                 byte[] data = ((Chunk) res).data;
-                if (data.length > 0) {
-                    os.write(data);
-                    offset += data.length;
-                }
-                if (data.length < CHUNK || (size > 0 && offset >= size)) {
-                    ok = offset > 0;
+                offset += data.length;
+                if (size > 0 && offset > size || options.sizeLimit > 0 && offset > options.sizeLimit) break;
+                if (data.length > 0) os.write(data);
+                if (data.length < CHUNK || (size > 0 && offset == size)) {
+                    ok = size > 0 ? offset == size : offset > 0;
                     break;
                 }
             }
+        } catch (Exception failure) {
+            failedFile(out);
+            throw failure;
         }
-        if (!ok) {
-            try {
-                DocumentsContract.deleteDocument(resolver, out);
-            } catch (Exception ignore) {
-            }
-            if (!cancelled.get()) failedCount++;
-            return FAILED;
-        }
+        if (!ok) return failedFile(out);
         mediaCount++;
         if (mediaCount % 5 == 0) progress();
         lastWritten = out;
