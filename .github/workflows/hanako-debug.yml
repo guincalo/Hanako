@@ -38,15 +38,23 @@ jobs:
         shell: bash
         run: |
           git submodule status --recursive | tee "$RUNNER_TEMP/submodule-pins"
-          if grep -Eq '^[-+U]' "$RUNNER_TEMP/submodule-pins"; then exit 1; fi
+          # Android does not compile these two upstream JavaScript conformance suites.
+          awk '
+            /^-/ && (($1 == "-d53ebc8b1931d9f1541e43d59650776e4b766248" && $2 == "TMessagesProj/jni/twidget/nova/tests/test262") ||
+                     ($1 == "-5ef1e5723be95296f36afb0386676fed0205869c" && $2 == "TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262")) { next }
+            /^[-+U]/ { print "Submodule not at its expected revision: " $0 > "/dev/stderr"; bad = 1 }
+            END { exit bad }
+          ' "$RUNNER_TEMP/submodule-pins"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
           sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           (set +o pipefail; yes | "$sdk" --licenses > /dev/null)
           "$sdk" "ndk;27.2.12479018" "cmake;3.22.1" "build-tools;36.0.0" "platforms;android-36"
+          rustup default stable
+          rustup target add aarch64-linux-android
           while IFS= read -r dir; do
-            (cd "$dir" && rustup target add aarch64-linux-android)
+            (cd "$dir" && (rustup toolchain install || rustup install) && rustup target add aarch64-linux-android)
           done < <(find TMessagesProj/jni -maxdepth 3 -type f \
             \( -name rust-toolchain -o -name rust-toolchain.toml \) -printf '%h\n' | sort -u)
 
