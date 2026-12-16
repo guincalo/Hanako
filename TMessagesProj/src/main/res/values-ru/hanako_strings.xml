@@ -534,6 +534,8 @@
     <string name="HanakoApiPresetOwlgram">OwlGram</string>
     <string name="HanakoApiPresetCustom">Свой</string>
     <string name="HanakoApiCustomNotSet">не задан</string>
+    <string name="HanakoRestoreApiRequired">Для следующего запуска не задан API ID Telegram. Откройте «API ID приложения» и выберите тот же профиль, что и на исходном устройстве, или введите свои данные. Затем повторите восстановление. Аккаунты не изменены.</string>
+    <string name="HanakoApiNotConfigured">Активный API ID Telegram не задан. Выберите профиль или введите свои данные, затем перезапустите Hanako.</string>
     <string name="HanakoApiActive">Сейчас: api_id %1$d</string>
     <string name="HanakoApiPending">После перезапуска: api_id %1$d</string>
     <string name="HanakoApiInfo">Telegram узнаёт приложение по api_id и api_hash. Выбор общий для всех аккаунтов на этом устройстве и вступает в силу после перезапуска приложения. Вошедшие аккаунты остаются в системе. Свою пару можно получить на my.telegram.org.</string>

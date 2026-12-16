@@ -48,7 +48,11 @@ public class HanakoApiActivity extends UniversalFragment {
         }
 
         StringBuilder info = new StringBuilder();
-        info.append(LocaleController.formatString(R.string.HanakoApiActive, HanakoApiConfig.getActiveId()));
+        if (HanakoApiConfig.isActiveConfigured()) {
+            info.append(LocaleController.formatString(R.string.HanakoApiActive, HanakoApiConfig.getActiveId()));
+        } else {
+            info.append(LocaleController.getString(R.string.HanakoApiNotConfigured));
+        }
         if (HanakoApiConfig.restartPending()) {
             info.append('\n').append(LocaleController.formatString(R.string.HanakoApiPending, HanakoApiConfig.getSavedId()));
         }

@@ -158,20 +158,40 @@ public final class HanakoApiConfig {
      * version, system language or temp key change), so a new api_id alone would not reach the
      * server for an account that is already signed in, nor for a session restored from a backup
      * made under another api_id. When the identity this account last started with differs (or
-     * is unknown), rotate the temp auth keys once: that resets lastInitVersion, so the next
-     * request is wrapped in initConnection with the active api_id. The perm key is untouched.
+     * is unknown), reset the init versions once so the next requests carry the active api_id.
+     * This leaves both the temporary and permanent auth keys alone.
      */
     public static void afterNativeInit(org.telegram.tgnet.ConnectionsManager cm, int account, long userId) {
+        if (!isActiveConfigured() || userId == 0) return;
         try {
             String signature = activeId + ":" + BuildVars.APP_HASH + ":" + userId;
             SharedPreferences p = prefs(null);
-            String key = "inited_" + account;
+            String key = initKey(account);
             if (signature.equals(p.getString(key, null))) return;
+            cm.forceInitConnection();
             p.edit().putString(key, signature).apply();
-            if (userId != 0) cm.forceInitConnection();
         } catch (Throwable t) {
             FileLog.e(t);
         }
+    }
+
+    private static String initKey(int account) {
+        return "inited_" + account;
+    }
+
+    /** A restored tgnet file may predate the last API identity we recorded for this slot. */
+    static boolean forgetNativeInit(Context ctx, int account) {
+        return prefs(ctx).edit().remove(initKey(account)).commit();
+    }
+
+    public static boolean isActiveConfigured() {
+        return isValidId(activeId) && isValidHash(BuildVars.APP_HASH);
+    }
+
+    /** Shape check only: Telegram still decides whether it accepts this API pair. */
+    public static boolean isConfiguredForNextStart() {
+        int preset = getSavedPreset();
+        return isValidId(idOf(preset)) && isValidHash(savedHash(preset));
     }
 
     public static boolean isValidId(int id) {
@@ -237,11 +257,11 @@ public final class HanakoApiConfig {
     }
 
     public static boolean restartPending() {
-        return getSavedId() != activeId || !TextUtils.equals(savedHash(), BuildVars.APP_HASH);
+        int preset = getSavedPreset();
+        return idOf(preset) != activeId || !TextUtils.equals(savedHash(preset), BuildVars.APP_HASH);
     }
 
-    private static String savedHash() {
-        int preset = getSavedPreset();
+    private static String savedHash(int preset) {
         if (preset == PRESET_BUILD) return BuildConfig.APP_HASH;
         if (preset == PRESET_CUSTOM) return getCustomHash().toLowerCase(Locale.US);
         return PRESET_HASHES[preset];

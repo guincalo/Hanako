@@ -54,6 +54,7 @@ import java.util.Date;
 import java.util.Locale;
 
 import it.belloworld.mercurygram.HanakoAuthGate;
+import it.belloworld.mercurygram.HanakoApiConfig;
 import it.belloworld.mercurygram.HanakoBackup;
 
 public class HanakoBackupActivity extends UniversalFragment {
@@ -148,6 +149,10 @@ public class HanakoBackupActivity extends UniversalFragment {
     // pickers
 
     private void openBackupFile() {
+        if (!HanakoApiConfig.isConfiguredForNextStart()) {
+            HanakoBackup.showApiRequired(this);
+            return;
+        }
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -423,6 +428,8 @@ public class HanakoBackupActivity extends UniversalFragment {
             Throwable error = null;
             try {
                 staged = HanakoBackup.stage(b, picked);
+            } catch (HanakoBackup.InvalidBackupException t) {
+                error = t;
             } catch (Throwable t) {
                 FileLog.e(t);
                 HanakoBackup.discardStaged();
@@ -434,6 +441,11 @@ public class HanakoBackupActivity extends UniversalFragment {
             final Throwable err = error;
             AndroidUtilities.runOnUIThread(() -> {
                 dismiss(progress);
+                if (err instanceof HanakoBackup.InvalidBackupException
+                        && ((HanakoBackup.InvalidBackupException) err).code == HanakoBackup.ERR_API_REQUIRED) {
+                    HanakoBackup.showApiRequired(this);
+                    return;
+                }
                 if (err != null) {
                     showError(err);
                     return;

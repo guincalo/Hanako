@@ -539,6 +539,8 @@
     <string name="HanakoApiPresetOwlgram">OwlGram</string>
     <string name="HanakoApiPresetCustom">Custom</string>
     <string name="HanakoApiCustomNotSet">not set</string>
+    <string name="HanakoRestoreApiRequired">No Telegram app API ID is configured for the next start. Open App API ID to set the same preset as the source, or enter your own pair. Then try the restore again. No accounts were changed.</string>
+    <string name="HanakoApiNotConfigured">This build has no active Telegram app API ID. Choose a preset or enter your own pair, then restart Hanako.</string>
     <string name="HanakoApiActive">Active now: api_id %1$d</string>
     <string name="HanakoApiPending">After restart: api_id %1$d</string>
     <string name="HanakoApiInfo">Telegram identifies the app by its api_id and api_hash. The choice is shared by all accounts on this device and takes effect when the app restarts. Signed-in accounts stay signed in. You can get your own pair at my.telegram.org.</string>

@@ -106,6 +106,8 @@ public final class HanakoBackup {
     public static final int ERR_NOT_BACKUP = 1;
     public static final int ERR_NEWER = 2;
     public static final int ERR_NO_ACCOUNTS = 3;
+    public static final int ERR_API_REQUIRED = 4;
+    private static final String RESULT_API_REQUIRED = "api_not_configured";
 
     private static final String TGNET = "tgnet.dat";
     /** Rebuilt by the app: other DC configs, CDN keys and the message cache of the old slot. */
@@ -187,6 +189,8 @@ public final class HanakoBackup {
                     return LocaleController.getString(R.string.HanakoErrNewer);
                 case ERR_NO_ACCOUNTS:
                     return LocaleController.getString(R.string.HanakoErrNoAccounts);
+                case ERR_API_REQUIRED:
+                    return LocaleController.getString(R.string.HanakoRestoreApiRequired);
                 default:
                     return LocaleController.getString(R.string.HanakoErrDamaged);
             }
@@ -475,6 +479,9 @@ public final class HanakoBackup {
      * at the next process start. Returns the number of staged accounts.
      */
     public static int stage(Backup b, boolean[] picked) throws Exception {
+        if (!HanakoApiConfig.isConfiguredForNextStart()) {
+            throw new InvalidBackupException(ERR_API_REQUIRED, RESULT_API_REQUIRED);
+        }
         HanakoTelemetry.count(HanakoTelemetry.BACKUP_RESTORE); // hanako: usage statistics (off by default)
         File dir = new File(filesDir(ApplicationLoader.applicationContext), STAGE_DIR);
         deleteRecursive(dir);
@@ -551,6 +558,10 @@ public final class HanakoBackup {
             }
             JSONArray accounts = plan.optJSONArray("accounts");
             planned = accounts != null ? accounts.length() : 0;
+            if (planned > 0 && !HanakoApiConfig.isActiveConfigured()) {
+                error = RESULT_API_REQUIRED;
+                return;
+            }
             int first = -1;
             for (int i = 0; i < planned; i++) {
                 JSONObject acc = accounts.optJSONObject(i);
@@ -595,6 +606,7 @@ public final class HanakoBackup {
         }
         SharedPreferences sp = ctx.getSharedPreferences(userConfigName(slot), Context.MODE_PRIVATE);
         if (sp.contains("user")) throw new IOException("slot " + slot + " is signed in");
+        if (!HanakoApiConfig.forgetNativeInit(ctx, slot)) throw new IOException("cannot reset API initialization");
         File target = slotDir(ctx, slot);
         if (!target.isDirectory() && !target.mkdirs()) throw new IOException("cannot create account dir");
         File live = new File(target, TGNET);
@@ -669,6 +681,19 @@ public final class HanakoBackup {
         }
     }
 
+    /** Explain the preview's missing API configuration without moving or touching any session. */
+    public static void showApiRequired(BaseFragment fragment) {
+        Activity activity = fragment.getParentActivity();
+        if (activity == null) return;
+        AlertDialog.Builder b = new AlertDialog.Builder(activity, fragment.getResourceProvider());
+        b.setTitle(LocaleController.getString(R.string.HanakoBackupRestoreTitle));
+        b.setMessage(LocaleController.getString(R.string.HanakoRestoreApiRequired));
+        b.setPositiveButton(LocaleController.getString(R.string.HanakoApiTitle), (d, w) ->
+                fragment.presentFragment(new it.belloworld.mercurygram.ui.HanakoApiActivity()));
+        b.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        fragment.showDialog(b.create());
+    }
+
     /** Shows, once, what the last restore did. Call on the UI thread from a visible screen. */
     public static void showPendingResult(BaseFragment fragment) {
         if (fragment == null || fragment.getParentActivity() == null) return;
@@ -695,10 +720,13 @@ public final class HanakoBackup {
         int restored = r.optInt("restored", 0);
         final String error = r.optString("error", "");
         final boolean expired = "expired".equals(error);
+        final boolean needsApi = RESULT_API_REQUIRED.equals(error);
         String accounts = LocaleController.formatPluralString("HanakoAccounts", restored);
         String msg;
         if (expired) {
             msg = LocaleController.getString(R.string.HanakoResultExpired);
+        } else if (needsApi) {
+            msg = LocaleController.getString(R.string.HanakoRestoreApiRequired);
         } else if (restored == 0) {
             msg = LocaleController.getString(R.string.HanakoResultRestoreFailed);
         } else if (restored < planned) {
@@ -713,7 +741,7 @@ public final class HanakoBackup {
         b.setTitle(LocaleController.getString(R.string.HanakoBackupRestoreTitle));
         b.setMessage(msg);
         b.setPositiveButton(LocaleController.getString(R.string.OK), null);
-        if (!expired && !TextUtils.isEmpty(error)) {
+        if (!expired && !needsApi && !TextUtils.isEmpty(error)) {
             b.setNeutralButton(LocaleController.getString(R.string.HanakoErrDetails), (d, w) -> {
                 AlertDialog.Builder details = new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider());
                 details.setTitle(LocaleController.getString(R.string.HanakoErrDetails));
