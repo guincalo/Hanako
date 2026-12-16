@@ -111,7 +111,6 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_HIDE_SPONSORED_ADS = 611;
 
     private final int page;
-    private final ArrayList<MgDeletedRetention.Rule> shownRules = new ArrayList<>();
     private String deletedMediaSize = "";
     private int[] savedCounts;
     private String vanishedCount = "";
@@ -436,10 +435,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
     }
 
     private void fillDeleted(Rows rows, int acc) {
-        if (rows.items != null) {
-            requestDeletedMediaSize();
-            shownRules.clear();
-        }
+        if (rows.items != null) requestDeletedMediaSize();
         BooleanSupplier saving = () -> getUserConfig().mg.savedMessagesHistory;
         Row history = rows.check(ID_SAVED_HISTORY, R.string.MercurygramSavedMessagesHistory, saving);
         rows.footer(R.string.MercurygramSavedMessagesHistoryAbout);
@@ -474,20 +470,18 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 ArrayList<MgDeletedRetention.Rule> rules = MgDeletedRetention.rules(acc);
                 for (int i = 0; i < rules.size() && i < 200; i++) {
                     MgDeletedRetention.Rule r = rules.get(i);
-                    shownRules.add(r);
                     String who = r.user == 0 ? HanakoKeepRuleActivity.chatName(acc, r.chat)
                             : HanakoKeepRuleActivity.userName(acc, r.user) + " · " + HanakoKeepRuleActivity.chatName(acc, r.chat);
-                    rows.items.add(UItem.asButton(ID_RULE + i, who, MgDeletedRetention.keepLabel(r.keep)));
+                    UItem item = UItem.asButton(ID_RULE + i, who, MgDeletedRetention.keepLabel(r.keep));
+                    item.object = r;
+                    rows.items.add(item);
                 }
             }
             rows.footer(R.string.HanakoRulesInfo);
         });
         if (rows.items != null) requestSavedCounts();
-        rows.row(ID_CLEAR_HISTORY, LocaleController.getString(R.string.MercurygramClearSavedHistory), (id, title) -> {
-            UItem clear = UItem.asButton(id, R.drawable.msg_clear, title);
-            clear.red = true;
-            return clear;
-        });
+        rows.row(ID_CLEAR_HISTORY, LocaleController.getString(R.string.MercurygramClearSavedHistory),
+                (id, title) -> UItem.asButton(id, R.drawable.msg_clear, title).red());
         if (rows.items != null) {
             String summary = savedCounts != null ? savedCountsText(savedCounts)
                     : LocaleController.getString(R.string.HanakoDeletedStorageInfo);
@@ -578,8 +572,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
             });
             return;
         }
-        if (item.id >= ID_RULE && item.id < ID_RULE + shownRules.size()) {
-            MgDeletedRetention.Rule r = shownRules.get(item.id - ID_RULE);
+        if (item.object instanceof MgDeletedRetention.Rule) {
+            MgDeletedRetention.Rule r = (MgDeletedRetention.Rule) item.object;
             presentForAccount(this, new HanakoKeepRuleActivity(r.chat, r.user));
             return;
         }

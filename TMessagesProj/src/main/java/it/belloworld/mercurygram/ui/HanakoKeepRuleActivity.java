@@ -74,11 +74,6 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
         return LocaleController.getString(R.string.HanakoRuleTitle);
     }
 
-    private int keep() {
-        MgDeletedRetention.Rule r = MgDeletedRetention.getRule(currentAccount, chat, user);
-        return r != null ? r.keep : MgDeletedRetention.keepFor(currentAccount, chat, user);
-    }
-
     public static String chatName(int account, long chat) {
         return chat == 0 ? LocaleController.getString(R.string.PlusF20AllChats) : PlusDeletedMedia.chatTitle(account, chat);
     }
@@ -93,24 +88,22 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        final boolean exists = MgDeletedRetention.getRule(currentAccount, chat, user) != null;
-        final int keep = keep();
+        MgDeletedRetention.Rule rule = MgDeletedRetention.getRule(currentAccount, chat, user);
+        int keep = rule != null ? rule.keep : MgDeletedRetention.keepFor(currentAccount, chat, user);
         items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoRuleFor)));
         items.add(UItem.asButton(ID_CHAT, R.drawable.msg_discussion, LocaleController.getString(R.string.HanakoRuleChat), chatName(currentAccount, chat)));
         if (!isChannel(chat)) {
             items.add(UItem.asButton(ID_USER, R.drawable.msg_contacts, LocaleController.getString(R.string.HanakoRulePerson), userName(currentAccount, user)));
         }
-        items.add(UItem.asShadow(LocaleController.getString(exists ? R.string.HanakoRuleForInfo : R.string.HanakoRuleNewInfo)));
+        items.add(UItem.asShadow(LocaleController.getString(rule != null ? R.string.HanakoRuleForInfo : R.string.HanakoRuleNewInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoRuleKeep)));
         for (int i = 0; i < BITS.length; i++) {
             items.add(UItem.asCheck(ID_BIT + i, LocaleController.getString(BIT_NAMES[i])).setChecked((keep & BITS[i]) != 0));
         }
         items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoRuleKeepInfo)));
-        if (exists) {
-            UItem remove = UItem.asButton(ID_REMOVE, R.drawable.msg_delete, LocaleController.getString(R.string.HanakoRuleRemove));
-            remove.red = true;
-            items.add(remove);
+        if (rule != null) {
+            items.add(UItem.asButton(ID_REMOVE, R.drawable.msg_delete, LocaleController.getString(R.string.HanakoRuleRemove)).red());
             items.add(UItem.asShadow(null));
         }
     }
@@ -135,7 +128,8 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
             MgDeletedRetention.setRule(currentAccount, chat, user, -1);
             finishFragment();
         } else if (item.id >= ID_BIT && item.id < ID_BIT + BITS.length) {
-            MgDeletedRetention.setRule(currentAccount, chat, user, keep() ^ BITS[item.id - ID_BIT]);
+            int keep = MgDeletedRetention.keepFor(currentAccount, chat, user);
+            MgDeletedRetention.setRule(currentAccount, chat, user, keep ^ BITS[item.id - ID_BIT]);
             refresh();
         }
     }
