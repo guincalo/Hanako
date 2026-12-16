@@ -1224,10 +1224,10 @@ public class MgMessageHistory {
             if (added == null) {
                 added = new ArrayList<>();
             }
+            // The upstream cursor advances past this whole window, so truncating
+            // it here drops the remaining retained rows. The cache is already
+            // bounded by MAX_PER_DIALOG.
             added.add(m);
-            if (added.size() >= 250) {
-                break;
-            }
         }
         if (added == null || added.isEmpty()) {
             return;
