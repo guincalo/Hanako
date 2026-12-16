@@ -728,7 +728,7 @@ public class MessageObject {
     }
 
     public TLRPC.MessagePeerReaction getRandomUnreadReaction() {
-        if (messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
+        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
             return null;
         }
         return messageOwner.reactions.recent_reactions.get(0);
@@ -741,7 +741,7 @@ public class MessageObject {
     }
 
     public void markReactionsAsRead() {
-        if (messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
+        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
             return;
         }
         long dialogId = getDialogId();

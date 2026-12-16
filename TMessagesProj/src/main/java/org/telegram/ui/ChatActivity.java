@@ -11277,6 +11277,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         return headerItem;
     }
 
+    // A queued update can arrive after a live deletion, or for the same message id in another chat.
+    private static boolean applyReactionUpdate(MessageObject message, long dialogId, TLRPC.TL_messageReactions reactions) {
+        if (message == null || message.mgDeletedGhost || message.getDialogId() != dialogId) return false;
+        MessageObject.updateReactions(message.messageOwner, reactions);
+        message.forceUpdate = true;
+        message.reactionsChanged = true;
+        return true;
+    }
+
     private void playReactionAnimation(Integer messageId) {
         if (fragmentView == null) {
             return;
@@ -17004,7 +17013,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                     updatePollVotesMentionButton(true);
                 }
-                if (messageObject != null && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && messageCell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
+                if (messageObject != null && !messageObject.mgDeletedGhost && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && messageCell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
                     reactionsMentionCount--;
                     getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
                     if (reactionsMentionCount <= 0) {
@@ -17038,7 +17047,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     maxVisibleId = Math.max(maxVisibleId, messageObject.getId());
                 }
                 hasTopicSeparator = cell.topicSeparator != null;
-                if (messageObject != null && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && cell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
+                if (messageObject != null && !messageObject.mgDeletedGhost && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && cell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
                     reactionsMentionCount--;
                     getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
                     if (reactionsMentionCount <= 0) {
@@ -24311,19 +24320,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             long did = (Long) args[0];
             doOnIdle(() -> {
                 int msgId = (Integer) args[1];
-                if (filteredMessagesDict != null) {
-                    MessageObject messageObject = filteredMessagesDict.get(msgId);
-                    if (messageObject != null) {
-                        MessageObject.updateReactions(messageObject.messageOwner, (TLRPC.TL_messageReactions) args[2]);
-                        messageObject.forceUpdate = true;
-                        messageObject.reactionsChanged = true;
-                    }
-                }
+                TLRPC.TL_messageReactions reactions = (TLRPC.TL_messageReactions) args[2];
                 MessageObject messageObject = messagesDict[did == dialog_id ? 0 : 1].get(msgId);
-                if (messageObject != null) {
-                    MessageObject.updateReactions(messageObject.messageOwner, (TLRPC.TL_messageReactions) args[2]);
-                    messageObject.forceUpdate = true;
-                    messageObject.reactionsChanged = true;
+                MessageObject filtered = filteredMessagesDict == null ? null : filteredMessagesDict.get(msgId);
+                if (filtered != messageObject) applyReactionUpdate(filtered, did, reactions);
+                if (applyReactionUpdate(messageObject, did, reactions)) {
                     updateMessageAnimated(messageObject, true);
                 }
             });
