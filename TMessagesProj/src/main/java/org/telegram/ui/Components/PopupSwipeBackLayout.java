@@ -39,7 +39,6 @@ public class PopupSwipeBackLayout extends FrameLayout {
     private float toProgress = -1;
     private GestureDetectorCompat detector;
     private boolean isProcessingSwipe;
-    private boolean isAnimationInProgress;
     private boolean isSwipeDisallowed;
     private Paint overlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint foregroundPaint = new Paint();
@@ -53,6 +52,11 @@ public class PopupSwipeBackLayout extends FrameLayout {
 
     private float overrideForegroundHeight;
     private ValueAnimator foregroundAnimator;
+    private ValueAnimator transitionAnimator;
+
+    private boolean isAnimationInProgress() {
+        return transitionAnimator != null || foregroundAnimator != null;
+    }
 
     private int currentForegroundIndex = -1;
     private AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
@@ -98,7 +102,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
 
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                if (isAnimationInProgress || isSwipeDisallowed)
+                if (isAnimationInProgress() || isSwipeDisallowed)
                     return false;
 
                 if (velocityX >= 600) {
@@ -289,7 +293,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
      */
     private boolean processTouchEvent(MotionEvent ev) {
         int act = ev.getAction() & MotionEvent.ACTION_MASK;
-        if (isAnimationInProgress)
+        if (isAnimationInProgress())
             return true;
 
         if (!detector.onTouchEvent(ev)) {
@@ -322,31 +326,35 @@ public class PopupSwipeBackLayout extends FrameLayout {
         int selectedAccount = UserConfig.selectedAccount;
         notificationsLocker.lock();
         val.addUpdateListener(animation -> {
+            if (transitionAnimator != animation) return;
             transitionProgress = (float) animation.getAnimatedValue();
             invalidateTransforms();
         });
         val.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationStart(Animator animation) {
-                isAnimationInProgress = true;
-                toProgress = f;
+                if (transitionAnimator == animation) {
+                    toProgress = f;
+                }
             }
 
             @Override
             public void onAnimationEnd(Animator animation) {
                 notificationsLocker.unlock();
+                if (transitionAnimator != animation) return;
+                transitionAnimator = null;
                 transitionProgress = f;
                 if (f <= 0) {
                     currentForegroundIndex = -1;
                 }
                 invalidateTransforms();
-                isAnimationInProgress = false;
 
                 if (onForegroundOpen != null && Math.abs(f - 1f) < .01f) {
                     onForegroundOpen.run();
                 }
             }
         });
+        transitionAnimator = val;
         val.start();
     }
 
@@ -367,7 +375,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
      * Opens up foreground
      */
     public void openForeground(int viewIndex) {
-        if (isAnimationInProgress) {
+        if (isAnimationInProgress()) {
             return;
         }
         currentForegroundIndex = viewIndex;
@@ -380,17 +388,25 @@ public class PopupSwipeBackLayout extends FrameLayout {
     }
 
     public void closeForeground(boolean animated) {
-        if (isAnimationInProgress) {
+        if (animated) {
+            if (!isAnimationInProgress()) {
+                animateToState(0, 0);
+            }
             return;
         }
-        if (!animated) {
-            currentForegroundIndex = -1;
-            transitionProgress = 0;
-            invalidateTransforms();
-            return;
-        } else {
-            animateToState(0, 0);
+
+        // Reopening a reused popup must not retain its previous nested page.
+        if (transitionAnimator != null) {
+            final ValueAnimator previous = transitionAnimator;
+            transitionAnimator = null;
+            previous.cancel();
         }
+        cancelForegroundResize();
+        currentForegroundIndex = -1;
+        transitionProgress = toProgress = 0;
+        overrideForegroundHeight = 0;
+        clearFlags();
+        invalidateTransforms();
     }
 
     public boolean stickToRight;
@@ -521,6 +537,14 @@ public class PopupSwipeBackLayout extends FrameLayout {
         }
     }
 
+    private void cancelForegroundResize() {
+        if (foregroundAnimator != null) {
+            final ValueAnimator previous = foregroundAnimator;
+            foregroundAnimator = null;
+            previous.cancel();
+        }
+    }
+
     public void setNewForegroundHeight(int index, int height, boolean animated) {
         overrideHeightIndex.put(index, height);
         if (index != currentForegroundIndex) {
@@ -529,10 +553,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
         if (currentForegroundIndex < 0 || currentForegroundIndex >= getChildCount()) {
             return;
         }
-        if (foregroundAnimator != null) {
-            foregroundAnimator.cancel();
-            foregroundAnimator = null;
-        }
+        cancelForegroundResize();
         if (animated) {
             View fg = getChildAt(currentForegroundIndex);
             float fromH = overrideForegroundHeight != 0 ? overrideForegroundHeight : fg.getMeasuredHeight();
@@ -541,19 +562,20 @@ public class PopupSwipeBackLayout extends FrameLayout {
             ValueAnimator animator = ValueAnimator.ofFloat(fromH, toH).setDuration(240);
             animator.setInterpolator(Easings.easeInOutQuad);
             animator.addUpdateListener(animation -> {
+                if (foregroundAnimator != animation) return;
                 overrideForegroundHeight = (float) animation.getAnimatedValue();
                 invalidateTransforms();
             });
-            isAnimationInProgress = true;
             animator.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
-                    isAnimationInProgress = false;
-                    foregroundAnimator = null;
+                    if (foregroundAnimator == animation) {
+                        foregroundAnimator = null;
+                    }
                 }
             });
-            animator.start();
             foregroundAnimator = animator;
+            animator.start();
         } else {
             overrideForegroundHeight = height;
             invalidateTransforms();
