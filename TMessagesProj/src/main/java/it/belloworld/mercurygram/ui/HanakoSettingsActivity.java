@@ -714,9 +714,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
     }
 
     private void refresh() {
-        if (listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
-        }
+        if (isPaused() || listView == null || listView.adapter == null) return;
+        // Rebuilt search rows have new identities. Diffing them animates old and new copies together.
+        listView.adapter.update(false);
     }
 
     private static String onOff(boolean v) {
