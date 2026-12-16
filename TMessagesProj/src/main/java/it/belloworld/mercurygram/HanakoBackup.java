@@ -673,15 +673,20 @@ public final class HanakoBackup {
     public static void showPendingResult(BaseFragment fragment) {
         if (fragment == null || fragment.getParentActivity() == null) return;
         JSONObject r;
+        File f;
         try {
-            File f = new File(ApplicationLoader.applicationContext.getFilesDir(), RESULT_FILE);
+            f = new File(ApplicationLoader.applicationContext.getFilesDir(), RESULT_FILE);
             if (!f.isFile()) return;
             byte[] data;
             try (InputStream in = new FileInputStream(f)) {
                 data = readStream(in, 64 * 1024);
             }
-            f.delete();
-            r = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            try {
+                r = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            } catch (org.json.JSONException e) {
+                f.delete(); // A malformed receipt cannot be displayed later.
+                throw e;
+            }
         } catch (Throwable t) {
             FileLog.e(t);
             return;
@@ -717,7 +722,10 @@ public final class HanakoBackup {
                 fragment.showDialog(details.create());
             });
         }
-        fragment.showDialog(b.create());
+        // The fragment can refuse a dialog during a transition.
+        if (fragment.showDialog(b.create()) != null) {
+            f.delete();
+        }
     }
 
     // =====================================================================================
