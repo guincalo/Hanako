@@ -40,7 +40,7 @@ jobs:
           git submodule status --recursive | tee "$RUNNER_TEMP/submodule-pins"
           # Android does not compile these two upstream JavaScript conformance suites.
           awk '
-            /^-/ && (($1 == "-d53ebc8b1931d9f1541e43d59650776e4b766248" && $2 == "TMessagesProj/jni/twidget/nova/tests/test262") ||
+            /^-/ && (($1 == "-d53ebc8b1931d9f1541e43d59650776e4b766248" && $2 == "TMessagesProj/jni/twidget/nova-safe/tests/test262") ||
                      ($1 == "-5ef1e5723be95296f36afb0386676fed0205869c" && $2 == "TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262")) { next }
             /^[-+U]/ { print "Submodule not at its expected revision: " $0 > "/dev/stderr"; bad = 1 }
             END { exit bad }
@@ -81,7 +81,7 @@ jobs:
               rustc --version
             } | sha256sum | cut -d ' ' -f1
           )
-          echo "key=hanako-debug-arm64-v2-$key" >> "$GITHUB_OUTPUT"
+          echo "key=hanako-debug-arm64-v3-$key" >> "$GITHUB_OUTPUT"
           cat > "$RUNNER_TEMP/native-manifest.sh" <<'SH'
           set -euo pipefail
           cd TMessagesProj/jni
@@ -92,15 +92,15 @@ jobs:
           [[ -z "$(find "$lib" "$hdr" "$marker" ! -type f ! -type d -print -quit)" ]]
           [[ -z "$(find "$lib" -type f ! -name '*.a' -print -quit)" ]]
           [[ -z "$(find "$hdr" -type f ! \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \
-                  -o -name RUST_BUNDLE_COMMITS -o -name NOVA_COMMIT \) -print -quit)" ]]
+                  -o -name RUST_BUNDLE_COMMITS -o -path "$hdr/twidget_rust/COMMITS" \) -print -quit)" ]]
           [[ "$(wc -c < "$marker")" == 40 ]]
           grep -Exq '[0-9a-f]{40}' "$marker"
-          for a in avcodec avformat avutil crypto dav1d nova_embed_ffi openh264 opus \
-                   sqlite ssl swresample swscale tde2e tdutils tgrust vpx; do
+          for a in avcodec avformat avutil crypto dav1d openh264 opus sqlite ssl \
+                   swresample swscale tde2e tdutils tgrust twidget_rust vpx; do
             test -s "$lib/lib$a.a"
           done
-          for h in nova/nova_engine.h sqlite/sqlite3.h tinyasr/tinyasr.h \
-                   wallet-engine/wallet_engine.hpp RUST_BUNDLE_COMMITS nova/NOVA_COMMIT; do
+          for h in sqlite/sqlite3.h tinyasr/tinyasr.h twidget_rust/twidget_rust.h \
+                   wallet-engine/wallet_engine.hpp RUST_BUNDLE_COMMITS twidget_rust/COMMITS; do
             test -s "$hdr/$h"
           done
           find "$lib" "$hdr" "$marker" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --
