@@ -490,7 +490,7 @@
     <string name="HanakoPitchBlack">Pitch black (OLED)</string>
     <string name="HanakoPitchBlackInfo">True black backgrounds while a dark theme is on (Rin, Night, Monet and others), so OLED pixels stay off. Light themes are not changed.</string>
     <string name="HanakoPitchBlackWallpaper">Black chat background</string>
-    <string name="HanakoSettingsTitle">Hanako</string>
+    <string name="HanakoSettingsTitle">Hanako Settings</string>
     <string name="HanakoDeletedHistory">Deleted &amp; edited messages</string>
     <string name="HanakoDeletedTimePrefix">Deleted</string>
     <string name="HanakoOpenOfflineArchive">Read offline</string>

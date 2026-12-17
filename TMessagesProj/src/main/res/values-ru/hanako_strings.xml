@@ -491,7 +491,7 @@
     <string name="HanakoPitchBlack">Чёрная тема (OLED)</string>
     <string name="HanakoPitchBlackInfo">Настоящий чёрный фон, пока включена тёмная тема (Rin, Night, Monet и другие): пиксели OLED не светятся. Светлые темы не меняются.</string>
     <string name="HanakoPitchBlackWallpaper">Чёрный фон чатов</string>
-    <string name="HanakoSettingsTitle">Hanako</string>
+    <string name="HanakoSettingsTitle">Настройки Hanako</string>
     <string name="HanakoDeletedHistory">Удалённые и изменённые сообщения</string>
     <string name="HanakoDeletedTimePrefix">Удалено</string>
     <string name="HanakoOpenOfflineArchive">Читать офлайн</string>
