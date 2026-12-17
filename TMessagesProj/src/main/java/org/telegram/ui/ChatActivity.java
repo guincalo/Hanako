@@ -4325,7 +4325,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else if (id == hanako_send_read) {
                     it.belloworld.mercurygram.PlusGhostQuick.sendReadReceipt(ChatActivity.this);
                 } else if (id == hanako_ghost_exc) {
-                    it.belloworld.mercurygram.PlusGhostExceptions.showDialog(ChatActivity.this, dialog_id, null);
+                    long exceptionDialogId = dialog_id;
+                    boolean readsWereHidden = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, exceptionDialogId);
+                    it.belloworld.mercurygram.PlusGhostExceptions.showDialog(ChatActivity.this, exceptionDialogId, () -> {
+                        if (dialog_id == exceptionDialogId && readsWereHidden != it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, exceptionDialogId)) {
+                            updateReactionsMentionButton(true);
+                        }
+                    });
                 } else if (id == hanako_keep_rule) {
                     View anchor = headerItem != null ? headerItem : actionBar;
                     it.belloworld.mercurygram.ui.HanakoKeepDeletedActivity.showChatMenu(ChatActivity.this, anchor, currentAccount, dialog_id);
