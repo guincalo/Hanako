@@ -59,6 +59,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     private static final long[] SIZE_LIMITS = {1L << 20, 8L << 20, 32L << 20, 100L << 20, 500L << 20, 2000L << 20, 0};
 
     private final long dialogId;
+    private final long ownerUserId;
     private final HanakoChatExport.Options options = new HanakoChatExport.Options();
 
     /** "Last 7 days" etc. shown instead of a bare date while the preset is in effect. */
@@ -67,10 +68,16 @@ public class HanakoChatExportActivity extends UniversalFragment {
     private TextView progressText;
     private android.widget.ProgressBar progressBar;
 
-    public HanakoChatExportActivity(long dialogId) {
+    public HanakoChatExportActivity(int account, long dialogId) {
         super();
+        setCurrentAccount(account);
         this.dialogId = dialogId;
+        ownerUserId = getUserConfig().getClientUserId();
         options.dialogId = dialogId;
+    }
+
+    private boolean hasExportOwner() {
+        return ownerUserId != 0 && getUserConfig().getClientUserId() == ownerUserId;
     }
 
     public static boolean showChatMenu(long dialogId) {
@@ -275,6 +282,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     }
 
     private void start() {
+        if (!hasExportOwner()) return;
         if (!options.html && !options.json) {
             toast(LocaleController.getString(R.string.HanakoChatExportNoFormat));
             return;
@@ -310,7 +318,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
-        if (requestCode != REQ_TREE || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+        if (!hasExportOwner() || requestCode != REQ_TREE || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
             return;
         }
         Uri tree = data.getData();

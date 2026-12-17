@@ -4328,9 +4328,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     View anchor = headerItem != null ? headerItem : actionBar;
                     it.belloworld.mercurygram.ui.HanakoKeepDeletedActivity.showChatMenu(ChatActivity.this, anchor, currentAccount, dialog_id);
                 } else if (id == hanako_deleted_media) {
-                    presentFragment(new it.belloworld.mercurygram.ui.PlusDeletedMediaActivity(dialog_id));
+                    it.belloworld.mercurygram.ui.PlusDeletedMediaActivity target = new it.belloworld.mercurygram.ui.PlusDeletedMediaActivity(dialog_id);
+                    target.setCurrentAccount(currentAccount);
+                    presentFragment(target);
                 } else if (id == hanako_export_chat) {
-                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(dialog_id));
+                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(currentAccount, dialog_id));
 //                    Bundle bundle = new Bundle();
 //                    bundle.putLong("chat_id", -dialog_id);
 //                    presentFragment(new TopicsFragment(bundle));
@@ -9162,7 +9164,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             if (hanakoOfflineArchive) {
                 if (it.belloworld.mercurygram.HanakoChatExport.canExport(dialog_id)) {
-                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(dialog_id));
+                    presentFragment(new it.belloworld.mercurygram.ui.HanakoChatExportActivity(currentAccount, dialog_id));
                 }
                 return;
             }

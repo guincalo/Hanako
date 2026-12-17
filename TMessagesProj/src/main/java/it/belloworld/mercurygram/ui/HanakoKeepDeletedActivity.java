@@ -283,9 +283,9 @@ public class HanakoKeepDeletedActivity extends UniversalFragment {
                     closeBefore(io, () -> MgDeletedRetention.setException(acc, did, MgDeletedRetention.KEEP_OFF)));
             io.addGap();
             io.add(R.drawable.msg_media, LocaleController.getString(R.string.PlusF20Title),
-                    closeBefore(io, () -> chat.presentFragment(new PlusDeletedMediaActivity(did))));
+                    closeBefore(io, () -> HanakoSettingsActivity.presentForAccount(chat, new PlusDeletedMediaActivity(did))));
             io.add(R.drawable.msg_customize, LocaleController.getString(R.string.HanakoRuleChatMenu),
-                    closeBefore(io, () -> chat.presentFragment(new HanakoKeepRuleActivity(did, 0))));
+                    closeBefore(io, () -> HanakoSettingsActivity.presentForAccount(chat, new HanakoKeepRuleActivity(did, 0))));
             io.add(R.drawable.msg_clear, LocaleController.getString(R.string.HanakoDeletedClearChat), true,
                     closeBefore(io, () -> confirmClearChat(chat, acc, did)));
             io.show();

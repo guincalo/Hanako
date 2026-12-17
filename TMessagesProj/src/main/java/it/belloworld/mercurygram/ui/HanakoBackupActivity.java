@@ -76,8 +76,9 @@ public class HanakoBackupActivity extends UniversalFragment {
     /** The new backup's password while the system file picker is open (wiped when it closes). */
     private char[] pendingPassword;
 
-    public HanakoBackupActivity() {
+    public HanakoBackupActivity(int account) {
         this(false);
+        setCurrentAccount(account);
     }
 
     /** @param restoreOnly opened from the login screen: only Restore makes sense there. */
@@ -165,20 +166,23 @@ public class HanakoBackupActivity extends UniversalFragment {
     }
 
     private void openChatPicker() {
+        final int account = currentAccount;
+        final long ownerUserId = getUserConfig().getClientUserId();
+        if (ownerUserId == 0) return;
+
         Bundle args = new Bundle();
         args.putBoolean("onlySelect", true);
         args.putBoolean("checkCanWrite", false);
         args.putBoolean("allowGlobalSearch", false);
         args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_DEFAULT);
         DialogsActivity picker = new DialogsActivity(args);
-        final int account = currentAccount;
+        picker.setCurrentAccount(account);
         picker.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
-            if (dids == null || dids.isEmpty()) {
+            if (dids == null || dids.isEmpty() || fragment.getCurrentAccount() != account
+                    || fragment.getUserConfig().getClientUserId() != ownerUserId) {
                 return false;
             }
-            final long did = dids.get(0).dialogId;
-            fragment.presentFragment(new HanakoChatExportActivity(did), true);
-            return true;
+            return fragment.presentFragment(new HanakoChatExportActivity(account, dids.get(0).dialogId), true);
         });
         presentFragment(picker);
     }

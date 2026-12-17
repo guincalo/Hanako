@@ -588,7 +588,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             return;
         }
         switch (item.id) {
-            case ID_BACKUP: presentFragment(new HanakoBackupActivity()); break;
+            case ID_BACKUP: presentFragment(new HanakoBackupActivity(currentAccount)); break;
             case ID_API: presentFragment(new HanakoApiActivity()); break;
             case ID_TELEMETRY: presentFragment(new HanakoTelemetryActivity()); break;
             case ID_FEEDBACK: HanakoTelemetryActivity.askFeedback(this, "hanako_settings", null); break;

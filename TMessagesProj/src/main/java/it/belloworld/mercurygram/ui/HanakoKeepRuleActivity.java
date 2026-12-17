@@ -66,7 +66,9 @@ public class HanakoKeepRuleActivity extends UniversalFragment {
         if (from < 0 || message.isOut() || from == org.telegram.messenger.UserConfig.getInstance(account).getClientUserId()) {
             from = 0;
         }
-        return new HanakoKeepRuleActivity(dialogId, from);
+        HanakoKeepRuleActivity target = new HanakoKeepRuleActivity(dialogId, from);
+        target.setCurrentAccount(account);
+        return target;
     }
 
     @Override
