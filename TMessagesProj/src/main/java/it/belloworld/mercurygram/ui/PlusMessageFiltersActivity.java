@@ -15,7 +15,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -45,6 +44,11 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
     private ArrayList<PlusMessageFilters.Filter> shownFilters = new ArrayList<>();
     private ArrayList<PlusMessageFilters.BannedUser> shownUsers = new ArrayList<>();
 
+    // Rules are shared, but contact names belong to the account that opened this screen.
+    public PlusMessageFiltersActivity(int account) {
+        setCurrentAccount(account);
+    }
+
     @Override
     protected CharSequence getTitle() {
         return LocaleController.getString(R.string.PlusF04Title);
@@ -73,25 +77,25 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
         shownUsers = PlusMessageFilters.getBanned();
         for (int i = 0; i < shownUsers.size(); i++) {
             PlusMessageFilters.BannedUser b = shownUsers.get(i);
-            items.add(UItem.asButton(ID_USER_BASE + i, peerName(b.userId), scopeName(b.dialogId)).setEnabled(on));
+            items.add(UItem.asButton(ID_USER_BASE + i, peerName(currentAccount, b.userId), scopeName(b.dialogId)).setEnabled(on));
         }
         items.add(UItem.asButton(ID_ADD_USER, R.drawable.msg_add, LocaleController.getString(R.string.PlusF04AddUser)).setEnabled(on));
         items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF04UsersInfo)));
     }
 
-    private static String peerName(long id) {
-        String name = DialogObject.getName(UserConfig.selectedAccount, id);
+    private static String peerName(int account, long id) {
+        String name = DialogObject.getName(account, id);
         return TextUtils.isEmpty(name) ? String.valueOf(id) : name;
     }
 
-    private static String scopeName(long dialogId) {
+    private String scopeName(long dialogId) {
         if (dialogId == 0) {
             return LocaleController.getString(R.string.PlusF04ScopeAll);
         }
-        return peerName(dialogId);
+        return peerName(currentAccount, dialogId);
     }
 
-    private static String describeFilter(PlusMessageFilters.Filter f) {
+    private String describeFilter(PlusMessageFilters.Filter f) {
         StringBuilder sb = new StringBuilder();
         if (!f.enabled) {
             sb.append(LocaleController.getString(R.string.PlusF04Off)).append(" · ");
@@ -168,7 +172,7 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
     }
 
     private void confirmRemoveUser(PlusMessageFilters.BannedUser b) {
-        confirm(LocaleController.formatString(R.string.PlusF04RemoveUserConfirm, peerName(b.userId)), () -> {
+        confirm(LocaleController.formatString(R.string.PlusF04RemoveUserConfirm, peerName(currentAccount, b.userId)), () -> {
             PlusMessageFilters.removeBanned(b.userId, b.dialogId);
             refreshList();
         });
@@ -294,7 +298,7 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
             TextView scopeView = new TextView(activity);
             scopeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
             scopeView.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
-            scopeView.setText(scopeName(filter.dialogId));
+            scopeView.setText(peerName(fragment.getCurrentAccount(), filter.dialogId));
             layout.addView(scopeView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 24, 0));
         }
 

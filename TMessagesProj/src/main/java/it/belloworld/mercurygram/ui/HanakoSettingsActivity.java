@@ -623,7 +623,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 break;
             case ID_OPEN_VANISHED: presentForAccount(this, new PlusDeletedDialogsActivity()); break;
             case ID_CLEAR_HISTORY: confirmClearSavedHistory(); break;
-            case ID_FILTERS: presentFragment(new PlusMessageFiltersActivity()); break;
+            case ID_FILTERS: presentFragment(new PlusMessageFiltersActivity(acc)); break;
             case ID_LAST_SEEN_ON:
                 HnkLastSeen.setEnabled(acc, !HnkLastSeen.isEnabled(acc));
                 refresh();

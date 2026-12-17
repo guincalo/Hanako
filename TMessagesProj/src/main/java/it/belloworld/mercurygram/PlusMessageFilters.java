@@ -634,7 +634,7 @@ public final class PlusMessageFilters {
                     PlusMessageFiltersActivity.showEditDialog(fragment, null, dialogId, onChanged);
                     return;
                 case 4:
-                    fragment.presentFragment(new PlusMessageFiltersActivity());
+                    fragment.presentFragment(new PlusMessageFiltersActivity(fragment.getCurrentAccount()));
                     return;
             }
             if (onChanged != null) {
