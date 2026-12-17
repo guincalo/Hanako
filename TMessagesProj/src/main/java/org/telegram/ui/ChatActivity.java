@@ -23998,9 +23998,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     builder.setMessage(LocaleController.getString(R.string.JoinByPeekChannelText));
                 }
                 builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
-                builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (dialogInterface, whichButton) -> {
-                    readUnavailableChatOffline();
-                });
+                if (chatMode == MODE_DEFAULT) {
+                    builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (dialogInterface, whichButton) -> {
+                        readUnavailableChatOffline();
+                    });
+                }
                 if (showDialog(closeChatDialog = builder.create()) == null) {
                     showCloseChatDialogLater = true;
                 }
