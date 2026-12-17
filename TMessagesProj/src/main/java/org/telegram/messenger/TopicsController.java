@@ -260,11 +260,6 @@ public class TopicsController extends BaseController {
         ArrayList<TLRPC.TL_forumTopic> topics = topicsByChatId.get(chatId);
         ArrayList<TLRPC.TL_forumTopic> topicsToReload = null;
         ArrayList<Long> deletedTopics = null;
-        if (!fromCache && newTopics != null) {
-            for (int i = 0; i < newTopics.size(); i++) {
-                it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, -chatId, newTopics.get(i));
-            }
-        }
         LongSparseArray<TLRPC.TL_forumTopic> topicsMap = topicsMapByChatId.get(chatId);
 
         if (topics == null) {
@@ -286,6 +281,10 @@ public class TopicsController extends BaseController {
                     }
                     deletedTopics.add((long) newTopic.id);
                     continue;
+                }
+                // A cached topic may be displayed before any network page. Short rows carry no proof.
+                if (!newTopic.isShort) {
+                    it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, -chatId, newTopic, fromCache);
                 }
                 if (!topicsMap.containsKey(newTopic.id)) {
                     if (messagesMap != null) {
@@ -709,6 +708,7 @@ public class TopicsController extends BaseController {
             if (mentionsUnread >= 0) {
                 topic.unread_mentions_count = mentionsUnread;
             }
+            it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, -chatId, topic, true);
             sortTopics(chatId);
         }
     }
@@ -1059,6 +1059,7 @@ public class TopicsController extends BaseController {
             TLRPC.TL_forumTopic topic = findTopic(-dialogId, topicId);
             if (topic != null) {
                 topic.unread_mentions_count = topicMentionsCount;
+                it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, dialogId, topic, true);
                 sortTopics(-dialogId, true);
             }
         });
@@ -1227,6 +1228,10 @@ public class TopicsController extends BaseController {
                             topic.unread_count = update.unreadCount;
                             topic.unread_mentions_count = update.unreadMentions;
                             topicsByTopMsgId.put(messageHash(topic.top_message, -update.dialogId), topic);
+                        }
+                        // A server mention-only recount has no new top id. Leave it unfiltered.
+                        if (!update.onlyCounters || update.unreadCount >= 0) {
+                            it.belloworld.mercurygram.PlusReadLedger.clampTopic(currentAccount, update.dialogId, topic, true);
                         }
                         if (update.totalMessagesCount > 0) {
                             topic.totalMessagesCount = update.totalMessagesCount;

@@ -327,11 +327,13 @@ public final class PlusReadLedger {
         if (local == 0) {
             return;
         }
-        if (d.read_inbox_max_id >= local) {
-            if (!fromCache) forget(account, d.id, 0);
+        if (!fromCache && d.read_inbox_max_id >= local) {
+            forget(account, d.id, 0);
             return;
         }
-        d.read_inbox_max_id = local;
+        // Cache rows can contain our own point next to an older server counter.
+        d.read_inbox_max_id = Math.max(d.read_inbox_max_id, local);
+        if (d.top_message <= 0) return;
         if (d.top_message <= local) {
             d.unread_count = 0;
             d.unread_mentions_count = 0;
@@ -373,20 +375,21 @@ public final class PlusReadLedger {
         return 0;
     }
 
-    /** Same as {@link #clamp} for a forum topic. dialogId is the forum's dialog id (negative). */
-    public static void clampTopic(int account, long dialogId, TLRPC.TL_forumTopic t) {
-        if (t == null) {
+    /** Cached topic rows and storage callbacks cannot acknowledge hidden reads. */
+    public static void clampTopic(int account, long dialogId, TLRPC.TL_forumTopic t, boolean fromCache) {
+        if (t == null || t.id <= 0) {
             return;
         }
         int local = get(account, dialogId, t.id);
         if (local == 0) {
             return;
         }
-        if (t.read_inbox_max_id >= local) {
+        if (!fromCache && t.read_inbox_max_id >= local) {
             forget(account, dialogId, t.id);
             return;
         }
-        t.read_inbox_max_id = local;
+        t.read_inbox_max_id = Math.max(t.read_inbox_max_id, local);
+        if (t.top_message <= 0) return;
         if (t.top_message <= local) {
             t.unread_count = 0;
             t.unread_mentions_count = 0;
