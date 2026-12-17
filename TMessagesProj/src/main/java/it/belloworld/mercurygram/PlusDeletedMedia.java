@@ -31,6 +31,7 @@ import org.telegram.tgnet.TLRPC;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -408,12 +409,18 @@ public final class PlusDeletedMedia {
         String type = !gallery ? Environment.DIRECTORY_DOWNLOADS
                 : item.category == CAT_PHOTO ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_MOVIES;
         File dir = new File(Environment.getExternalStoragePublicDirectory(type), "Telegram");
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (!dir.mkdirs() && !dir.isDirectory()) {
             return false;
         }
         File dest = uniqueFile(dir, item.displayName);
+        if (dest == null) {
+            return false;
+        }
         try (InputStream in = new FileInputStream(item.file); OutputStream out = new FileOutputStream(dest)) {
             copy(in, out);
+        } catch (Exception e) {
+            dest.delete();
+            throw e;
         }
         if (gallery) {
             AndroidUtilities.addMediaToGallery(dest);
@@ -421,13 +428,18 @@ public final class PlusDeletedMedia {
         return true;
     }
 
-    private static File uniqueFile(File dir, String name) {
-        File f = new File(dir, name);
+    /** Reserve a fresh file atomically. Never hand an occupied name back to the writer. */
+    private static File uniqueFile(File dir, String name) throws IOException {
         int dot = name.lastIndexOf('.');
-        for (int i = 1; f.exists() && i < 100; i++) {
-            f = new File(dir, dot > 0 ? name.substring(0, dot) + "(" + i + ")" + name.substring(dot) : name + "(" + i + ")");
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 0; i < 100; i++) {
+            File dest = new File(dir, i == 0 ? name : stem + "(" + i + ")" + ext);
+            if (dest.createNewFile()) {
+                return dest;
+            }
         }
-        return f;
+        return null;
     }
 
     private static void copy(InputStream in, OutputStream out) throws Exception {
