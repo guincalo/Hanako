@@ -25,6 +25,7 @@ public final class PlusReadLedger {
 
     private static final int MAX_KEYS = 500;
     private static boolean pruned;
+    private static volatile long commentRevision;
 
     private PlusReadLedger() {
     }
@@ -37,7 +38,10 @@ public final class PlusReadLedger {
         if (!PlusUtil.validAccount(account) || dialogId == 0) {
             return null;
         }
-        long uid = UserConfig.getInstance(account).getClientUserId();
+        return userKey(UserConfig.getInstance(account).getClientUserId(), dialogId, topicId);
+    }
+
+    private static String userKey(long uid, long dialogId, long topicId) {
         if (uid == 0) {
             return null;
         }
@@ -67,28 +71,53 @@ public final class PlusReadLedger {
                 || maxId <= 0 || maxId == Integer.MAX_VALUE || !PlusGhost.readsHidden(account, discussionId)) {
             return;
         }
-        String k = commentKey(account, broadcastId, -discussionId, postId);
-        if (k != null) recordReadPoint(k, maxId);
+        String k = commentKey(UserConfig.getInstance(account).getClientUserId(), broadcastId, -discussionId, postId);
+        if (k != null && recordReadPoint(k, maxId)) commentRevision++;
     }
 
-    /** Local presentation only. Do not write a synthetic read into a server message. */
-    public static int commentReadMax(int account, long broadcastId, long discussionChannelId, int postId, int serverMax) {
-        String k = commentKey(account, broadcastId, discussionChannelId, postId);
-        return k == null ? serverMax : Math.max(serverMax, prefs().getInt(k, 0));
+    /** One per chat cell, UI thread only. Cache local progress, never the server's moving marker. */
+    public static final class CommentMarker {
+        private long revision = -1, owner, channel, discussion;
+        private int post, local;
     }
 
-    private static String commentKey(int account, long broadcastId, long discussionChannelId, int postId) {
+    public static int commentReadMax(int account, long broadcastId, long discussionChannelId,
+                                     int postId, int serverMax, CommentMarker marker) {
+        if (!PlusUtil.validAccount(account)) return serverMax;
+        long uid = UserConfig.getInstance(account).getClientUserId();
+        long revision = commentRevision;
+        if (marker != null && marker.revision == revision && marker.owner == uid && marker.channel == broadcastId
+                && marker.discussion == discussionChannelId && marker.post == postId) {
+            return Math.max(serverMax, marker.local);
+        }
+        String k = commentKey(uid, broadcastId, discussionChannelId, postId);
+        if (k == null) return serverMax;
+        int local = prefs().getInt(k, 0);
+        if (marker != null) {
+            marker.revision = revision;
+            marker.owner = uid;
+            marker.channel = broadcastId;
+            marker.discussion = discussionChannelId;
+            marker.post = postId;
+            marker.local = local;
+        }
+        return Math.max(serverMax, local);
+    }
+
+    private static String commentKey(long uid, long broadcastId, long discussionChannelId, int postId) {
         if (broadcastId >= 0 || discussionChannelId <= 0 || postId <= 0) return null;
-        String scope = key(account, broadcastId, postId);
+        String scope = userKey(uid, broadcastId, postId);
         return scope == null ? null : scope + "_comments" + discussionChannelId;
     }
 
-    private static void recordReadPoint(String k, int maxId) {
+    private static boolean recordReadPoint(String k, int maxId) {
         SharedPreferences p = prefs();
-        if (maxId > p.getInt(k, 0)) {
+        boolean advanced = maxId > p.getInt(k, 0);
+        if (advanced) {
             p.edit().putInt(k, maxId).apply();
         }
         prune(p);
+        return advanced;
     }
 
     /**
@@ -123,6 +152,7 @@ public final class PlusReadLedger {
         }
         if (kept.size() > MAX_KEYS) trim(e, kept);
         e.apply();
+        commentRevision++; // pruning the shared ledger can evict a comment marker
     }
 
     private static void trim(SharedPreferences.Editor edit, ArrayList<Map.Entry<String, ?>> entries) {

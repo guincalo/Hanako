@@ -268,6 +268,7 @@ import java.util.Locale;
 import java.util.Stack;
 import java.util.concurrent.atomic.AtomicReference;
 
+import it.belloworld.mercurygram.PlusReadLedger;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
@@ -1543,6 +1544,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     boolean drawCommentNumber;
     int commentArrowX;
     int commentUnreadX;
+    private PlusReadLedger.CommentMarker commentMarker;
     boolean commentDrawUnread;
     private int commentWidth;
     int commentX;
@@ -21141,14 +21143,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         arrow.setColorFilter(null);
         arrow.setAlpha(255);
         cx += size - dp(COMPACT_COMMENT_ARROW_INSET);
-        MessageObject commentPost = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
-                ? currentMessagesGroup.messages.get(0) : currentMessageObject;
-        if (commentPost.hasUnreadComments()) {
+        if (hasUnreadComments()) {
             Theme.chat_docBackPaint.setColor(getThemedColor(Theme.key_chat_inInstant));
             canvas.drawCircle(cx + dp(8), y + size / 2f, dp(2.5f), Theme.chat_docBackPaint);
         }
         compactHeaderTextPaint.setColor(textColor);
         canvas.restore();
+    }
+
+    private boolean hasUnreadComments() {
+        MessageObject post = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
+                ? currentMessagesGroup.messages.get(0) : currentMessageObject;
+        if (commentMarker == null) commentMarker = new PlusReadLedger.CommentMarker();
+        return post.hasUnreadComments(commentMarker);
     }
 
     public void drawCommentLayout(Canvas canvas, float alpha) {
@@ -21356,9 +21363,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     if (drawCommentNumber) {
                         commentUnreadX += commentNumberWidth + dp(4);
                     }
-                    MessageObject commentPost = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
-                            ? currentMessagesGroup.messages.get(0) : currentMessageObject;
-                    if (commentDrawUnread = commentPost.hasUnreadComments()) {
+                    if (commentDrawUnread = hasUnreadComments()) {
                         int color = getThemedColor(Theme.key_chat_inInstant);
                         Theme.chat_docBackPaint.setColor(color);
                         int unreadX;

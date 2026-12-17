@@ -130,6 +130,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import it.belloworld.mercurygram.PlusReadLedger;
 import me.vkryl.core.BitwiseUtils;
 
 public class MessageObject {
@@ -11990,15 +11991,19 @@ public class MessageObject {
     }
 
     public int getCommentsReadMaxId() {
+        return getCommentsReadMaxId(null);
+    }
+
+    private int getCommentsReadMaxId(PlusReadLedger.CommentMarker marker) {
         TLRPC.MessageReplies replies = messageOwner.replies;
         if (replies == null) return 0;
         if (!replies.comments || replies.read_max_id >= replies.max_id) return replies.read_max_id;
-        return it.belloworld.mercurygram.PlusReadLedger.commentReadMax(currentAccount, getDialogId(), replies.channel_id, getId(), replies.read_max_id);
+        return PlusReadLedger.commentReadMax(currentAccount, getDialogId(), replies.channel_id, getId(), replies.read_max_id, marker);
     }
 
-    public boolean hasUnreadComments() {
+    public boolean hasUnreadComments(PlusReadLedger.CommentMarker marker) {
         if (!hasReplies()) return false;
-        int readMax = getCommentsReadMaxId();
+        int readMax = getCommentsReadMaxId(marker);
         return readMax != 0 && readMax < messageOwner.replies.max_id;
     }
 
