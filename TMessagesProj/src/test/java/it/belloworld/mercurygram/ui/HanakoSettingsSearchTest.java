@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 public class HanakoSettingsSearchTest {
@@ -47,6 +48,25 @@ public class HanakoSettingsSearchTest {
         assertTrue(ru.matches(HanakoSettingsSearch.tokens("ads")));
         assertTrue(row("Hide sponsored ads").matches(HanakoSettingsSearch.tokens("реклама")));
         assertFalse(row("Hide Premium offers").matches(HanakoSettingsSearch.tokens("ads")));
+    }
+
+    @Test public void usesClassicTextFilterWithHelpButNotShortSuffixes() {
+        HanakoSettingsSearch.Row extra = new HanakoSettingsSearch.Row(4, 611, "Appearance",
+                "Hide sponsored ads", "Videos in channels", null, s -> s);
+        assertTrue(extra.matches(HanakoSettingsSearch.tokens("ideos onsor")));
+        assertFalse(extra.matches(HanakoSettingsSearch.tokens("videos battery")));
+        assertFalse(row("Downloads and reads").matches(HanakoSettingsSearch.tokens("ads")));
+    }
+
+    @Test public void promotesTheTitleWithItsGroupWithoutReorderingTheMenu() {
+        HanakoSettingsSearch.Row appearance = row("Apply theme");
+        HanakoSettingsSearch.Row other = row("App shortcuts");
+        HanakoSettingsSearch.Row exact = new HanakoSettingsSearch.Row(0, 114, "Connection", "App", null, s -> s);
+        HanakoSettingsSearch.Row sibling = new HanakoSettingsSearch.Row(0, 115, "Connection", "Other apps", null, s -> s);
+        var menu = Arrays.asList(appearance, other, sibling, exact);
+        assertEquals(Arrays.asList(exact, sibling, appearance, other),
+                HanakoSettingsSearch.results(menu, HanakoSettingsSearch.tokens("app")));
+        assertEquals(Arrays.asList(appearance, other, sibling, exact), menu);
     }
 
     @Test public void hiddenResultResolvesToNearestVisibleControlWithoutInvokingIt() {

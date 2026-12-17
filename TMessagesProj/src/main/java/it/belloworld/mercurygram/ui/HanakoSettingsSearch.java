@@ -1,5 +1,10 @@
 package it.belloworld.mercurygram.ui;
 
+import org.telegram.ui.ForkSettingsSearch;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.IntPredicate;
 import java.util.function.UnaryOperator;
@@ -15,7 +20,34 @@ final class HanakoSettingsSearch {
 
     static String[] tokens(String query) {
         String cleaned = normalize(query);
-        return cleaned.isEmpty() ? new String[0] : cleaned.split(" ");
+        if (cleaned.isEmpty()) return new String[0];
+        String[] parts = cleaned.split(" ");
+        // Short fragments stay word prefixes: "ads" should not find "reads" or "downloads".
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].length() <= 3) parts[i] = " " + parts[i];
+        }
+        return parts;
+    }
+
+    static List<Row> results(List<Row> rows, String[] terms) {
+        ArrayList<Row> hits = new ArrayList<>();
+        StringBuilder query = new StringBuilder();
+        for (String term : terms) query.append(term.trim()).append(' ');
+        String prefix = query.toString();
+        Row first = null;
+        for (Row row : rows) {
+            if (!row.matches(terms)) continue;
+            hits.add(row);
+            String title = normalize(row.title) + " ";
+            if (title.equals(prefix) || (first == null && title.startsWith(prefix))) first = row;
+        }
+        // "App" should surface App API ID before "Appearance" or "apply" in help.
+        // Move its section with it so the same header never appears twice.
+        if (first != null && first != hits.get(0)) {
+            Row top = first;
+            hits.sort(Comparator.comparingInt(row -> row == top ? 0 : row.path.equals(top.path) ? 1 : 2));
+        }
+        return hits;
     }
 
     // Common alternate words, not a second list of settings. A new row needs none.
@@ -36,9 +68,13 @@ final class HanakoSettingsSearch {
         final int page, id;
         final String path, title;
         private final Row parent;
-        private final String words;
+        private final ForkSettingsSearch search;
 
         Row(int page, int id, String path, String title, Row parent, UnaryOperator<String> transliterate) {
+            this(page, id, path, title, "", parent, transliterate);
+        }
+
+        Row(int page, int id, String path, String title, String detail, Row parent, UnaryOperator<String> transliterate) {
             this.page = page;
             this.id = id;
             this.path = path;
@@ -46,8 +82,6 @@ final class HanakoSettingsSearch {
             this.parent = parent;
             String text = normalize(title + " " + path);
             StringBuilder keys = new StringBuilder(" ").append(text);
-            String latin = transliterate.apply(text);
-            if (latin != null && !text.equals(latin)) keys.append(' ').append(normalize(latin));
             for (String[] family : SYNONYMS) {
                 for (String term : family) {
                     if (keys.indexOf(" " + term) >= 0) {
@@ -56,15 +90,12 @@ final class HanakoSettingsSearch {
                     }
                 }
             }
-            words = keys.toString();
+            // Search static help, never the value of a private setting.
+            search = new ForkSettingsSearch(keys, normalize(detail), null, transliterate);
         }
 
         boolean matches(String[] tokens) {
-            for (String token : tokens) {
-                // Word prefixes: "ads" should not find "reads" or "downloads".
-                if (!words.contains(" " + token)) return false;
-            }
-            return tokens.length > 0;
+            return tokens.length > 0 && search.matches(tokens);
         }
 
         Row visible(IntPredicate present) {

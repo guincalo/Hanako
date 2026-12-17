@@ -554,20 +554,8 @@ public class ForkSettingsActivity extends BaseFragment {
     }
 
     private static boolean matches(UItem item, String[] tokens) {
-        final StringBuilder sb = new StringBuilder();
-        if (item.text != null) sb.append(item.text).append(' ');
-        if (item.subtext != null) sb.append(item.subtext).append(' ');
-        if (item.textValue != null) sb.append(item.textValue);
-
-        final String haystack = sb.toString().toLowerCase();
-        final String translit = LocaleController.getInstance().getTranslitString(haystack);
-        for (String token : tokens) {
-            if (token.isEmpty()) continue;
-            if (haystack.contains(token)) continue;
-            if (translit != null && translit.contains(token)) continue;
-            return false;
-        }
-        return true;
+        return new ForkSettingsSearch(item.text, item.subtext, item.textValue,
+                LocaleController.getInstance()::getTranslitString).matches(tokens);
     }
 
     private void fillSettings(ArrayList<UItem> items) {

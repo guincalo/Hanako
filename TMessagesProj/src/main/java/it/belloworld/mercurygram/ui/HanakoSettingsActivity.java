@@ -213,8 +213,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             fillPage(new Rows(PAGE_HUB, null, searchRows));
         }
         String group = null;
-        for (Row row : searchRows) {
-            if (!row.matches(terms)) continue;
+        for (Row row : HanakoSettingsSearch.results(searchRows, terms)) {
             if (!row.path.equals(group)) {
                 if (group != null) items.add(UItem.asShadow(null));
                 items.add(UItem.asHeader(group = row.path));
@@ -324,11 +323,15 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
 
         Row row(int id, String label, Cell cell) {
+            return row(id, label, "", cell);
+        }
+
+        Row row(int id, String label, String detail, Cell cell) {
             if (items != null) {
                 items.add(cell.create(id, label));
                 return null;
             }
-            Row row = new Row(page, id, path, label, parent, LocaleController.getInstance()::getTranslitString);
+            Row row = new Row(page, id, path, label, detail, parent, LocaleController.getInstance()::getTranslitString);
             index.add(row);
             return row;
         }
@@ -338,8 +341,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
 
         Row check(int id, int label, int detail, BooleanSupplier value) {
-            return row(id, LocaleController.getString(label), (key, name) -> UItem.asButtonCheck(key, name,
-                    LocaleController.getString(detail)).setChecked(value.getAsBoolean()).setMultiline(true));
+            String help = LocaleController.getString(detail);
+            return row(id, LocaleController.getString(label), help, (key, name) ->
+                    UItem.asButtonCheck(key, name, help).setChecked(value.getAsBoolean()).setMultiline(true));
         }
 
         void sharedCheck(int id, int label, BooleanSupplier value) {
