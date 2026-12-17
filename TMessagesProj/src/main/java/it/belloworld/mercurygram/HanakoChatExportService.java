@@ -24,6 +24,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
 
 import java.util.ArrayList;
 
@@ -45,8 +46,9 @@ public class HanakoChatExportService extends Service {
     private static final String ACTION_CANCEL = "moe.hanako.chatexport.CANCEL";
     private static final long WAKELOCK_MS = 6L * 60 * 60 * 1000;
 
-    // written by the export's worker thread (onProgress / onFinished), read on the UI thread
+    // The export posts onProgress and onFinished to the UI thread.
     private static volatile HanakoChatExport running;
+    private static long runningOwnerUserId;
     private static volatile HanakoChatExport.Progress lastProgress;
     private static String chatTitle;
     /** The title is never shown for a hidden account or a locked chat (see notifTitle). */
@@ -58,8 +60,10 @@ public class HanakoChatExportService extends Service {
     private PowerManager.WakeLock wakeLock;
 
     /** In-app progress UI. Always called on the UI thread. */
-    public static void addListener(HanakoChatExport.Listener l) {
-        if (l != null && !listeners.contains(l)) listeners.add(l);
+    public static boolean addListener(HanakoChatExport job, HanakoChatExport.Listener l) {
+        if (job == null || job != running) return false;
+        if (!listeners.contains(l)) listeners.add(l);
+        return true;
     }
 
     public static void removeListener(HanakoChatExport.Listener l) {
@@ -70,8 +74,10 @@ public class HanakoChatExportService extends Service {
         return running != null;
     }
 
-    public static long runningDialogId() {
-        return running != null ? running.getDialogId() : 0;
+    public static HanakoChatExport runningExport(int account, long ownerUserId, long dialogId) {
+        HanakoChatExport job = running;
+        return job != null && job.getAccount() == account && runningOwnerUserId == ownerUserId
+                && job.getDialogId() == dialogId ? job : null;
     }
 
     public static HanakoChatExport.Progress lastProgress() {
@@ -85,6 +91,9 @@ public class HanakoChatExportService extends Service {
     /** Starts an export; false when one is already running. UI thread. */
     public static boolean start(int account, HanakoChatExport.Options options, Uri tree, String title) {
         if (running != null) return false;
+        long ownerUserId = UserConfig.getInstance(account).getClientUserId();
+        if (ownerUserId == 0) return false;
+        runningOwnerUserId = ownerUserId;
         HanakoTelemetry.count(HanakoTelemetry.CHAT_EXPORT); // hanako: usage statistics (off by default)
         chatTitle = title;
         titlePrivate = HiddenAccountHelper.isAccountHidden(account);
@@ -102,7 +111,10 @@ public class HanakoChatExportService extends Service {
             @Override
             public void onFinished(boolean cancelled, Throwable error, HanakoChatExport.Progress p, Uri exportDir) {
                 running = null;
+                runningOwnerUserId = 0;
                 lastProgress = null;
+                ArrayList<HanakoChatExport.Listener> finished = new ArrayList<>(listeners);
+                listeners.clear();
                 try {
                     ctx.stopService(new Intent(ctx, HanakoChatExportService.class));
                 } catch (Throwable t) {
@@ -110,7 +122,7 @@ public class HanakoChatExportService extends Service {
                 }
                 NotificationManagerCompat.from(ctx).cancel(NOTIFICATION_ID);
                 if (!cancelled) postDone(ctx, error, p, exportDir);
-                for (HanakoChatExport.Listener l : new ArrayList<>(listeners)) l.onFinished(cancelled, error, p, exportDir);
+                for (HanakoChatExport.Listener l : finished) l.onFinished(cancelled, error, p, exportDir);
             }
         });
         try {

@@ -84,6 +84,10 @@ public class HanakoChatExportActivity extends UniversalFragment {
         return HanakoChatExport.canExport(dialogId);
     }
 
+    private HanakoChatExport runningExport() {
+        return hasExportOwner() ? HanakoChatExportService.runningExport(currentAccount, ownerUserId, dialogId) : null;
+    }
+
     @Override
     protected CharSequence getTitle() {
         return LocaleController.getString(R.string.HanakoChatExportTitle);
@@ -296,7 +300,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
             return;
         }
         if (HanakoChatExportService.isRunning()) {
-            if (HanakoChatExportService.runningDialogId() == dialogId) {
+            if (runningExport() != null) {
                 showProgressDialog();
             } else {
                 toast(LocaleController.getString(R.string.HanakoChatExportBusy));
@@ -334,13 +338,13 @@ public class HanakoChatExportActivity extends UniversalFragment {
     private final HanakoChatExport.Listener listener = new HanakoChatExport.Listener() {
         @Override
         public void onProgress(HanakoChatExport.Progress p) {
-            updateProgressViews(p);
+            if (runningExport() != null) updateProgressViews(p);
         }
 
         @Override
         public void onFinished(boolean cancelled, Throwable error, HanakoChatExport.Progress p, Uri exportDir) {
             dismissProgressDialog();
-            if (getParentActivity() == null) {
+            if (!hasExportOwner() || getParentActivity() == null) {
                 return;
             }
             if (cancelled) {
@@ -409,14 +413,13 @@ public class HanakoChatExportActivity extends UniversalFragment {
             toast(LocaleController.getString(R.string.HanakoChatExportBusy));
             return;
         }
-        HanakoChatExportService.addListener(listener);
         showProgressDialog();
     }
 
     private void showProgressDialog() {
         Activity activity = getParentActivity();
-        if (activity == null || progressDialog != null) return;
-        HanakoChatExportService.addListener(listener);
+        HanakoChatExport job = runningExport();
+        if (activity == null || progressDialog != null || !HanakoChatExportService.addListener(job, listener)) return;
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         progressBar = new android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
@@ -445,7 +448,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
             b.setPositiveButton(LocaleController.getString(R.string.HanakoChatExportHide), (d, w) -> dismissProgressDialog());
         }
         b.setNegativeButton(LocaleController.getString(R.string.Cancel), (d, w) -> {
-            HanakoChatExportService.cancelRunning();
+            if (runningExport() == job) job.cancel();
             dismissProgressDialog();
         });
         progressDialog = b.create();
@@ -488,9 +491,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (HanakoChatExportService.isRunning() && HanakoChatExportService.runningDialogId() == dialogId) {
-            showProgressDialog();
-        }
+        showProgressDialog();
     }
 
     @Override
