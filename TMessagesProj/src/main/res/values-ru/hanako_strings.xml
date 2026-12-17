@@ -122,6 +122,7 @@
     <string name="HanakoEditHistoryOriginalSent">Оригинал · отправлено %1$s</string>
     <string name="HanakoEditHistoryEditN">Правка %1$d</string>
     <string name="HanakoEditHistoryCurrentEdited">Текущая · изменено %1$s</string>
+    <string name="HanakoMessageArchived">Сохранено в Hanako</string>
     <string name="HanakoEditHistoryRemove">Удалить эту версию</string>
     <string name="HanakoEditHistoryRemoveConfirm">Удалить эту сохранённую версию с устройства? Это нельзя отменить.</string>
     <string name="PlusGhostExcMenu">Исключения призрака</string>

@@ -99,6 +99,7 @@ public class MessageDetailsActivity extends BaseFragment {
     private int botRow;
     private int dateRow;
     private int editedRow;
+    private int archivedRow;
     private int forwardRow;
     private int fileNameRow;
     private int filePathRow;
@@ -189,6 +190,7 @@ public class MessageDetailsActivity extends BaseFragment {
     }
 
     public MessageDetailsActivity(MessageObject messageObject) {
+        setCurrentAccount(messageObject.currentAccount);
         this.messageObject = messageObject;
         if (messageObject.messageOwner.peer_id != null && messageObject.messageOwner.peer_id.channel_id != 0) {
             fromChat = getMessagesController().getChat(messageObject.messageOwner.peer_id.channel_id);
@@ -313,15 +315,13 @@ public class MessageDetailsActivity extends BaseFragment {
                 if (fromChat != null) {
                     Bundle args = new Bundle();
                     args.putLong("chat_id", fromChat.id);
-                    ProfileActivity fragment = new ProfileActivity(args);
-                    presentFragment(fragment);
+                    HanakoSettingsActivity.presentForAccount(this, new ProfileActivity(args));
                 }
             } else if (position == fromRow) {
                 if (fromUser != null) {
                     Bundle args = new Bundle();
                     args.putLong("user_id", fromUser.id);
-                    ProfileActivity fragment = new ProfileActivity(args);
-                    presentFragment(fragment);
+                    HanakoSettingsActivity.presentForAccount(this, new ProfileActivity(args));
                 }
             } else {
                 return false;
@@ -344,6 +344,13 @@ public class MessageDetailsActivity extends BaseFragment {
         }
     }
 
+    private static String formatTimestamp(long millis) {
+        Date date = new Date(millis);
+        LocaleController locale = LocaleController.getInstance();
+        return LocaleController.formatString(R.string.formatDateAtTime,
+                locale.getFormatterYear().format(date), locale.getFormatterDay().format(date));
+    }
+
     private void updateRows() {
         rowCount = 0;
         messageRow = TextUtils.isEmpty(messageObject.messageText) ? -1 : rowCount++;
@@ -355,7 +362,9 @@ public class MessageDetailsActivity extends BaseFragment {
         fromRow = fromUser != null || messageObject.messageOwner.post_author != null ? rowCount++ : -1;
         botRow = fromUser != null && fromUser.bot ? rowCount++ : -1;
         dateRow = messageObject.messageOwner.date != 0 ? rowCount++ : -1;
-        editedRow = messageObject.messageOwner.edit_date != 0 ? rowCount++ : -1;
+        editedRow = messageObject.messageOwner.edit_date > 0 ? rowCount++ : -1;
+        // The local capture time also covers vanished chats, not just individual deletions.
+        archivedRow = messageObject.mgDeletedGhost && messageObject.mgDeletedWhenMs > 0 ? rowCount++ : -1;
         forwardRow = messageObject.isForwarded() ? rowCount++ : -1;
         fileNameRow = TextUtils.isEmpty(fileName) ? -1 : rowCount++;
         filePathRow = TextUtils.isEmpty(filePath) ? -1 : rowCount++;
@@ -480,8 +489,7 @@ public class MessageDetailsActivity extends BaseFragment {
                     } else if (position == botRow) {
                         textCell.setTextAndValue("Bot", LocaleController.getString(R.string.CheckPhoneNumberYes), divider);
                     } else if (position == dateRow) {
-                        long date = (long) messageObject.messageOwner.date * 1000;
-                        String timeString = LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date)));
+                        String timeString = formatTimestamp(messageObject.messageOwner.date * 1000L);
                         if (messageObject.scheduled) {
                             if (messageObject.messageOwner.date == 0x7ffffffe) {
                                 textCell.setTextAndValue(LocaleController.getString(R.string.MessageScheduledUntilOnline), LocaleController.getString(R.string.CheckPhoneNumberYes), divider);
@@ -492,27 +500,28 @@ public class MessageDetailsActivity extends BaseFragment {
                             textCell.setTextAndValue(LocaleController.getString(R.string.Date), timeString, divider);
                         }
                     } else if (position == editedRow) {
-                        long date = (long) messageObject.messageOwner.edit_date * 1000;
                         String editedTxt = LocaleController.getString(R.string.EditedMessage);
                         editedTxt = editedTxt.substring(0, 1).toUpperCase() + editedTxt.substring(1).toLowerCase();
-                        textCell.setTextAndValue(editedTxt, LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))), divider);
+                        textCell.setTextAndValue(editedTxt, formatTimestamp(messageObject.messageOwner.edit_date * 1000L), divider);
+                    } else if (position == archivedRow) {
+                        textCell.setTextAndValue(LocaleController.getString(R.string.HanakoMessageArchived),
+                                formatTimestamp(messageObject.mgDeletedWhenMs), divider);
                     } else if (position == forwardRow) {
-                        long date = (long) messageObject.messageOwner.fwd_from.date * 1000;
                         StringBuilder builder = new StringBuilder();
                         builder.append(LocaleController.getString(R.string.From)).append(" ");
                         if (messageObject.messageOwner.fwd_from.from_id == null) {
                             builder.append(messageObject.messageOwner.fwd_from.from_name).append('\n');
                         } else {
                             if (messageObject.messageOwner.fwd_from.from_id.channel_id != 0) {
-                                TLRPC.Chat chat = getMessagesController().getChat(messageObject.messageOwner.fwd_from.from_id.channel_id);
-                                builder.append(chat.title);
-                                builder.append("\n");
-                                if (!TextUtils.isEmpty(chat.username)) {
-                                    builder.append("@");
-                                    builder.append(chat.username);
-                                    builder.append("\n");
+                                long channelId = messageObject.messageOwner.fwd_from.from_id.channel_id;
+                                TLRPC.Chat chat = getMessagesController().getChat(channelId);
+                                if (chat != null) {
+                                    builder.append(chat.title).append('\n');
+                                    if (!TextUtils.isEmpty(chat.username)) {
+                                        builder.append('@').append(chat.username).append('\n');
+                                    }
                                 }
-                                builder.append(chat.id);
+                                builder.append(channelId);
                             } else if (messageObject.messageOwner.fwd_from.from_id.user_id != 0) {
                                 TLRPC.User user = getMessagesController().getUser(messageObject.messageOwner.fwd_from.from_id.user_id);
                                 if (user != null) {
@@ -525,13 +534,13 @@ public class MessageDetailsActivity extends BaseFragment {
                                     }
                                     builder.append(user.id);
                                 } else {
-                                    builder.append("null user");
+                                    builder.append(messageObject.messageOwner.fwd_from.from_id.user_id);
                                 }
                             } else if (!TextUtils.isEmpty(messageObject.messageOwner.fwd_from.from_name)) {
                                 builder.append(messageObject.messageOwner.fwd_from.from_name);
                             }
                         }
-                        builder.append("\n").append(LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))));
+                        builder.append("\n").append(formatTimestamp(messageObject.messageOwner.fwd_from.date * 1000L));
                         textCell.setTextAndValue(LocaleController.getString(R.string.Forward), builder.toString(), divider);
                     } else if (position == fileNameRow) {
                         textCell.setTextAndValue(LocaleController.getString(R.string.Filename), fileName, divider);
