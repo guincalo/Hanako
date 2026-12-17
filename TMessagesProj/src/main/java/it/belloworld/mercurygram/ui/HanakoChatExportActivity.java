@@ -39,6 +39,7 @@ import java.util.Date;
 import it.belloworld.mercurygram.HanakoBackup;
 import it.belloworld.mercurygram.HanakoChatExport;
 import it.belloworld.mercurygram.HanakoChatExportService;
+import it.belloworld.mercurygram.PlusUtil;
 
 public class HanakoChatExportActivity extends UniversalFragment {
 
@@ -59,7 +60,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     private static final long[] SIZE_LIMITS = {1L << 20, 8L << 20, 32L << 20, 100L << 20, 500L << 20, 2000L << 20, 0};
 
     private final long dialogId;
-    private final long ownerUserId;
+    private final long ownerKey;
     private final HanakoChatExport.Options options = new HanakoChatExport.Options();
 
     /** "Last 7 days" etc. shown instead of a bare date while the preset is in effect. */
@@ -72,12 +73,12 @@ public class HanakoChatExportActivity extends UniversalFragment {
         super();
         setCurrentAccount(account);
         this.dialogId = dialogId;
-        ownerUserId = getUserConfig().getClientUserId();
+        ownerKey = PlusUtil.archiveOwner(account);
         options.dialogId = dialogId;
     }
 
     private boolean hasExportOwner() {
-        return ownerUserId != 0 && getUserConfig().getClientUserId() == ownerUserId;
+        return PlusUtil.ownsArchive(currentAccount, ownerKey);
     }
 
     public static boolean showChatMenu(long dialogId) {
@@ -85,7 +86,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     }
 
     private HanakoChatExport runningExport() {
-        return hasExportOwner() ? HanakoChatExportService.runningExport(currentAccount, ownerUserId, dialogId) : null;
+        return hasExportOwner() ? HanakoChatExportService.runningExport(currentAccount, ownerKey, dialogId) : null;
     }
 
     @Override
@@ -364,6 +365,7 @@ public class HanakoChatExportActivity extends UniversalFragment {
     };
 
     private void openFolder(Uri exportDir) {
+        if (!hasExportOwner()) return;
         Intent intent = HanakoChatExportService.openFolderIntent(exportDir);
         if (intent == null || getParentActivity() == null) return;
         try {
@@ -383,8 +385,12 @@ public class HanakoChatExportActivity extends UniversalFragment {
         b.setTitle(LocaleController.getString(R.string.HanakoChatExportTitle));
         b.setMessage(LocaleController.getString(R.string.HanakoChatExportStoppedAsk));
         b.setPositiveButton(LocaleController.getString(R.string.HanakoChatExportKeep), null);
-        b.setNegativeButton(LocaleController.getString(R.string.Delete), (d, w) ->
-                HanakoChatExportService.deleteExport(exportDir, () -> toast(LocaleController.getString(R.string.HanakoChatExportDeleted))));
+        b.setNegativeButton(LocaleController.getString(R.string.Delete), (d, w) -> {
+            if (!hasExportOwner()) return;
+            HanakoChatExportService.deleteExport(exportDir, () -> {
+                if (hasExportOwner()) toast(LocaleController.getString(R.string.HanakoChatExportDeleted));
+            });
+        });
         b.makeRed(android.content.DialogInterface.BUTTON_NEGATIVE);
         showDialog(b.create());
     }
@@ -409,7 +415,8 @@ public class HanakoChatExportActivity extends UniversalFragment {
     }
 
     private void runExport(Uri tree) {
-        if (!HanakoChatExportService.start(currentAccount, options, tree, chatName())) {
+        if (!hasExportOwner()) return;
+        if (!HanakoChatExportService.start(currentAccount, ownerKey, options, tree, chatName())) {
             toast(LocaleController.getString(R.string.HanakoChatExportBusy));
             return;
         }

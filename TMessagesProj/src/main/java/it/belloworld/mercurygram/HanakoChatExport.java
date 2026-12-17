@@ -115,6 +115,7 @@ public final class HanakoChatExport {
     private static final String FAILED = "(File unavailable, please try again later)";
 
     private final int account;
+    private final long ownerKey;
     private final Options options;
     private final Uri treeUri;
     private final Listener listener;
@@ -137,8 +138,9 @@ public final class HanakoChatExport {
     private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.US);
     private final SimpleDateFormat fullFormat = new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US);
 
-    public HanakoChatExport(int account, Options options, Uri treeUri, Listener listener) {
+    public HanakoChatExport(int account, long ownerKey, Options options, Uri treeUri, Listener listener) {
         this.account = account;
+        this.ownerKey = ownerKey;
         this.options = options;
         this.treeUri = treeUri;
         this.listener = listener;
@@ -155,7 +157,13 @@ public final class HanakoChatExport {
     }
 
     public boolean isCancelled() {
+        // A slot can be reused while a request or a retry is outstanding. Never resume that export.
+        if (!cancelled.get() && !PlusUtil.ownsArchive(account, ownerKey)) cancel();
         return cancelled.get();
+    }
+
+    long getOwnerKey() {
+        return ownerKey;
     }
 
     public long getDialogId() {
@@ -185,6 +193,7 @@ public final class HanakoChatExport {
     private void run() {
         Throwable error = null;
         try {
+            if (isCancelled()) throw new IOException("export cancelled");
             Context ctx = ApplicationLoader.applicationContext;
             resolver = ctx.getContentResolver();
             MessagesController mc = MessagesController.getInstance(account);
@@ -198,19 +207,20 @@ public final class HanakoChatExport {
             if (exportDir == null) {
                 throw new IOException("cannot create export folder");
             }
+            if (isCancelled()) throw new IOException("export cancelled");
             openWriters(mc);
             countTotal(peer);
             progress();
             exportHistory(peer);
         } catch (Throwable t) {
-            if (!cancelled.get()) {
+            if (!isCancelled()) {
                 error = t;
             }
         } finally {
             error = closeWriters(error);
         }
         final Throwable err = error;
-        final boolean wasCancelled = cancelled.get();
+        final boolean wasCancelled = isCancelled();
         if (err != null && !wasCancelled) FileLog.e(err);
         waitSeconds = 0;
         final Progress p = snapshot();
@@ -270,7 +280,7 @@ public final class HanakoChatExport {
                 cursor = res.messages.get(0).id + 1;
             }
         }
-        while (!cancelled.get()) {
+        while (!isCancelled()) {
             TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
             req.peer = peer;
             req.offset_id = cursor;
@@ -296,7 +306,7 @@ public final class HanakoChatExport {
             Collections.sort(page, (a, b) -> Integer.compare(a.id, b.id));
             boolean pastEnd = false;
             for (TLRPC.Message m : page) {
-                if (cancelled.get()) return;
+                if (isCancelled()) return;
                 if (options.toDate > 0 && m.date > options.toDate) {
                     pastEnd = true;
                     break;
@@ -320,7 +330,7 @@ public final class HanakoChatExport {
     private TLObject call(TLObject req, int dcId, int connectionType) throws Exception {
         int attempts = 0; // timed out sends, each one waited REQUEST_TIMEOUT_SEC
         int migrations = 0;
-        while (!cancelled.get()) {
+        while (!isCancelled()) {
             final CountDownLatch latch = new CountDownLatch(1);
             final TLObject[] response = new TLObject[1];
             final TLRPC.TL_error[] err = new TLRPC.TL_error[1];
@@ -351,16 +361,17 @@ public final class HanakoChatExport {
             }, null, null, flags, dcId, connectionType, true);
             boolean done = false;
             int waited = 0; // per attempt: every retry gets the full timeout again
-            while (!done && !cancelled.get()) {
+            while (!done && !isCancelled()) {
                 done = latch.await(1, TimeUnit.SECONDS);
                 if (!done && ++waited > REQUEST_TIMEOUT_SEC) break;
             }
             if (!done) {
                 ConnectionsManager.getInstance(account).cancelRequest(token, true);
-                if (cancelled.get()) return null;
+                if (isCancelled()) return null;
                 if (++attempts >= MAX_ATTEMPTS) throw new IOException("network timeout");
                 continue;
             }
+            if (isCancelled()) return null;
             if (err[0] == null) {
                 if (bytes[0] != null) {
                     return new Chunk(bytes[0]);
@@ -428,7 +439,7 @@ public final class HanakoChatExport {
     /** Telegram asked to slow down: wait, counting the seconds down in the progress UI. */
     private void floodWait(int seconds) throws InterruptedException {
         long end = System.currentTimeMillis() + seconds * 1000L + 500;
-        while (!cancelled.get() && System.currentTimeMillis() < end) {
+        while (!isCancelled() && System.currentTimeMillis() < end) {
             int left = (int) Math.max(1, (end - System.currentTimeMillis() + 999) / 1000);
             if (left != waitSeconds) {
                 waitSeconds = left;
@@ -442,7 +453,7 @@ public final class HanakoChatExport {
 
     private void sleep(long ms) throws InterruptedException {
         long end = System.currentTimeMillis() + ms;
-        while (!cancelled.get() && System.currentTimeMillis() < end) {
+        while (!isCancelled() && System.currentTimeMillis() < end) {
             Thread.sleep(Math.min(250, Math.max(1, end - System.currentTimeMillis())));
         }
     }
@@ -668,12 +679,12 @@ public final class HanakoChatExport {
         if (peer == null) return null;
         if (peer.user_id != 0) {
             TLRPC.User u = users.get(peer.user_id);
-            if (u == null) u = MessagesController.getInstance(account).getUser(peer.user_id);
+            if (u == null && !isCancelled()) u = MessagesController.getInstance(account).getUser(peer.user_id);
             return u != null ? UserObject.getUserName(u) : null;
         }
         long id = peer.channel_id != 0 ? peer.channel_id : peer.chat_id;
         TLRPC.Chat c = chats.get(id);
-        if (c == null) c = MessagesController.getInstance(account).getChat(id);
+        if (c == null && !isCancelled()) c = MessagesController.getInstance(account).getChat(id);
         return c != null ? c.title : null;
     }
 
@@ -681,7 +692,7 @@ public final class HanakoChatExport {
     private String[] peerNames(TLRPC.Peer peer, String fallback) {
         if (peer != null && peer.user_id != 0) {
             TLRPC.User u = users.get(peer.user_id);
-            if (u == null) u = MessagesController.getInstance(account).getUser(peer.user_id);
+            if (u == null && !isCancelled()) u = MessagesController.getInstance(account).getUser(peer.user_id);
             if (u != null) return new String[]{u.first_name != null ? u.first_name : "", u.last_name != null ? u.last_name : ""};
         }
         String n = peer != null ? peerName(peer) : null;
@@ -1317,7 +1328,7 @@ public final class HanakoChatExport {
                 // A provider can refuse cleanup. Keep the original write failure.
             }
         }
-        if (!cancelled.get()) failedCount++;
+        if (!isCancelled()) failedCount++;
         return FAILED;
     }
 
@@ -1352,6 +1363,7 @@ public final class HanakoChatExport {
      * Asking for the message again returns its media with a new reference.
      */
     private TLRPC.MessageMedia refetchMedia(int messageId) throws Exception {
+        if (isCancelled()) return null;
         MessagesController mc = MessagesController.getInstance(account);
         TLObject req;
         if (DialogObject.isChatDialog(options.dialogId) && ChatObject.isChannel(mc.getChat(-options.dialogId))) {
@@ -1376,7 +1388,7 @@ public final class HanakoChatExport {
     private String download(TLRPC.InputFileLocation location, int dcId, long size, String folder, String name, String mime,
                             FileReferenceSource refSource) throws Exception {
         lastWritten = null;
-        if (cancelled.get()) return FAILED;
+        if (isCancelled()) return FAILED;
         Uri dir = subdir(folder);
         Uri out = DocumentsContract.createDocument(resolver, dir, mime, name);
         if (out == null) return failedFile(null);
@@ -1385,7 +1397,7 @@ public final class HanakoChatExport {
             if (os == null) return failedFile(out);
             long offset = 0;
             boolean refreshed = false;
-            while (!cancelled.get()) {
+            while (!isCancelled()) {
                 TLRPC.TL_upload_getFile req = new TLRPC.TL_upload_getFile();
                 req.location = location;
                 req.offset = offset;

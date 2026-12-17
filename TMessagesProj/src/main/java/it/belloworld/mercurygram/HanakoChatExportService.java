@@ -24,7 +24,6 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
-import org.telegram.messenger.UserConfig;
 
 import java.util.ArrayList;
 
@@ -48,7 +47,6 @@ public class HanakoChatExportService extends Service {
 
     // The export posts onProgress and onFinished to the UI thread.
     private static volatile HanakoChatExport running;
-    private static long runningOwnerUserId;
     private static volatile HanakoChatExport.Progress lastProgress;
     private static String chatTitle;
     /** The title is never shown for a hidden account or a locked chat (see notifTitle). */
@@ -74,9 +72,9 @@ public class HanakoChatExportService extends Service {
         return running != null;
     }
 
-    public static HanakoChatExport runningExport(int account, long ownerUserId, long dialogId) {
+    public static HanakoChatExport runningExport(int account, long ownerKey, long dialogId) {
         HanakoChatExport job = running;
-        return job != null && job.getAccount() == account && runningOwnerUserId == ownerUserId
+        return job != null && job.getAccount() == account && job.getOwnerKey() == ownerKey
                 && job.getDialogId() == dialogId ? job : null;
     }
 
@@ -88,21 +86,19 @@ public class HanakoChatExportService extends Service {
         if (running != null) running.cancel();
     }
 
-    /** Starts an export; false when one is already running. UI thread. */
-    public static boolean start(int account, HanakoChatExport.Options options, Uri tree, String title) {
-        if (running != null) return false;
-        long ownerUserId = UserConfig.getInstance(account).getClientUserId();
-        if (ownerUserId == 0) return false;
-        runningOwnerUserId = ownerUserId;
+    /** Starts an export if the picker still belongs to this user and backend. UI thread. */
+    public static boolean start(int account, long ownerKey, HanakoChatExport.Options options, Uri tree, String title) {
+        if (running != null || !PlusUtil.ownsArchive(account, ownerKey)) return false;
         HanakoTelemetry.count(HanakoTelemetry.CHAT_EXPORT); // hanako: usage statistics (off by default)
         chatTitle = title;
         titlePrivate = HiddenAccountHelper.isAccountHidden(account);
         workerStarted = false;
         lastProgress = new HanakoChatExport.Progress();
         final Context ctx = ApplicationLoader.applicationContext;
-        running = new HanakoChatExport(account, options, tree, new HanakoChatExport.Listener() {
+        running = new HanakoChatExport(account, ownerKey, options, tree, new HanakoChatExport.Listener() {
             @Override
             public void onProgress(HanakoChatExport.Progress p) {
+                if (!PlusUtil.ownsArchive(account, ownerKey)) return;
                 lastProgress = p;
                 updateNotification(ctx, p);
                 for (HanakoChatExport.Listener l : new ArrayList<>(listeners)) l.onProgress(p);
@@ -111,7 +107,7 @@ public class HanakoChatExportService extends Service {
             @Override
             public void onFinished(boolean cancelled, Throwable error, HanakoChatExport.Progress p, Uri exportDir) {
                 running = null;
-                runningOwnerUserId = 0;
+                chatTitle = null;
                 lastProgress = null;
                 ArrayList<HanakoChatExport.Listener> finished = new ArrayList<>(listeners);
                 listeners.clear();
@@ -121,7 +117,7 @@ public class HanakoChatExportService extends Service {
                     FileLog.e(t);
                 }
                 NotificationManagerCompat.from(ctx).cancel(NOTIFICATION_ID);
-                if (!cancelled) postDone(ctx, error, p, exportDir);
+                if (!cancelled && PlusUtil.ownsArchive(account, ownerKey)) postDone(ctx, error, p, exportDir);
                 for (HanakoChatExport.Listener l : finished) l.onFinished(cancelled, error, p, exportDir);
             }
         });
@@ -250,7 +246,9 @@ public class HanakoChatExportService extends Service {
 
     /** "Exporting <chat>", or a generic title for hidden accounts and streamer mode. */
     private static String notifTitle() {
-        if (titlePrivate || SharedConfig.hideSensitiveData() || chatTitle == null) {
+        HanakoChatExport job = running;
+        if (titlePrivate || SharedConfig.hideSensitiveData() || chatTitle == null
+                || job == null || !PlusUtil.ownsArchive(job.getAccount(), job.getOwnerKey())) {
             return LocaleController.getString(R.string.HanakoChatExportNotifTitleGeneric);
         }
         return LocaleController.formatString(R.string.HanakoChatExportNotifTitle, chatTitle);

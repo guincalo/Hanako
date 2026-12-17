@@ -56,6 +56,7 @@ import java.util.Locale;
 import it.belloworld.mercurygram.HanakoAuthGate;
 import it.belloworld.mercurygram.HanakoApiConfig;
 import it.belloworld.mercurygram.HanakoBackup;
+import it.belloworld.mercurygram.PlusUtil;
 
 public class HanakoBackupActivity extends UniversalFragment {
 
@@ -167,8 +168,8 @@ public class HanakoBackupActivity extends UniversalFragment {
 
     private void openChatPicker() {
         final int account = currentAccount;
-        final long ownerUserId = getUserConfig().getClientUserId();
-        if (ownerUserId == 0) return;
+        final long ownerKey = PlusUtil.archiveOwner(account);
+        if (ownerKey == PlusUtil.NO_OWNER) return;
 
         Bundle args = new Bundle();
         args.putBoolean("onlySelect", true);
@@ -179,7 +180,7 @@ public class HanakoBackupActivity extends UniversalFragment {
         picker.setCurrentAccount(account);
         picker.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
             if (dids == null || dids.isEmpty() || fragment.getCurrentAccount() != account
-                    || fragment.getUserConfig().getClientUserId() != ownerUserId) {
+                    || !PlusUtil.ownsArchive(account, ownerKey)) {
                 return false;
             }
             return fragment.presentFragment(new HanakoChatExportActivity(account, dids.get(0).dialogId), true);
