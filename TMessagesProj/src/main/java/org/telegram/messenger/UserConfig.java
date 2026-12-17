@@ -511,6 +511,7 @@ public class UserConfig extends BaseController {
         lastMyLocationShareTime = 0;
         currentUser = null;
         clientUserId = 0;
+        it.belloworld.mercurygram.PlusGhostExceptions.clearSession(currentAccount);
         registeredForPush = false;
         contactsSavedCount = 0;
         lastSendMessageId = -210000;

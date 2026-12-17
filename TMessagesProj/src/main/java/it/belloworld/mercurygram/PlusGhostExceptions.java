@@ -21,7 +21,8 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * plus f01: per-chat ghost exceptions. Ghost mode stays on everywhere except the chats
@@ -35,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Idea and UI shape from NagramX (GPL-3.0):
  *   com/radolyn/ayugram/utils/AyuGhostPreferences.java (read/typing exclusion per chat)
  *   tw/nekomimi/nekogram/menu/ghostmode/GhostModeExclusionPopupWrapper.java (chat menu toggles)
- * Differences: per account, signed dialog ids (NagramX uses Math.abs(chatId) globally, which
+ * Differences: per signed-in owner and slot, signed dialog ids (NagramX uses Math.abs(chatId) globally, which
  * mixes a user and a group with the same numeric id), an optional "online while open"
  * flag, and a settings list.
  *
@@ -52,11 +53,11 @@ public final class PlusGhostExceptions {
 
     private static final String PREFS = "plus_ghost_exceptions";
 
-    /** account -> (dialogId -> flags); loaded lazily. */
-    @SuppressWarnings("unchecked")
-    private static final ConcurrentHashMap<Long, Integer>[] cache = new ConcurrentHashMap[UserConfig.MAX_ACCOUNT_COUNT];
-    /** Dialog whose "online while open" exception is in effect right now (0 = none). */
-    private static final long[] onlineChat = new long[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final int ALL_FLAGS = FLAG_READS | FLAG_TYPING | FLAG_ONLINE;
+    private static final AtomicIntegerArray sessions = new AtomicIntegerArray(UserConfig.MAX_ACCOUNT_COUNT);
+    private record OpenChat(long owner, long dialog, int session) {}
+    private static final AtomicReferenceArray<OpenChat> openChat = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final AtomicReferenceArray<OpenChat> onlineChat = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
 
     private PlusGhostExceptions() {
     }
@@ -65,134 +66,142 @@ public final class PlusGhostExceptions {
         return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static String prefix(int account) {
-        return account + "_";
+    /** Reuse the verified signed-in UID + backend encoding, not the current slot as identity. */
+    private static long owner(int account) {
+        return PlusUtil.archiveOwner(account);
     }
 
-    private static ConcurrentHashMap<Long, Integer> map(int account) {
-        ConcurrentHashMap<Long, Integer> m = cache[account];
-        if (m == null) {
-            synchronized (PlusGhostExceptions.class) {
-                m = cache[account];
-                if (m == null) {
-                    m = new ConcurrentHashMap<>();
-                    try {
-                        String p = prefix(account);
-                        for (Map.Entry<String, ?> e : prefs().getAll().entrySet()) {
-                            String k = e.getKey();
-                            if (k.startsWith(p) && e.getValue() instanceof Integer) {
-                                try {
-                                    long did = Long.parseLong(k.substring(p.length()));
-                                    int flags = (Integer) e.getValue();
-                                    if (did != 0 && flags != 0) {
-                                        m.put(did, flags);
-                                    }
-                                } catch (NumberFormatException ignore) {
-                                }
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                    cache[account] = m;
-                }
-            }
-        }
-        return m;
+    private static String prefix(int account, long owner) {
+        // Old slot-only keys have no verifiable owner. Do not copy or remove them.
+        return "u" + owner + "_" + account + "_";
     }
 
-    // ---- storage ----
+    private static boolean validFlags(int flags) {
+        return (flags & ~ALL_FLAGS) == 0;
+    }
 
-    public static int getFlags(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
+    private static int storedFlags(String key) {
+        try {
+            return prefs().getInt(key, 0);
+        } catch (ClassCastException ignored) {
             return 0;
         }
-        Integer f = map(account).get(dialogId);
-        return f != null ? f : 0;
+    }
+
+    private static boolean sameSession(int account, long owner, int session) {
+        return PlusUtil.ownsArchive(account, owner) && sessions.get(account) == session;
+    }
+
+    // SharedPreferences already keeps an in-process snapshot. A separate cache keyed
+    // by login slot can outlive that slot's user and must not grant an exception.
+    public static int getFlags(int account, long dialogId) {
+        long owner = owner(account);
+        if (owner == PlusUtil.NO_OWNER || dialogId == 0) return 0;
+        int session = sessions.get(account);
+        int flags = storedFlags(prefix(account, owner) + dialogId);
+        return flags != 0 && validFlags(flags) && sameSession(account, owner, session) ? flags : 0;
     }
 
     public static boolean has(int account, long dialogId, int flag) {
         return (getFlags(account, dialogId) & flag) != 0;
     }
 
-    public static void setFlags(int account, long dialogId, int flags) {
-        HanakoTelemetry.count(HanakoTelemetry.GHOST_EXCEPTION); // hanako: usage statistics (off by default)
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return;
+    private static boolean setFlags(int account, long owner, long dialogId, int flags, int session) {
+        if (dialogId == 0 || !validFlags(flags) || !sameSession(account, owner, session)) return false;
+        String key = prefix(account, owner) + dialogId;
+        int previous = storedFlags(key);
+        SharedPreferences.Editor edit = prefs().edit();
+        if (flags == 0) edit.remove(key);
+        else edit.putInt(key, flags);
+        if (!sameSession(account, owner, session)) return false;
+        edit.apply();
+        HanakoTelemetry.count(HanakoTelemetry.GHOST_EXCEPTION); // usage statistics are off by default
+
+        OpenChat chat = openChat.get(account);
+        if (((previous ^ flags) & FLAG_ONLINE) != 0 && chat != null && chat.dialog() == dialogId
+                && chat.owner() == owner && chat.session() == session) {
+            if ((flags & FLAG_ONLINE) != 0) allowOnline(account, chat);
+            else stopOnline(account, chat);
         }
-        boolean hadOnline = has(account, dialogId, FLAG_ONLINE);
-        if (flags == 0) {
-            map(account).remove(dialogId);
-            prefs().edit().remove(prefix(account) + dialogId).apply();
-        } else {
-            map(account).put(dialogId, flags);
-            prefs().edit().putInt(prefix(account) + dialogId, flags).apply();
-        }
-        boolean hasOnline = (flags & FLAG_ONLINE) != 0;
-        if (hadOnline != hasOnline && openChat[account] == dialogId) {
-            // the chat is open right now: apply the online change immediately
-            if (hasOnline) {
-                onChatResumed(account, dialogId);
-            } else {
-                stopOnline(account);
-            }
-        }
+        return sameSession(account, owner, session);
     }
 
-    /** Exception dialog ids of this account (unordered snapshot). */
+    /** Exception dialog ids of the currently signed-in owner in this slot. */
     public static ArrayList<Long> list(int account) {
         ArrayList<Long> out = new ArrayList<>();
-        if (PlusUtil.validAccount(account)) {
-            out.addAll(map(account).keySet());
+        long owner = owner(account);
+        if (owner == PlusUtil.NO_OWNER) return out;
+        int session = sessions.get(account);
+        String scope = prefix(account, owner);
+        for (Map.Entry<String, ?> entry : prefs().getAll().entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(scope) || !(entry.getValue() instanceof Integer flags) || flags == 0 || !validFlags(flags)) continue;
+            try {
+                long dialog = Long.parseLong(key.substring(scope.length()));
+                if (dialog != 0) out.add(dialog);
+            } catch (NumberFormatException ignored) {
+            }
         }
+        if (!sameSession(account, owner, session)) out.clear();
         return out;
     }
 
     public static int count(int account) {
-        return PlusUtil.validAccount(account) ? map(account).size() : 0;
+        return list(account).size();
     }
 
     // ---- PlusGhost hooks (any thread) ----
 
-    /** Read receipts for this dialog go out even though ghost hides reads. */
     public static boolean readsExcepted(int account, long dialogId) {
         return has(account, dialogId, FLAG_READS);
     }
 
-    /** Typing actions for this dialog go out even though ghost hides typing. */
     public static boolean typingExcepted(int account, long dialogId) {
         return has(account, dialogId, FLAG_TYPING);
     }
 
-    /** Status packets pass because an "online while open" chat is on screen. */
-    public static boolean onlineExceptedNow(int account) {
-        return PlusUtil.validAccount(account) && onlineChat[account] != 0;
+    private static OpenChat activeOnlineChat(int account) {
+        if (!PlusUtil.validAccount(account)) return null;
+        OpenChat chat = onlineChat.get(account);
+        if (chat == null || !sameSession(account, chat.owner(), chat.session())) return null;
+        return chat;
     }
 
-    /** plus f03: this dialog is the "online while open" chat on screen right now. */
+    public static boolean onlineExceptedNow(int account) {
+        return activeOnlineChat(account) != null;
+    }
+
     public static boolean onlineExceptedNow(int account, long dialogId) {
-        return PlusUtil.validAccount(account) && dialogId != 0 && onlineChat[account] == dialogId;
+        OpenChat chat = activeOnlineChat(account);
+        return chat != null && chat.dialog() == dialogId;
+    }
+
+    /** A logout or login in this slot does not carry an open window or an old popup into the next session. */
+    public static void clearSession(int account) {
+        if (!PlusUtil.validAccount(account)) return;
+        sessions.incrementAndGet(account);
+        openChat.set(account, null);
+        onlineChat.set(account, null);
     }
 
     // ---- ChatActivity hooks (UI thread) ----
 
-    /** Dialog of the chat currently resumed on screen, per account (0 = none). */
-    private static final long[] openChat = new long[UserConfig.MAX_ACCOUNT_COUNT];
-
     public static void onChatResumed(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return;
-        }
-        openChat[account] = dialogId;
-        if (!has(account, dialogId, FLAG_ONLINE)
-                || !PlusGhost.isEnabled(account) || !PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE)) {
-            return;
-        }
-        boolean wasOnline = onlineChat[account] != 0;
-        onlineChat[account] = dialogId;
-        if (!wasOnline) {
-            // The status timer re-sends online only every 55 s; announce online now, like a
-            // normal client coming to the foreground. Passes intercept() because onlineChat is set.
+        long owner = owner(account);
+        if (owner == PlusUtil.NO_OWNER || dialogId == 0) return;
+        OpenChat chat = new OpenChat(owner, dialogId, sessions.get(account));
+        if (!sameSession(account, owner, chat.session())) return;
+        openChat.set(account, chat);
+        allowOnline(account, chat);
+    }
+
+    private static void allowOnline(int account, OpenChat chat) {
+        if (!sameSession(account, chat.owner(), chat.session())
+                || !has(account, chat.dialog(), FLAG_ONLINE)
+                || !PlusGhost.isEnabled(account) || !PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE)) return;
+        boolean wasOnline = activeOnlineChat(account) != null;
+        onlineChat.set(account, chat);
+        if (!wasOnline && sameSession(account, chat.owner(), chat.session())) {
             try {
                 TL_account.updateStatus req = new TL_account.updateStatus();
                 req.offline = false;
@@ -204,23 +213,20 @@ public final class PlusGhostExceptions {
     }
 
     public static void onChatPaused(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return;
-        }
-        if (openChat[account] == dialogId) {
-            openChat[account] = 0;
-        }
-        if (onlineChat[account] == dialogId) {
-            stopOnline(account);
+        if (!PlusUtil.validAccount(account) || dialogId == 0) return;
+        OpenChat chat = openChat.get(account);
+        if (chat != null && chat.dialog() == dialogId && sameSession(account, chat.owner(), chat.session())) {
+            openChat.compareAndSet(account, chat, null);
+            stopOnline(account, chat);
         }
     }
 
-    private static void stopOnline(int account) {
-        if (onlineChat[account] == 0) {
-            return;
+    private static void stopOnline(int account, OpenChat chat) {
+        OpenChat current = activeOnlineChat(account);
+        if (chat.equals(current) && onlineChat.compareAndSet(account, current, null)
+                && sameSession(account, chat.owner(), chat.session())) {
+            PlusGhost.goOfflineNow(account); // offline=true only while Stay offline is in effect
         }
-        onlineChat[account] = 0;
-        PlusGhost.goOfflineNow(account); // one offline=true, only while Stay offline is in effect
     }
 
     // ---- UI ----
@@ -259,6 +265,9 @@ public final class PlusGhostExceptions {
             return;
         }
         final int account = fragment.getCurrentAccount();
+        final long owner = owner(account);
+        if (owner == PlusUtil.NO_OWNER) return;
+        final int session = sessions.get(account);
         final Context context = fragment.getParentActivity();
         final Theme.ResourcesProvider rp = fragment.getResourceProvider();
         final int current = getFlags(account, dialogId);
@@ -291,20 +300,18 @@ public final class PlusGhostExceptions {
                     flags |= flagOf[i];
                 }
             }
-            setFlags(account, dialogId, flags);
-            if (onChanged != null) {
+            if (setFlags(account, owner, dialogId, flags, session) && onChanged != null) {
                 onChanged.run();
             }
         });
         if (current != 0) {
             builder.setNeutralButton(LocaleController.getString(R.string.PlusGhostExcRemove), (dialog, which) -> {
-                setFlags(account, dialogId, 0);
-                if (onChanged != null) {
+                if (setFlags(account, owner, dialogId, 0, session) && onChanged != null) {
                     onChanged.run();
                 }
             });
         }
         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
-        fragment.showDialog(builder.create());
+        if (sameSession(account, owner, session)) fragment.showDialog(builder.create());
     }
 }
