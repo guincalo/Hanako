@@ -1,28 +1,33 @@
 /*
- * hanako: Settings > Hanako > App API ID, also opened from the login screen ("API ID: ...") and
- * by long-pressing "Start Messaging" on the intro, so it works before any account signs in.
+ * hanako: App API ID, available from login and Hanako settings.
  * Picks the api_id / api_hash pair the client connects as (see HanakoApiConfig). Applies at the
  * next start; saving a different pair offers a restart.
  */
 package it.belloworld.mercurygram.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.text.InputType;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.SlideView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
 
@@ -34,6 +39,38 @@ public class HanakoApiActivity extends UniversalFragment {
     private static final int ID_PRESET = 100; // + HanakoApiConfig.PRESET_*
     private static final int ID_RESTART = 200;
 
+    /** A build without an identity cannot sign in. Don't ask for a phone number or SIM access yet. */
+    public static SlideView loginSetup(Context context, BaseFragment login) {
+        TextView info = new TextView(context);
+        info.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        info.setGravity(Gravity.CENTER);
+        ButtonWithCounterView action = new ButtonWithCounterView(context, login.getResourceProvider());
+        SlideView setup = new SlideView(context) {
+            @Override
+            public void onShow() {
+                // Also called when returning from the picker after choosing "Later".
+                boolean saved = HanakoApiConfig.isConfiguredForNextStart();
+                info.setText(LocaleController.getString(saved ? R.string.HanakoApiLoginSaved : R.string.HanakoApiLoginSetup));
+                action.setText(LocaleController.getString(saved ? R.string.HanakoBackupRestartNow : R.string.HanakoApiSetup));
+                action.setOnClickListener(v -> {
+                    if (saved) HanakoBackup.restartApp(login.getParentActivity());
+                    else login.presentFragment(new HanakoApiActivity());
+                });
+            }
+
+            @Override
+            public void updateColors() {
+                info.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, login.getResourceProvider()));
+                action.updateColors();
+            }
+        };
+        setup.setOrientation(LinearLayout.VERTICAL);
+        setup.setGravity(Gravity.CENTER);
+        setup.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 24));
+        setup.addView(action, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 24, 0, 24, 0));
+        return setup;
+    }
+
     @Override
     protected CharSequence getTitle() {
         return LocaleController.getString(R.string.HanakoApiTitle);
@@ -42,27 +79,28 @@ public class HanakoApiActivity extends UniversalFragment {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         int saved = HanakoApiConfig.getSavedPreset();
+        boolean active = HanakoApiConfig.isActiveConfigured();
+        boolean pending = HanakoApiConfig.restartPending();
+        if (!active && !pending) items.add(UItem.asShadow(LocaleController.getString(R.string.HanakoApiNotConfigured)));
+        if (pending) items.add(UItem.asButton(ID_RESTART, LocaleController.getString(R.string.HanakoBackupRestartNow)));
         items.add(UItem.asHeader(LocaleController.getString(R.string.HanakoApiHeader)));
+        if (!active) addPreset(items, HanakoApiConfig.PRESET_CUSTOM, R.string.HanakoApiPresetCustom, saved);
         for (int preset : HanakoApiConfig.UI_ORDER) {
+            if (preset == HanakoApiConfig.PRESET_BUILD && !HanakoApiConfig.hasBuildCredentials()) continue;
+            if (preset == HanakoApiConfig.PRESET_CUSTOM && !active) continue;
             addPreset(items, preset, presetName(preset), saved);
         }
 
         StringBuilder info = new StringBuilder();
-        if (HanakoApiConfig.isActiveConfigured()) {
-            info.append(LocaleController.formatString(R.string.HanakoApiActive, HanakoApiConfig.getActiveId()));
-        } else {
-            info.append(LocaleController.getString(R.string.HanakoApiNotConfigured));
+        if (active) {
+            info.append(LocaleController.formatString(R.string.HanakoApiActive, HanakoApiConfig.getActiveId())).append('\n');
         }
-        if (HanakoApiConfig.restartPending()) {
-            info.append('\n').append(LocaleController.formatString(R.string.HanakoApiPending, HanakoApiConfig.getSavedId()));
+        if (pending) {
+            info.append(LocaleController.formatString(R.string.HanakoApiPending, HanakoApiConfig.getSavedId())).append('\n');
         }
-        info.append("\n\n").append(LocaleController.getString(R.string.HanakoApiInfo));
+        if (info.length() > 0) info.append('\n');
+        info.append(LocaleController.getString(R.string.HanakoApiInfo));
         items.add(UItem.asShadow(info.toString()));
-
-        if (HanakoApiConfig.restartPending()) {
-            items.add(UItem.asButton(ID_RESTART, LocaleController.getString(R.string.HanakoBackupRestartNow)));
-            items.add(UItem.asShadow(null));
-        }
     }
 
     private static int presetName(int preset) {

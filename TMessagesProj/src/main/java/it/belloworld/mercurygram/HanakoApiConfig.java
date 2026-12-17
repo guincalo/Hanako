@@ -188,6 +188,10 @@ public final class HanakoApiConfig {
         return isValidId(activeId) && isValidHash(BuildVars.APP_HASH);
     }
 
+    public static boolean hasBuildCredentials() {
+        return isValidId(BuildConfig.APP_ID) && isValidHash(BuildConfig.APP_HASH);
+    }
+
     /** Shape check only: Telegram still decides whether it accepts this API pair. */
     public static boolean isConfiguredForNextStart() {
         int preset = getSavedPreset();
@@ -269,7 +273,7 @@ public final class HanakoApiConfig {
 
     /** Saves a preset (not custom). commit(): a restart (System.exit) may follow at once. */
     public static void savePreset(int preset) {
-        if (preset != PRESET_BUILD && !isFixedPreset(preset)) return;
+        if (preset == PRESET_BUILD ? !hasBuildCredentials() : !isFixedPreset(preset)) return;
         prefs(null).edit().putInt(KEY_PRESET, preset).commit();
     }
 
@@ -286,6 +290,11 @@ public final class HanakoApiConfig {
 
     /** "105810", or "105810 → 4" when a different id waits for a restart. */
     public static String summary() {
+        if (!isActiveConfigured()) {
+            return isConfiguredForNextStart()
+                    ? LocaleController.formatString(R.string.HanakoApiPending, getSavedId())
+                    : LocaleController.getString(R.string.HanakoApiCustomNotSet);
+        }
         if (restartPending()) {
             return LocaleController.formatString(R.string.HanakoApiSummaryPending, activeId, getSavedId());
         }

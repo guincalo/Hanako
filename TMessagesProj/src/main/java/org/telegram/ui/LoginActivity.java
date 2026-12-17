@@ -681,7 +681,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         keyboardView.setViewToFindFocus(slideViewsContainer);
         keyboardLinearLayout.addView(keyboardView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, CustomPhoneKeyboardView.KEYBOARD_HEIGHT_DP));
 
-        views[VIEW_PHONE_INPUT] = new PhoneView(context);
+        // Hanako: keep all sign-in paths (including a saved QR page) behind one setup step.
+        boolean setupApi = activityMode == MODE_LOGIN && !it.belloworld.mercurygram.HanakoApiConfig.isActiveConfigured();
+        views[VIEW_PHONE_INPUT] = setupApi
+                ? it.belloworld.mercurygram.ui.HanakoApiActivity.loginSetup(context, this)
+                : new PhoneView(context);
         views[VIEW_CODE_MESSAGE] = new LoginActivitySmsView(context, AUTH_TYPE_MESSAGE);
         views[VIEW_CODE_SMS] = new LoginActivitySmsView(context, AUTH_TYPE_SMS);
         views[VIEW_CODE_FLASH_CALL] = new LoginActivitySmsView(context, AUTH_TYPE_FLASH_CALL);
@@ -708,7 +712,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             slideViewsContainer.addView(views[a], LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER, AndroidUtilities.isTablet() ? 26 : 18, needsTopMargin ? 30 : 0, AndroidUtilities.isTablet() ? 26 : 18, 0));
         }
 
-        Bundle savedInstanceState = activityMode == MODE_LOGIN ? loadCurrentState(newAccount, currentAccount) : null;
+        Bundle savedInstanceState = activityMode == MODE_LOGIN && !setupApi ? loadCurrentState(newAccount, currentAccount) : null;
         if (savedInstanceState != null) {
             int viewNum = savedInstanceState.getInt("currentViewNum", 0);
             if (viewNum < 0 || viewNum >= views.length)
@@ -829,7 +833,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 boolean needFloatingButton = a == VIEW_PHONE_INPUT || a == VIEW_REGISTER ||
                         a == VIEW_PASSWORD || a == VIEW_NEW_PASSWORD_STAGE_1 || a == VIEW_NEW_PASSWORD_STAGE_2 ||
                         a == VIEW_ADD_EMAIL;
-                showDoneButton(needFloatingButton, false);
+                showDoneButton(needFloatingButton && !setupApi, false);
                 if (a == VIEW_CODE_MESSAGE || a == VIEW_CODE_SMS || a == VIEW_CODE_FLASH_CALL || a == VIEW_CODE_CALL) {
                     currentDoneType = DONE_TYPE_ACTION;
                 }
@@ -989,14 +993,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         boolean granted = grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (requestCode == 6) {
             checkPermissions = false;
-            if (currentViewNum == VIEW_PHONE_INPUT) {
-                ((PhoneView)views[currentViewNum]).confirmedNumber = true;
-                views[currentViewNum].onNextPressed(null);
+            if (views[currentViewNum] instanceof PhoneView phone) {
+                phone.confirmedNumber = true;
+                phone.onNextPressed(null);
             }
         } else if (requestCode == BasePermissionsActivity.REQUEST_CODE_CALLS) {
             checkShowPermissions = false;
-            if (currentViewNum == VIEW_PHONE_INPUT) {
-                ((PhoneView) views[currentViewNum]).fillNumber();
+            if (views[currentViewNum] instanceof PhoneView phone) {
+                phone.fillNumber();
             }
         } else if (requestCode == BasePermissionsActivity.REQUEST_CODE_OPEN_CAMERA) {
             if (granted) {
@@ -1597,6 +1601,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void saveSelfArgs(Bundle outState) {
+        if (activityMode == MODE_LOGIN && !it.belloworld.mercurygram.HanakoApiConfig.isActiveConfigured()) return;
         try {
             Bundle bundle = new Bundle();
             bundle.putInt("currentViewNum", currentViewNum);
