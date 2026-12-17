@@ -86,16 +86,19 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     public void postInvalidateDrawable(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate.add(drawable);
+        startIfIdle();
     }
 
     public void postInvalidateDrawable30fps(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate30fps.add(drawable);
+        startIfIdle();
     }
 
     public void postInvalidateView(View view) {
         checkMainThread();
         mViewsToInvalidate.add(view);
+        startIfIdle();
     }
 
     /**
@@ -124,6 +127,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             group.runnableCallbacksOnce = new ReferenceList<>();
         }
         group.runnableCallbacksOnce.add(callback);
+        startIfIdle();
     }
 
 
@@ -141,6 +145,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         fps = Math.max(1, Math.min(fps, TARGET_FPS));
         removeFrameCallback(callback); // remove from any existing group first
         getOrCreateGroup(fps).runnableCallbacks.add(callback);
+        startIfIdle();
     }
 
     /**
@@ -158,11 +163,11 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         fps = Math.max(1, Math.min(fps, TARGET_FPS));
         removeFrameCallback(callback); // remove from any existing group first
         getOrCreateGroup(fps).callbacks.add(callback);
+        startIfIdle();
     }
 
     /**
      * Unsubscribes a persistent Runnable callback from whichever group it belongs to.
-     * Empty groups are removed automatically.
      */
     public void removeFrameCallback(Runnable callback) {
         checkMainThread();
@@ -192,7 +197,6 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
 
     /**
      * Unsubscribes a persistent callback from whichever group it belongs to.
-     * Empty groups are removed automatically.
      */
     public void removeFrameCallback(FrameCallback callback) {
         checkMainThread();
@@ -209,8 +213,34 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
 
     // ── Private implementation ────────────────────────────────────────────────
 
-    private Choreographer60FpsContent() {
-        mChoreographer.postFrameCallback(this);
+    private boolean running;
+
+    private Choreographer60FpsContent() {}
+
+    // Stay marked running throughout dispatch: a callback can re-register itself.
+    private void startIfIdle() {
+        if (!running) {
+            running = true;
+            mChoreographer.postFrameCallback(this);
+        }
+    }
+
+    private boolean hasWork() {
+        if (mViewsToInvalidate.hasReferences() || mDrawablesToInvalidate.hasReferences()
+                || mDrawablesToInvalidate30fps.hasReferences()) return true;
+        for (int i = 0; i < mGroups.size(); i++) {
+            CallbackGroup group = mGroups.valueAt(i);
+            if (isActive(group.callbacks) || isActive(group.runnableCallbacks)
+                    || group.runnableCallbacksOnce != null && isActive(group.runnableCallbacksOnce)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Only scan for collected subscribers once per cycle, not on every frame.
+    private boolean isActive(ReferenceList<?> list) {
+        return mCounter == 0 ? !list.isEmpty() : list.hasReferences();
     }
 
     @Override
@@ -222,6 +252,13 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             mLastVsyncNs    = frameTimeNanos;
 
             if (mAccumulatedNs >= FRAME_INTERVAL_NS) {
+                // Check before dispatch: invalidation can queue the next draw later in this VSYNC.
+                if (!hasWork()) {
+                    running = false;
+                    mLastVsyncNs = 0;
+                    mAccumulatedNs = 0;
+                    return;
+                }
                 mAccumulatedNs %= FRAME_INTERVAL_NS;
                 dispatchFrame(frameTimeNanos);
             }
