@@ -7434,7 +7434,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onResume() {
         super.onResume();
         listViewTick();
-        it.belloworld.mercurygram.HanakoQuick.onDialogsResume(this);
+        if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect && isMainDialogList() && folderId == 0 && communityId == 0) {
+            it.belloworld.mercurygram.HanakoQuick.onDialogsResume(this);
+        }
         if (floatingButton3 != null) {
             updateFloatingButtonOffset();
             if (shouldShowNewMessageButton()) {

@@ -1,10 +1,12 @@
 package it.belloworld.mercurygram;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FeedReports;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
@@ -28,12 +30,15 @@ public final class HanakoQuick {
     public static void onDialogsResume(BaseFragment f) {
         if (f == null) return;
         AndroidUtilities.runOnUIThread(() -> {
-            if (f.getParentActivity() == null || f.isPaused() || f.isRemovingFromStack() || f.getParentLayout() == null
-                    || f.getParentLayout().getLastFragment() != f || f.getVisibleDialog() != null) {
+            // Chats is normally a page of MainTabsActivity, not the top fragment itself.
+            Activity activity = f.getParentActivity();
+            if (!AndroidUtilities.isActivityRunning(activity) || !activity.hasWindowFocus()
+                    || f.isPaused() || f.isRemovingFromStack()
+                    || BaseFragment.hasSheets(f) || !FeedReports.isOnView(f)) {
                 return;
             }
             HanakoBackup.showPendingResult(f);
-            if (f.getVisibleDialog() == null) {
+            if (!FeedReports.hasDialog(f)) {
                 maybeShowPrivacyIntro(f);
             }
         }, 900);
@@ -45,7 +50,6 @@ public final class HanakoQuick {
         if (!uc.isClientActivated()) return;
         final String key = KEY_INTRO_PREFIX + uc.getClientUserId();
         if (ui().getBoolean(key, false)) return;
-        ui().edit().putBoolean(key, true).apply();
         final boolean ghost = PlusGhost.isEnabled(account);
         StringBuilder msg = new StringBuilder();
         if (ghost) {
@@ -78,7 +82,9 @@ public final class HanakoQuick {
                 b.setPositiveButton(LocaleController.getString(R.string.OK), null);
             }
             b.setNeutralButton(LocaleController.getString(R.string.PlusGhostSettings), (d, w) -> PlusGhost.openGhostSettings(f));
-            f.showDialog(b.create());
+            if (f.showDialog(b.create()) != null) {
+                ui().edit().putBoolean(key, true).apply();
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
