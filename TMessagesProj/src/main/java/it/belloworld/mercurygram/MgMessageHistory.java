@@ -1256,8 +1256,9 @@ public class MgMessageHistory {
         res.messages.addAll(merged);
     }
 
-    public void loadOfflineArchive(int account, long dialogId, long threadMessageId, MessagesStorage storage,
-                                   org.telegram.messenger.Utilities.Callback2<TLRPC.messages_Messages, ArrayList<MessageObject>> onLoaded) {
+    /** One older page from the local snapshot; zero starts at the most recent row. */
+    public void loadOfflineArchive(int account, long dialogId, long threadMessageId, int beforeMid, int limit,
+                                   MessagesStorage storage, Utilities.Callback2<TLRPC.messages_Messages, ArrayList<MessageObject>> onLoaded) {
         final long owner = PlusUtil.archiveOwner(account);
         Utilities.globalQueue.postRunnable(() -> {
             TLRPC.TL_messages_messages res = new TLRPC.TL_messages_messages();
@@ -1268,7 +1269,7 @@ public class MgMessageHistory {
                 androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict = new androidx.collection.LongSparseArray<>();
                 for (int i = 0, n = entries.size(); i < n; i++) {
                     Entry e = entries.get(i);
-                    if (e == null || !e.matchesArchiveThread(threadMessageId)) {
+                    if (e == null || (beforeMid > 0 && e.mid >= beforeMid) || !e.matchesArchiveThread(threadMessageId)) {
                         continue;
                     }
                     TLRPC.Message m = e.newDisplayMessage();
@@ -1276,7 +1277,7 @@ public class MgMessageHistory {
                         continue;
                     }
                     res.messages.add(m);
-                    if (res.messages.size() >= 500) {
+                    if (res.messages.size() >= limit) {
                         break;
                     }
                 }

@@ -470,6 +470,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private ChatBigEmptyView bigEmptyView;
     private ArrayList<View> actionModeViews = new ArrayList<>();
     public final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
+    private static final int HANAKO_OFFLINE_PAGE_SIZE = 80;
     private boolean hanakoOfflineArchive;
     private String hanakoOfflineTitle;
     public ChatAvatarContainer avatarContainer;
@@ -3179,7 +3180,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (chatMode != MODE_PINNED) {
                 getMessagesStorage().loadChatInfo(currentChat.id, ChatObject.isChannel(currentChat), null, true, false, startLoadFromMessageId);
             }
-            if (chatMode == 0 && chatInfo != null && ChatObject.isChannel(currentChat) && chatInfo.migrated_from_chat_id != 0 && !isThreadChat()) {
+            if (!hanakoOfflineArchive && chatMode == 0 && chatInfo != null && ChatObject.isChannel(currentChat) && chatInfo.migrated_from_chat_id != 0 && !isThreadChat()) {
                 mergeDialogId = -chatInfo.migrated_from_chat_id;
                 maxMessageId[1] = chatInfo.migrated_from_max_id;
             }
@@ -3383,6 +3384,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
         firstMessagesLoaded = true;
         final Runnable load = () -> {
+            if (hanakoOfflineArchive || isFinished) return;
             waitingForLoad.add(lastLoadIndex);
             if (chatMode == MODE_SEARCH) {
                 HashtagSearchController.getInstance(currentAccount).searchHashtag(searchingHashtag, classGuid, searchType, lastLoadIndex++);
@@ -3409,19 +3411,42 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
         };
         if (hanakoOfflineArchive) {
-            final int reqIndex = lastLoadIndex++;
-            waitingForLoad.add(reqIndex);
-            it.belloworld.mercurygram.MgMessageHistory.getInstance().loadOfflineArchive(currentAccount, dialog_id, threadMessageId, getMessagesStorage(), (res, objects) -> {
-                if (res != null) {
-                    getMessagesController().putUsers(res.users, true);
-                    getMessagesController().putChats(res.chats, true);
-                }
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad,
-                        dialog_id, objects.size(), objects, false, 0, 0, 0, 0, 0, true, classGuid, reqIndex, 0, 0, 0);
-            });
+            loadOfflineArchivePage(0);
             return;
         }
         getMessagesController().checkSensitive(this, dialog_id, load, this::finishFragment);
+    }
+
+    private void loadOfflineArchivePage(int beforeMid) {
+        final int guid = classGuid;
+        final int reqIndex = lastLoadIndex++;
+        waitingForLoad.add(reqIndex);
+        loading = true;
+        it.belloworld.mercurygram.MgMessageHistory.getInstance().loadOfflineArchive(currentAccount, dialog_id, threadMessageId,
+                beforeMid, HANAKO_OFFLINE_PAGE_SIZE, getMessagesStorage(), (res, objects) -> {
+                    if (isFinished || guid != classGuid || !waitingForLoad.contains(reqIndex)) return;
+                    getMessagesController().putUsers(res.users, true);
+                    getMessagesController().putChats(res.chats, true);
+                    getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad,
+                            dialog_id, HANAKO_OFFLINE_PAGE_SIZE, objects, false, 0, 0, 0, 0, 0,
+                            objects.size() < HANAKO_OFFLINE_PAGE_SIZE, guid, reqIndex, beforeMid, 0, MODE_DEFAULT);
+                });
+    }
+
+    private void readUnavailableChatOffline() {
+        if (!hanakoOfflineArchive) {
+            hanakoOfflineArchive = true;
+            mergeDialogId = 0;
+            // A live page can omit retained rows at or above its cursor. Start from the archive itself.
+            clearOnLoad = fakePostponedScroll = false;
+            clearOnLoadAndScrollMessageId = -1;
+            postponedScrollToLastMessageQueryIndex = 0;
+            hideForwardEndReached = false;
+            clearChatData(true);
+            firstMessagesLoaded = true;
+            loadOfflineArchivePage(0);
+        }
+        updateBottomOverlay(true);
     }
 
     private void fillInviterId(boolean load) {
@@ -14907,7 +14932,14 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
 
         AndroidUtilities.runOnUIThread(() -> {
-            if (totalItemCount - firstVisibleItemFinal - visibleItemCountFinal <= checkLoadCount && !loading) {
+            final boolean loadOlder = totalItemCount - firstVisibleItemFinal - visibleItemCountFinal <= checkLoadCount && !loading;
+            if (hanakoOfflineArchive) {
+                if (loadOlder && !endReached[0] && !isFinished) {
+                    loadOfflineArchivePage(maxMessageId[0]);
+                }
+                return;
+            }
+            if (loadOlder) {
                 if (!endReached[0]) {
                     loading = true;
                     waitingForLoad.add(lastLoadIndex);
@@ -23918,7 +23950,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (mentionContainer != null && mentionContainer.getAdapter() != null) {
                     mentionContainer.getAdapter().setBotsCount(botsCount);
                 }
-                if (chatMode == 0 && ChatObject.isChannel(currentChat) && mergeDialogId == 0 && chatInfo.migrated_from_chat_id != 0 && !isThreadChat()) {
+                if (!hanakoOfflineArchive && chatMode == 0 && ChatObject.isChannel(currentChat) && mergeDialogId == 0 && chatInfo.migrated_from_chat_id != 0 && !isThreadChat()) {
                     mergeDialogId = -chatInfo.migrated_from_chat_id;
                     maxMessageId[1] = chatInfo.migrated_from_max_id;
                     if (chatAdapter != null) {
@@ -23967,8 +23999,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
                 builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (dialogInterface, whichButton) -> {
-                    hanakoOfflineArchive = true;
-                    updateBottomOverlay(true);
+                    readUnavailableChatOffline();
                 });
                 if (showDialog(closeChatDialog = builder.create()) == null) {
                     showCloseChatDialogLater = true;
@@ -25988,7 +26019,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     private void addSponsoredMessages(boolean animated) {
-        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
+        if (hanakoOfflineArchive || sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
             return;
         }
         MessagesController.SponsoredMessagesInfo res = getMessagesController().getSponsoredMessages(dialog_id);
@@ -26385,6 +26416,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         processNewMessages(arr, true);
     }
     private void processNewMessages(ArrayList<MessageObject> arr, final boolean animatedFromBottom) {
+        if (hanakoOfflineArchive) return;
         FileLog.d("processNewMessages " + arr.size() + " messages");
         long currentUserId = getUserConfig().getClientUserId();
         boolean updateChat = false;
