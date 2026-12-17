@@ -532,29 +532,19 @@ public class MgMessageHistory {
         return inserted;
     }
 
-    private static final String PRUNE_WHERE = " WHERE account=? AND dialog_id=? AND rowid NOT IN "
-            + "(SELECT rowid FROM %1$s WHERE account=? AND dialog_id=? ORDER BY when_ms DESC LIMIT " + MAX_PER_DIALOG + ")";
-
     private static void prune(android.database.sqlite.SQLiteDatabase db, String table, long owner, long dialogId,
                               ArrayList<String> filesOut) {
-        String where = String.format(Locale.US, PRUNE_WHERE, table);
-        String[] args = new String[]{Long.toString(owner), Long.toString(dialogId),
-                Long.toString(owner), Long.toString(dialogId)};
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT media_path, thumb_path FROM " + table + where, args);
-            while (c.moveToNext()) {
-                if (!c.isNull(0)) {
-                    filesOut.add(c.getString(0));
-                }
-                if (!c.isNull(1)) {
-                    filesOut.add(c.getString(1));
-                }
-            }
-        } finally {
-            if (c != null) {
-                c.close();
-            }
+        // Walk the dialog index past the newest entries instead of materializing all retained rowids.
+        // A whole batch can have the same timestamp; keep the same rows for file cleanup and deletion.
+        String where = " WHERE rowid IN (SELECT rowid FROM " + table
+                + " WHERE account=? AND dialog_id=? ORDER BY when_ms DESC, rowid DESC LIMIT -1 OFFSET " + MAX_PER_DIALOG + ")";
+        String[] args = {Long.toString(owner), Long.toString(dialogId)};
+        try (Cursor c = db.rawQuery("SELECT media_path, thumb_path FROM " + table + where, args)) {
+            if (!c.moveToFirst()) return;
+            do {
+                if (!c.isNull(0)) filesOut.add(c.getString(0));
+                if (!c.isNull(1)) filesOut.add(c.getString(1));
+            } while (c.moveToNext());
         }
         db.execSQL("DELETE FROM " + table + where, args);
     }
