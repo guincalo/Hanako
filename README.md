@@ -1,31 +1,21 @@
-# Hanako 🌸
+# Hanako
 
-Hanako is an unofficial Telegram client for Android. It keeps Forkgram Classic’s familiar interface and adds a few ways to make chats feel more like yours.
+[Download Hanako 2.05](https://github.com/guincalo/Hanako/releases/tag/v2.05) · Android 6.0+ · arm64-v8a
 
-## What’s different
+Hanako is an unofficial Telegram client for Android based on [Forkgram Classic](https://github.com/forkgram/forkgram-classic).
 
-- **Classic look:** Hanako light and Rin dark themes, with an optional OLED-black look.
-- **More control over chats:** Ghost Mode, per-chat exceptions, and confirmation before sending selected media or starting a call.
-- **Local tools:** Keep selected deleted or edited messages, open saved chats offline, and export saved history as HTML or JSON.
+You can change read receipts per chat, keep deleted messages and earlier edits, or switch between Hanako (light) and Rin (dark). Read saved chats offline and export them as HTML or JSON.
 
-Open **Settings** and search for **Hanako** to find the options. Ghost Mode isn’t an anonymity guarantee: check which actions the toggles cover before relying on them.
+**Usage statistics** are off by default. If enabled, Hanako can send feature counts and settings, error reports, app and device details, and a random installation ID. Feedback is separate.
 
-**In development, not in 2.05:** Telegram sponsored ads are hidden by default. Change this for each account in **Hanako → Appearance & chats → Hide sponsored ads**. Ordinary posts and Telegram’s own ad preference are unchanged.
+## Hanako Beta
 
-## Download
+`hanako-debug` builds Hanako Beta (`moe.hanako.chan.test`). It installs alongside Hanako 2.05 (`moe.hanako.chan`). APKs downloaded directly from GitHub Actions use a new signing key each run, so they can’t update each other.
 
-**Treat [Hanako 2.05](https://github.com/guincalo/Hanako/releases/tag/v2.05) as a preview.** The APK is for arm64-v8a. A build passed CI, but device testing and upgrades for the distributed APK have not been verified. Keep a working client available and back up your session securely before upgrading. Keep session backups private.
+**First run:** Hanako Beta has no API ID selected by default. Before signing in or restoring a backup, tap **Set up API ID**. Choose **Custom**, enter [your Telegram API ID and hash](https://core.telegram.org/api/obtaining_api_id), then tap **Save → Restart now**.
 
-Download the APK and its matching `.sha256` file from the same release. The checksum verifies file integrity; it doesn’t tell you whether the APK has been tested. If Android rejects an upgrade, don’t uninstall just to get past the warning: first confirm the app and signing certificate match and that you can recover your account.
+To change it later, tap **API ID** on the phone number screen or open **Hanako Settings → App API ID** under **Connection**. This setting applies to all accounts on this device.
 
-## Feedback and diagnostics
+The beta hides sponsored ads by default. Change this per account in **Hanako Settings → Appearance & chats → Hide sponsored ads**.
 
-Passive diagnostics are **off by default**. If you opt in, Hanako can send feature counts, feature settings, error details, app and Android versions, device model, and a random installation ID. Sending a feedback note is a separate action and can send it even with passive diagnostics off. Don’t include phone numbers, private chats, or backups in feedback.
-
-When reporting a problem, include your Hanako version, Android version, what you expected, and the shortest steps that reproduce it.
-
-## Build from source
-
-See [BUILDING.md](BUILDING.md) and [RELEASING.md](RELEASING.md).
-
-Hanako is based on [Forkgram Classic](https://github.com/forkgram/forkgram-classic), itself based on Telegram for Android. Source is available under [GPL-2.0](LICENSE).
+[Debug build](.github/workflows/hanako-debug.yml) · [GPLv2](LICENSE)
