@@ -106,6 +106,7 @@ public class MgMessageHistory {
         public final String thumbPath;
         // For the display cache, keep the original blob rather than a mutable message.
         private final byte[] snapshot;
+        private final int snapshotId, replyToTopId, replyToId;
 
         Entry(int kind, long dialogId, int mid, long whenMs, TLRPC.Message message, String mediaPath, String thumbPath) {
             this(kind, dialogId, mid, whenMs, message, mediaPath, thumbPath, null);
@@ -116,10 +117,20 @@ public class MgMessageHistory {
             this.dialogId = dialogId;
             this.mid = mid;
             this.whenMs = whenMs;
-            this.message = message;
+            this.message = snapshot == null ? message : null;
             this.mediaPath = mediaPath;
             this.thumbPath = thumbPath;
             this.snapshot = snapshot;
+            snapshotId = snapshot == null ? 0 : message.id;
+            TLRPC.MessageReplyHeader reply = snapshot == null ? null : message.reply_to;
+            replyToTopId = reply == null ? 0 : reply.reply_to_top_id;
+            replyToId = reply == null ? 0 : reply.reply_to_msg_id;
+        }
+
+        // Reuse the header from the validated snapshot, without retaining its mutable message.
+        private boolean matchesArchiveThread(long threadMessageId) {
+            return threadMessageId == 0 || snapshotId == threadMessageId
+                    || replyToTopId == threadMessageId || replyToId == threadMessageId;
         }
 
         private TLRPC.Message newDisplayMessage() {
@@ -596,7 +607,7 @@ public class MgMessageHistory {
                     String mediaPath = c.isNull(3) ? null : c.getString(3);
                     String thumbPath = c.isNull(4) ? null : c.getString(4);
                     if (keepSnapshot) {
-                        out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), null, mediaPath, thumbPath, snapshot));
+                        out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), m, mediaPath, thumbPath, snapshot));
                     } else {
                         MgHistoryMedia.apply(m, mediaPath, thumbPath);
                         out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), m, mediaPath, thumbPath));
@@ -1216,19 +1227,12 @@ public class MgMessageHistory {
             if (e.mid <= lowerExclusive) {
                 break;
             }
-            if (present.contains(e.mid)) {
+            if (present.contains(e.mid) || !e.matchesArchiveThread(threadMessageId)) {
                 continue;
             }
             TLRPC.Message m = e.newDisplayMessage();
             if (m == null || isExcluded(account, dialogId, m)) {
                 continue;
-            }
-            if (threadMessageId != 0) {
-                boolean matchTopic = m.id == threadMessageId || (m.reply_to != null
-                        && (m.reply_to.reply_to_top_id == threadMessageId || m.reply_to.reply_to_msg_id == threadMessageId));
-                if (!matchTopic) {
-                    continue;
-                }
             }
             if (added == null) {
                 added = new ArrayList<>();
@@ -1274,16 +1278,12 @@ public class MgMessageHistory {
                 androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict = new androidx.collection.LongSparseArray<>();
                 for (int i = 0, n = entries.size(); i < n; i++) {
                     Entry e = entries.get(i);
-                    TLRPC.Message m = e != null ? e.newDisplayMessage() : null;
-                    if (m == null || m.id <= 0 || isExcluded(account, dialogId, m)) {
+                    if (e == null || !e.matchesArchiveThread(threadMessageId)) {
                         continue;
                     }
-                    if (threadMessageId != 0) {
-                        boolean matchTopic = m.id == threadMessageId || (m.reply_to != null
-                                && (m.reply_to.reply_to_top_id == threadMessageId || m.reply_to.reply_to_msg_id == threadMessageId));
-                        if (!matchTopic) {
-                            continue;
-                        }
+                    TLRPC.Message m = e.newDisplayMessage();
+                    if (m == null || m.id <= 0 || isExcluded(account, dialogId, m)) {
+                        continue;
                     }
                     res.messages.add(m);
                     if (res.messages.size() >= 500) {
