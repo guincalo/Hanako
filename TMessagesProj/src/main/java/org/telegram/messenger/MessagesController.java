@@ -684,7 +684,11 @@ public class MessagesController extends BaseController implements NotificationCe
             }
             if (needRequest) {
                 if (isReactions) {
-                    requestReactionJump(owner, dialogId, topicId, hidden, count, 0, active, callback);
+                    if (hidden) {
+                        AndroidUtilities.runOnUIThread(() -> requestGhostReactionPage(owner, dialogId, topicId, 0, 0, false, active, callback));
+                    } else {
+                        requestReactionJump(owner, dialogId, topicId, count, active, callback);
+                    }
                     return;
                 }
                 TLRPC.TL_messages_getUnreadPollVotes request = new TLRPC.TL_messages_getUnreadPollVotes();
@@ -712,16 +716,12 @@ public class MessagesController extends BaseController implements NotificationCe
         if (message == null || message.id <= 0 || MessageObject.getDialogId(message) != dialogId) return false;
         long scope = getReactionTopicId(dialogId, message);
         return (topicId == 0 || topicId == scope)
-                && (!hidden || !it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message));
+                && (!hidden || it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message));
     }
 
-    private void requestReactionJump(long owner, long dialogId, long topicId, boolean hidden,
-                                     int count, int page, BooleanSupplier active, Consumer<Integer> callback) {
+    private TLRPC.TL_messages_getUnreadReactions unreadReactionRequest(long dialogId, long topicId) {
         TLRPC.TL_messages_getUnreadReactions req = new TLRPC.TL_messages_getUnreadReactions();
         req.peer = getInputPeer(dialogId);
-        // Keep the oldest-first offset. At most three more pages if the first candidate is stale.
-        req.limit = page == 0 ? 1 : Math.min(32, count);
-        req.add_offset = Math.max(0, count - req.limit);
         if (topicId != 0) {
             if (isMonoForum(dialogId)) {
                 req.saved_peer_id = getInputPeer(topicId);
@@ -731,36 +731,114 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.flags |= 1;
             }
         }
+        return req;
+    }
+
+    private void requestReactionJump(long owner, long dialogId, long topicId,
+                                     int count, BooleanSupplier active, Consumer<Integer> callback) {
+        TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
+        req.limit = 1;
+        req.add_offset = Math.max(0, count - 1);
         getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
-            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, hidden)
+            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, false)
                     || error != null || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
                 callback.accept(null);
                 return;
             }
             if (res.messages.isEmpty() && req.add_offset == 0) {
-                callback.accept(page == 0 && !res.inexact && res.count == 0 ? 0 : null);
+                callback.accept(!res.inexact && res.count == 0 ? 0 : null);
                 return;
             }
             for (int i = res.messages.size() - 1; i >= 0; i--) {
                 TLRPC.Message message = res.messages.get(i);
-                if (canJumpToReaction(dialogId, topicId, message, hidden)) {
+                if (canJumpToReaction(dialogId, topicId, message, false)) {
                     callback.accept(message.id);
                     return;
                 }
             }
-            // The aggregate may be older than the server's actual list.
-            int next = req.add_offset;
-            if (res.messages.isEmpty()) {
-                next = Math.min(next, !res.inexact && res.count > 0 ? res.count : 32);
-            } else if (page == 0 && !res.inexact && res.count > count) {
-                next = res.count;
+            callback.accept(null);
+        });
+    }
+
+    /** Check just the active chat. Only an exact, complete result can hide its local badge. */
+    public void checkGhostReactionBadge(long dialogId, long topicId, BooleanSupplier active, Consumer<Integer> callback) {
+        long owner = getUserConfig().getClientUserId();
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            boolean known = currentReactionJump(owner, dialogId, true)
+                    && it.belloworld.mercurygram.PlusReadLedger.hasSeenReactionHistory(currentAccount, dialogId, topicId);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (known) requestGhostReactionPage(owner, dialogId, topicId, 0, 0, true, active, callback);
+                else callback.accept(null);
+            });
+        });
+    }
+
+    private void requestGhostReactionPage(long owner, long dialogId, long topicId, int offsetId, int page,
+                                          boolean verifyOnly, BooleanSupplier active, Consumer<Integer> callback) {
+        if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true)) {
+            callback.accept(null);
+            return;
+        }
+        TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
+        req.limit = 32;
+        req.offset_id = offsetId; // Advance by actual message IDs, never by the raw badge total.
+        boolean[] finished = {false};
+        Runnable timeout = () -> {
+            finished[0] = true;
+            callback.accept(null);
+        };
+        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            AndroidUtilities.cancelRunOnUIThread(timeout);
+            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true) || error != null
+                    || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
+                callback.accept(null);
+                return;
             }
-            if (hidden && page < 3 && next > 0) {
-                requestReactionJump(owner, dialogId, topicId, hidden, next, page + 1, active, callback);
+            int size = res.messages.size(), next = 0, candidate = 0;
+            boolean coversAll = page == 0 && !res.inexact && res.offset_id_offset == 0 && res.next_rate == 0 && res.search_flood == null
+                    && size <= req.limit && (res.count == size || size < req.limit && res instanceof TLRPC.TL_messages_messages);
+            boolean onlySeen = coversAll;
+            Utilities.CallbackReturn<Long, TLRPC.Chat> findChat = id -> {
+                if (res.chats != null) {
+                    for (TLRPC.Chat chat : res.chats) if (chat != null && chat.id == id) return chat;
+                }
+                return getChat(id);
+            };
+            TLRPC.User user = null;
+            if (dialogId > 0 && res.users != null) {
+                for (TLRPC.User peer : res.users) if (peer != null && peer.id == dialogId) {
+                    user = peer;
+                    break;
+                }
+            }
+            for (TLRPC.Message message : res.messages) {
+                if (message == null || message.id <= 0 || MessageObject.getDialogId(message) != dialogId
+                        || (next != 0 ? message.id >= next : offsetId != 0 && message.id >= offsetId)) {
+                    callback.accept(null);
+                    return;
+                }
+                next = message.id;
+                long scope = getReactionTopicId(dialogId, message, findChat, user);
+                if (topicId != 0 && topicId != scope) {
+                    onlySeen = false;
+                    continue;
+                }
+                if (it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message)) candidate = message.id;
+                if (onlySeen && !it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message)) {
+                    onlySeen = false;
+                }
+            }
+            if (onlySeen || (!verifyOnly && candidate > 0)) {
+                callback.accept(onlySeen ? 0 : candidate);
+            } else if (!verifyOnly && !coversAll && next != 0 && page < 3) {
+                requestGhostReactionPage(owner, dialogId, topicId, next, page + 1, false, active, callback);
             } else {
                 callback.accept(null);
             }
         });
+        AndroidUtilities.runOnUIThread(timeout, 5000);
     }
 
     public void updatePremium(boolean premium) {
@@ -19102,7 +19180,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             final StarsController starsController = StarsController.getInstance(currentAccount);
                             MessageObject.addPaidReactions(currentAccount, update.reactions, (int) pendingPaid, starsController.getPaidReactionsDialogId(StarsController.MessageId.from(dialogId, update.msg_id), update.reactions), true);
                         }
-                        getNotificationCenter().postNotificationName(NotificationCenter.didUpdateReactions, dialogId, update.msg_id, update.reactions);
+                        getNotificationCenter().postNotificationName(NotificationCenter.didUpdateReactions, dialogId, update.msg_id, update.reactions, update.updateUnreadState);
                     } else if (baseUpdate instanceof TL_update.TL_updateMessageExtendedMedia) {
                         TL_update.TL_updateMessageExtendedMedia extendedMedia = (TL_update.TL_updateMessageExtendedMedia) baseUpdate;
                         getNotificationCenter().postNotificationName(NotificationCenter.didUpdateExtendedMedia, DialogObject.getPeerDialogId(extendedMedia.peer), extendedMedia.msg_id, extendedMedia.extended_media);

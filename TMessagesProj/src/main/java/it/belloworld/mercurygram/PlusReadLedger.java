@@ -207,6 +207,30 @@ public final class PlusReadLedger {
         edit.apply();
     }
 
+    /** Avoid a startup lookup if this account has never seen a reaction in the requested scope. */
+    public static boolean hasSeenReactionHistory(int account, long dialogId, long topicId) {
+        String scope = key(account, dialogId, topicId);
+        if (scope == null) return false;
+        for (String id : reactionPrefs().getAll().keySet()) {
+            if (id.startsWith(scope + ":") || topicId == 0 && id.startsWith(scope + "_t")) return true;
+        }
+        return false;
+    }
+
+    /** A stale mentions row can point at an already-clamped message or only a truncated seen event. */
+    public static boolean hasNewUnreadReaction(int account, long dialogId, long topicId, TLRPC.Message message) {
+        String scope = key(account, dialogId, topicId);
+        TLRPC.TL_messageReactions reactions = message.reactions;
+        if (scope == null || reactions == null || reactions.recent_reactions == null) return false;
+        SharedPreferences p = reactionPrefs();
+        for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
+            if (event == null || !event.unread) continue;
+            String id = reactionIdentity(scope, message.id, event);
+            if (id == null || p.getInt(id, 0) != event.date) return true;
+        }
+        return false;
+    }
+
     /** A cached message may already be clamped, so prove identity independently of its unread bit. */
     public static boolean onlySeenReactions(int account, long dialogId, long topicId, TLRPC.Message message) {
         return onlySeenReactions(account, dialogId, topicId, message.id, message.reactions);
@@ -230,10 +254,11 @@ public final class PlusReadLedger {
             hasUnread |= event.unread;
         }
         SharedPreferences p = reactionPrefs();
+        HashSet<String> unique = new HashSet<>();
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
-            if (hasUnread && !event.unread) continue;
             String id = reactionIdentity(scope, mid, event);
-            if (id == null || p.getInt(id, 0) != event.date) return false;
+            if (id == null || !unique.add(id)) return false;
+            if ((!hasUnread || event.unread) && p.getInt(id, 0) != event.date) return false;
         }
         return true;
     }
