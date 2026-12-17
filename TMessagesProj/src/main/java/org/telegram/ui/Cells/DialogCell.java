@@ -3427,7 +3427,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         if (hideMessageReactions) {
                             newReactionCout = 0;
                         }
-                        if (dialog != null && (unreadCount != newCount || markUnread != dialog.unread_mark || mentionCount != newMentionCount || reactionMentionCount != newReactionCout)) {
+                        if (dialog != null && (unreadCount != newCount || markUnread != dialog.unread_mark
+                                || mentionCount != newMentionCount || reactionMentionCount != newReactionCout
+                                || pollVotesMentionCount != newPollVotesCount || updateHelper.topUnreadChanged())) {
                             unreadCount = newCount;
                             mentionCount = newMentionCount;
                             markUnread = dialog.unread_mark;
@@ -6113,7 +6115,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         public long lastDrawnMessageId;
         public boolean lastDrawnTranslated;
         public boolean lastDrawnDialogIsFolder;
-        public long lastDrawnReadState;
+        private int lastInbox, lastOutbox, lastUnread, lastMentions;
+        private boolean lastMarked, lastReactions, lastPollVotes, lastTopUnread;
         public int lastDrawnDraftHash;
         public Integer lastDrawnPrintingType;
         public int lastDrawnSizeHash;
@@ -6128,6 +6131,16 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         boolean waitngNewMessageFroTypingAnimation = false;
         long startWaitingTime;
 
+        private boolean topUnread() {
+            if (message == null || message.messageOwner == null || !isForumCell() || ChatObject.isMonoForum(chat)) return false;
+            long topicId = MessageObject.getTopicId(currentAccount, message.messageOwner, true);
+            TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(chat.id, topicId);
+            return topic != null && topic.unread_count > 0;
+        }
+
+        public boolean topUnreadChanged() {
+            return lastTopUnread != topUnread();
+        }
 
         public boolean update() {
             TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(currentDialogId);
@@ -6140,20 +6153,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
             int messageHash = message == null ? 0 : message.getId() + message.hashCode();
             Integer printingType = null;
-            long readHash = dialog.read_inbox_max_id + ((long) dialog.read_outbox_max_id << 8) + ((long) (dialog.unread_count + (dialog.unread_mark ? -1 : 0)) << 16) +
-                    (reactionMentionCount > 0 ? (1 << 18) : 0) + // [classic] #127: invalidate on badge visibility changes
-                    (dialog.unread_mentions_count > 0 ? (1 << 19) : 0) +
-                    (dialog.unread_poll_votes_count > 0 ? (1 << 21) : 0); // [classic] #95
-
-            if (isForumCell()) {
-                int[] f = MessagesController.getInstance(currentAccount).getTopicsController().getForumUnreadCount(-currentDialogId);
-                if (f[2] > 0) {
-                    readHash |= (1 << 20);
-                }
-                if (f[4] > 0) { // [classic] #95
-                    readHash |= (1 << 22);
-                }
-            }
+            // The row already resolved forum totals and visibility. Do not rescan all topics
+            // or pack overlapping count and badge bits into the parent dialog's read hash.
+            boolean topUnread = topUnread();
 
             if (!isForumCell() && (isDialogCell || isTopic)) {
                 if (!TextUtils.isEmpty(MessagesController.getInstance(currentAccount).getPrintingString(currentDialogId, getTopicId(), true))) {
@@ -6192,7 +6194,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     lastDrawnTranslated == translated &&
                     lastDrawnDialogId == currentDialogId &&
                     lastDrawnDialogIsFolder == dialog.isFolder &&
-                    lastDrawnReadState == readHash &&
+                    lastInbox == dialog.read_inbox_max_id && lastOutbox == dialog.read_outbox_max_id &&
+                    lastUnread == unreadCount && lastMentions == mentionCount && lastMarked == markUnread &&
+                    lastReactions == (reactionMentionCount > 0) && lastPollVotes == (pollVotesMentionCount > 0) &&
+                    lastTopUnread == topUnread &&
                     Objects.equals(lastDrawnPrintingType, printingType) &&
                     lastTopicsCount == topicCount &&
                     draftHash == lastDrawnDraftHash &&
@@ -6223,10 +6228,22 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (printingType != null) {
                 lastKnownTypingType = printingType;
             }
+            // Channel message IDs are not globally unique. A reused cell must never keep
+            // another forum's titles, or the old bold state after a read.
+            if (lastDrawnDialogId != currentDialogId || lastTopicsCount != topicCount || lastTopUnread != topUnread) {
+                forumFormattedNames = null;
+            }
             lastDrawnDialogId = currentDialogId;
             lastDrawnMessageId = messageHash;
             lastDrawnDialogIsFolder = dialog.isFolder;
-            lastDrawnReadState = readHash;
+            lastInbox = dialog.read_inbox_max_id;
+            lastOutbox = dialog.read_outbox_max_id;
+            lastUnread = unreadCount;
+            lastMentions = mentionCount;
+            lastMarked = markUnread;
+            lastReactions = reactionMentionCount > 0;
+            lastPollVotes = pollVotesMentionCount > 0;
+            lastTopUnread = topUnread;
             lastDrawnPrintingType = printingType;
             lastDrawnSizeHash = sizeHash;
             lastDrawnDraftHash = draftHash;
@@ -6300,7 +6317,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         private void formatTopicsNames(int currentAccount, MessageObject message, TLRPC.Chat chat) {
             int messageId = message == null || chat == null ? 0 : message.getId();
-            if (lastMessageId == messageId && !isLoadingState) {
+            if (formattedNames != null && lastMessageId == messageId && !isLoadingState) {
                 return;
             }
             avatarSpans = null;
