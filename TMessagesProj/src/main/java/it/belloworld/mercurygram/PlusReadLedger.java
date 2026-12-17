@@ -18,7 +18,7 @@ import java.util.Map;
  * The server never learns about such a read, so later syncs (channelDifferenceTooLong,
  * resetDialogs, dialog pages, topic loads, mention recounts) bring the old unread counts back.
  * Every server-side dialog/topic passes through {@link #clamp}/{@link #clampTopic} before it
- * reaches memory or the DB. Keyed by Telegram user id, never by account slot. An entry goes
+ * reaches memory or the DB. Keyed by Telegram user id and backend, never by account slot. An entry goes
  * away once the server has caught up (read on another device, ghost off, manual mark as read).
  */
 public final class PlusReadLedger {
@@ -30,22 +30,21 @@ public final class PlusReadLedger {
     private PlusReadLedger() {
     }
 
+    // UID-only legacy files cannot tell the production and test servers apart.
+    // Keep them untouched; a guess here could hide an unrelated unread message.
     private static SharedPreferences prefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_ledger", Context.MODE_PRIVATE);
+        return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_ledger_v2", Context.MODE_PRIVATE);
     }
 
     private static String key(int account, long dialogId, long topicId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) {
-            return null;
-        }
-        return userKey(UserConfig.getInstance(account).getClientUserId(), dialogId, topicId);
+        return userKey(PlusUtil.archiveOwner(account), dialogId, topicId);
     }
 
-    private static String userKey(long uid, long dialogId, long topicId) {
-        if (uid == 0) {
+    private static String userKey(long owner, long dialogId, long topicId) {
+        if (owner == PlusUtil.NO_OWNER || dialogId == 0) {
             return null;
         }
-        return "u" + uid + "_" + dialogId + (topicId != 0 ? "_t" + topicId : "");
+        return "u" + owner + "_" + dialogId + (topicId != 0 ? "_t" + topicId : "");
     }
 
     /** Called from markDialogAsRead: remember a read the server will not hear about. */
@@ -71,7 +70,7 @@ public final class PlusReadLedger {
                 || maxId <= 0 || maxId == Integer.MAX_VALUE || !PlusGhost.readsHidden(account, discussionId)) {
             return;
         }
-        String k = commentKey(UserConfig.getInstance(account).getClientUserId(), broadcastId, -discussionId, postId);
+        String k = commentKey(PlusUtil.archiveOwner(account), broadcastId, -discussionId, postId);
         if (k != null && recordReadPoint(k, maxId)) commentRevision++;
     }
 
@@ -83,19 +82,19 @@ public final class PlusReadLedger {
 
     public static int commentReadMax(int account, long broadcastId, long discussionChannelId,
                                      int postId, int serverMax, CommentMarker marker) {
-        if (!PlusUtil.validAccount(account)) return serverMax;
-        long uid = UserConfig.getInstance(account).getClientUserId();
+        long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return serverMax;
         long revision = commentRevision;
-        if (marker != null && marker.revision == revision && marker.owner == uid && marker.channel == broadcastId
+        if (marker != null && marker.revision == revision && marker.owner == owner && marker.channel == broadcastId
                 && marker.discussion == discussionChannelId && marker.post == postId) {
             return Math.max(serverMax, marker.local);
         }
-        String k = commentKey(uid, broadcastId, discussionChannelId, postId);
+        String k = commentKey(owner, broadcastId, discussionChannelId, postId);
         if (k == null) return serverMax;
         int local = prefs().getInt(k, 0);
         if (marker != null) {
             marker.revision = revision;
-            marker.owner = uid;
+            marker.owner = owner;
             marker.channel = broadcastId;
             marker.discussion = discussionChannelId;
             marker.post = postId;
@@ -104,9 +103,9 @@ public final class PlusReadLedger {
         return Math.max(serverMax, local);
     }
 
-    private static String commentKey(long uid, long broadcastId, long discussionChannelId, int postId) {
+    private static String commentKey(long owner, long broadcastId, long discussionChannelId, int postId) {
         if (broadcastId >= 0 || discussionChannelId <= 0 || postId <= 0) return null;
-        String scope = userKey(uid, broadcastId, postId);
+        String scope = userKey(owner, broadcastId, postId);
         return scope == null ? null : scope + "_comments" + discussionChannelId;
     }
 
@@ -131,9 +130,9 @@ public final class PlusReadLedger {
         pruned = true;
         HashSet<String> signedIn = new HashSet<>();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            UserConfig uc = UserConfig.getInstance(a);
-            if (uc.isClientActivated()) {
-                signedIn.add("u" + uc.getClientUserId() + "_");
+            long owner = PlusUtil.archiveOwner(a);
+            if (owner != PlusUtil.NO_OWNER) {
+                signedIn.add("u" + owner + "_");
             }
         }
         if (signedIn.isEmpty()) {
@@ -164,19 +163,20 @@ public final class PlusReadLedger {
 
     /** Highest locally read inbox id that the server does not know about, or 0. */
     public static int get(int account, long dialogId, long topicId) {
-        String k = key(account, dialogId, topicId);
+        return get(key(account, dialogId, topicId));
+    }
+
+    private static int get(String k) {
         return k == null ? 0 : prefs().getInt(k, 0);
     }
 
-    private static void forget(int account, long dialogId, long topicId) {
-        String k = key(account, dialogId, topicId);
-        if (k != null) {
-            prefs().edit().remove(k).apply();
-        }
+    // Retire only the exact owner and point we observed; a newer read may have raced the acknowledgement.
+    private static synchronized void forget(String k, int point) {
+        if (get(k) == point) prefs().edit().remove(k).apply();
     }
 
     private static SharedPreferences reactionPrefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions", Context.MODE_PRIVATE);
+        return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions_v2", Context.MODE_PRIVATE);
     }
 
     private static String reactionKey(String scope, int mid, TLRPC.MessagePeerReaction event) {
@@ -323,12 +323,13 @@ public final class PlusReadLedger {
         if (d == null || d.id == 0) {
             return;
         }
-        int local = get(account, d.id, 0);
+        String k = key(account, d.id, 0);
+        int local = get(k);
         if (local == 0) {
             return;
         }
         if (!fromCache && d.read_inbox_max_id >= local) {
-            forget(account, d.id, 0);
+            forget(k, local);
             return;
         }
         // Cache rows can contain our own point next to an older server counter.
@@ -358,12 +359,13 @@ public final class PlusReadLedger {
                 return 0;
             }
             long dialogId = DialogObject.getPeerDialogId(root.peer_id);
-            int local = get(account, dialogId, root.id);
+            String k = key(account, dialogId, root.id);
+            int local = get(k);
             if (local == 0) {
                 return 0;
             }
             if (discussion.read_inbox_max_id >= local) {
-                forget(account, dialogId, root.id);
+                forget(k, local);
                 return 0;
             }
             discussion.read_inbox_max_id = local;
@@ -380,12 +382,13 @@ public final class PlusReadLedger {
         if (t == null || t.id <= 0) {
             return;
         }
-        int local = get(account, dialogId, t.id);
+        String k = key(account, dialogId, t.id);
+        int local = get(k);
         if (local == 0) {
             return;
         }
         if (!fromCache && t.read_inbox_max_id >= local) {
-            forget(account, dialogId, t.id);
+            forget(k, local);
             return;
         }
         t.read_inbox_max_id = Math.max(t.read_inbox_max_id, local);

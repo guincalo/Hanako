@@ -632,7 +632,7 @@ public class MessagesController extends BaseController implements NotificationCe
         final String tableMentionsForTopics = isReactions ? "reaction_mentions_topics" : "poll_votes_mentions_topics";
         final boolean isVotes = !isReactions;
         final boolean hidden = isReactions && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
-        final long owner = isReactions ? getUserConfig().getClientUserId() : 0;
+        final long owner = isReactions ? it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount) : 0;
         final String limit = hidden ? " LIMIT 32" : " LIMIT 1";
 
         final MessagesStorage messagesStorage = getMessagesStorage();
@@ -708,7 +708,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private boolean currentReactionJump(long owner, long dialogId, boolean hidden) {
-        return owner != 0 && owner == getUserConfig().getClientUserId()
+        return it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)
                 && hidden == it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
     }
 
@@ -762,7 +762,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** Check just the active chat. Only an exact, complete result can hide its local badge. */
     public void checkGhostReactionBadge(long dialogId, long topicId, BooleanSupplier active, Consumer<Integer> callback) {
-        long owner = getUserConfig().getClientUserId();
+        long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             boolean known = currentReactionJump(owner, dialogId, true)
                     && it.belloworld.mercurygram.PlusReadLedger.hasSeenReactionHistory(currentAccount, dialogId, topicId);

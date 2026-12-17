@@ -7960,9 +7960,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             view.setEnabled(false);
             wasManualScroll = true;
             final int count = reactionsMentionCount, generation = reactionJumpGeneration;
-            final long dialogId = dialog_id, topicId = getTopicId(), owner = getUserConfig().getClientUserId();
+            final long dialogId = dialog_id, topicId = getTopicId(), owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
             final java.util.function.BooleanSupplier active = () -> !isPaused() && dialogId == dialog_id && topicId == getTopicId()
-                    && generation == reactionJumpGeneration && owner == getUserConfig().getClientUserId();
+                    && generation == reactionJumpGeneration && it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner);
             getMessagesController().getNextReactionMention(dialogId, topicId, count, active, (messageId) -> {
                 view.setEnabled(true);
                 if (!active.getAsBoolean()) return;
@@ -11597,9 +11597,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 || !it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) return;
         checkingGhostReactionBadge = true;
         int generation = reactionJumpGeneration;
-        long dialog = dialog_id, topic = getTopicId(), owner = getUserConfig().getClientUserId();
+        long dialog = dialog_id, topic = getTopicId(), owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         java.util.function.BooleanSupplier active = () -> !isPaused() && !isFinishing() && generation == reactionJumpGeneration
-                && dialog == dialog_id && topic == getTopicId() && owner == getUserConfig().getClientUserId();
+                && dialog == dialog_id && topic == getTopicId() && it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner);
         getMessagesController().checkGhostReactionBadge(dialog, topic, active, result -> {
             checkingGhostReactionBadge = false;
             if (active.getAsBoolean() && result != null && result == 0) {
