@@ -759,16 +759,28 @@ public class MgMessageHistory {
     // hanako 2.01 begin: storage limit, shared copies, one-time sticker/GIF cleanup
     private static volatile long lastCapCheck;
 
-    /** True when any row still points at this file (media or thumb). Off the UI thread. */
-    public boolean isReferenced(String path) {
-        final boolean[] found = {false};
-        String[] args = {path, path};
-        CursorBody body = c -> found[0] |= c.moveToFirst();
-        readCursor("SELECT 1 FROM " + TBL_DELETED + " WHERE media_path=? OR thumb_path=? LIMIT 1", args, body);
-        if (!found[0]) {
-            readCursor("SELECT 1 FROM " + TBL_EDITED + " WHERE media_path=? OR thumb_path=? LIMIT 1", args, body);
+    /** Drops referenced paths from a proposed deletion batch. An unreadable archive permits no deletion. */
+    void removeReferencedMediaPaths(Set<String> candidates, boolean legacyOnly) {
+        if (candidates.isEmpty()) return;
+        String where = (legacyOnly ? " WHERE (account >= 0 OR account IS NULL) AND " : " WHERE ")
+                + "(media_path IS NOT NULL OR thumb_path IS NOT NULL)";
+        synchronized (writeLock) {
+            try {
+                android.database.sqlite.SQLiteDatabase db = dbHelper.getReadableDatabase();
+                for (String table : new String[]{TBL_DELETED, TBL_EDITED}) {
+                    if (candidates.isEmpty()) break;
+                    try (Cursor c = db.rawQuery("SELECT media_path, thumb_path FROM " + table + where, null)) {
+                        while (!candidates.isEmpty() && c.moveToNext()) {
+                            candidates.remove(c.getString(0));
+                            candidates.remove(c.getString(1));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                candidates.clear();
+            }
         }
-        return found[0];
     }
 
     private void forgetFile(android.database.sqlite.SQLiteDatabase db, String path, int note) {
@@ -814,13 +826,13 @@ public class MgMessageHistory {
                 + " UNION ALL SELECT media_path, thumb_path, when_ms FROM " + TBL_EDITED + eligible
                 + " ORDER BY when_ms ASC LIMIT 20000", new String[0], collect);
         ArrayList<String> drop = new ArrayList<>();
-        HashSet<String> seen = new HashSet<>();
+        HashSet<String> reclaimable = new HashSet<>(paths);
+        removeReferencedMediaPaths(reclaimable, true);
         for (int i = 0; i < paths.size() && total > target; i++) {
             String p = paths.get(i);
-            if (!seen.add(p)) {
-                continue;
-            }
-            java.io.File f = new java.io.File(p);
+            if (!reclaimable.remove(p)) continue;
+            File f = MgHistoryMedia.ownedMediaFile(p);
+            if (f == null) continue;
             total -= f.length();
             drop.add(p);
         }

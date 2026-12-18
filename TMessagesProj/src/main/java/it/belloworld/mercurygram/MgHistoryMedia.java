@@ -16,8 +16,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 
 /**
  * Mercurygram saved-history media: copies the cached file of a message that is
@@ -291,10 +293,16 @@ public final class MgHistoryMedia {
 
     private static boolean copyStream(File src, File keyFile, File dest, long remaining) {
         File parent = dest.getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
+        if (parent == null) return false;
+        if (!parent.exists()) parent.mkdirs();
+        // An existing media file can itself end in .tmp. Never truncate a name we did not create.
+        File tmp;
+        try {
+            tmp = File.createTempFile("mg-copy-", ".tmp", parent);
+        } catch (IOException e) {
+            FileLog.e(e);
+            return false;
         }
-        File tmp = new File(dest.getAbsolutePath() + ".tmp");
         boolean ok = false;
         try (InputStream in = keyFile != null ? new EncryptedFileInputStream(src, keyFile) : new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(tmp)) {
@@ -318,6 +326,22 @@ public final class MgHistoryMedia {
         return ok;
     }
 
+    // The writer only generates direct children here. Do not follow a link into the legacy directory.
+    static File ownedMediaFile(String path) {
+        String prefix = getDirPrefix();
+        if (path == null || !path.startsWith(prefix)
+                || path.indexOf(File.separatorChar, prefix.length()) != -1) return null;
+        File file = new File(path);
+        if (!file.isFile()) return null;
+        try {
+            File expected = new File(ApplicationLoader.getFilesDirFixed().getCanonicalFile(), DIR_NAME + "/owned");
+            return file.getCanonicalFile().equals(new File(expected, file.getName())) ? file : null;
+        } catch (IOException e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
     /** Deletes saved files (paths from trimmed / forgotten entries) after any pending copy. */
     public static void deleteAsync(Collection<String> paths) {
         if (paths == null || paths.isEmpty()) {
@@ -325,17 +349,13 @@ public final class MgHistoryMedia {
         }
         final ArrayList<String> copy = new ArrayList<>(paths);
         getQueue().postRunnable(() -> {
-            String prefix = getDirPrefix();
-            for (int i = 0; i < copy.size(); i++) {
-                String path = copy.get(i);
-                // Never touch anything outside our own directory.
-                if (path == null || !path.startsWith(prefix)) {
-                    continue;
-                }
-                // hanako 2.01: shared copies (h<id>) go only when no row points at them any more
-                if (new File(path).getName().startsWith("h") && MgMessageHistory.getInstance().isReferenced(path)) {
-                    continue;
-                }
+            LinkedHashSet<String> candidates = new LinkedHashSet<>();
+            for (String path : copy) {
+                if (ownedMediaFile(path) != null) candidates.add(path);
+            }
+            // Even per-message files and thumbnails can be referenced by an unassigned old row.
+            MgMessageHistory.getInstance().removeReferencedMediaPaths(candidates, false);
+            for (String path : candidates) {
                 try {
                     new File(path).delete();
                 } catch (Throwable e) {
