@@ -246,7 +246,7 @@ public class MgMessageHistory {
         }
     }
 
-    private static TLRPC.Message deserialize(byte[] bytes) {
+    static TLRPC.Message deserialize(byte[] bytes) {
         if (bytes == null) {
             return null;
         }

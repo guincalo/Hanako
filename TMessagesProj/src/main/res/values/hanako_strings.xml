@@ -558,4 +558,24 @@
     <string name="HanakoApiRestartLater">Later</string>
     <string name="HanakoApiSummaryPending">%1$d → %2$d after restart</string>
     <string name="HanakoApiLoginButton">API ID: %1$s</string>
+    <string name="HanakoLegacyTitle">Old local archive</string>
+    <string name="HanakoLegacyInfo">Records saved before Hanako separated archives by account. They may belong to different accounts and are never added to your chats.</string>
+    <string name="HanakoLegacyUnlock">Unlock old archive</string>
+    <string name="HanakoLegacySetLock">Confirming the device screen lock is required to open this archive.</string>
+    <string name="HanakoLegacyDeleted">Deleted messages</string>
+    <string name="HanakoLegacyEdits">Earlier edits</string>
+    <string name="HanakoLegacyVanished">Vanished chats</string>
+    <string name="HanakoLegacyUnreadable">Could not read the old archive. No data was changed.</string>
+    <string name="HanakoLegacyRetry">Retry</string>
+    <string name="HanakoLegacyEmpty">No old records in this section.</string>
+    <string name="HanakoLegacyMessageUnreadable">This record could not be decoded.</string>
+    <string name="HanakoLegacyNoText">No text was stored for this record.</string>
+    <string name="HanakoLegacySaveMedia">Save media copy</string>
+    <string name="HanakoLegacySaveThumb">Save thumbnail copy</string>
+    <string name="HanakoLegacyNewer">Newer records</string>
+    <string name="HanakoLegacyOlder">Older records</string>
+    <string name="HanakoLegacyMissingMedia">That file is no longer in the old archive.</string>
+    <string name="HanakoLegacyCopyDone">Media copy saved.</string>
+    <string name="HanakoLegacyCopyFailed">Could not save the media copy. The destination may be incomplete.</string>
+    <string name="HanakoLegacySavedAt">Local archive time: %1$s</string>
 </resources>

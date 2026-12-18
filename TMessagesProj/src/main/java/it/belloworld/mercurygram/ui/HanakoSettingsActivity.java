@@ -68,6 +68,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_FEEDBACK = 112;
     private static final int ID_FLOOD_LOG = 113;
     private static final int ID_API = 114;
+    private static final int ID_LEGACY_ARCHIVE = 115;
 
     // Ghost
     private static final int ID_GHOST_ON = 200;
@@ -388,6 +389,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.link(PAGE_PRIVACY, R.drawable.msg2_secret, null);
         rows.link(PAGE_APPEARANCE, R.drawable.msg_theme, null);
         rows.button(ID_BACKUP, R.drawable.msg_download, R.string.HanakoBackupTitle, null);
+        rows.button(ID_LEGACY_ARCHIVE, R.drawable.msg_archive, R.string.HanakoLegacyTitle, null);
         rows.footer(0);
 
         rows.header(R.string.HanakoDiagnostics);
@@ -589,6 +591,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
         switch (item.id) {
             case ID_BACKUP: presentFragment(new HanakoBackupActivity(currentAccount)); break;
+            case ID_LEGACY_ARCHIVE: presentFragment(new HanakoLegacyArchiveActivity()); break;
             case ID_API: presentFragment(new HanakoApiActivity()); break;
             case ID_TELEMETRY: presentFragment(new HanakoTelemetryActivity()); break;
             case ID_FEEDBACK: HanakoTelemetryActivity.askFeedback(this, "hanako_settings", null); break;

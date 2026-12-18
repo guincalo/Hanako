@@ -553,4 +553,24 @@
     <string name="HanakoApiRestartLater">Позже</string>
     <string name="HanakoApiSummaryPending">%1$d → %2$d после перезапуска</string>
     <string name="HanakoApiLoginButton">API ID: %1$s</string>
+    <string name="HanakoLegacyTitle">Старый локальный архив</string>
+    <string name="HanakoLegacyInfo">Записи, сохранённые до разделения архивов Hanako по аккаунтам. Они могли принадлежать разным аккаунтам и не будут добавлены в чаты.</string>
+    <string name="HanakoLegacyUnlock">Открыть старый архив</string>
+    <string name="HanakoLegacySetLock">Чтобы открыть архив, подтвердите блокировку экрана устройства.</string>
+    <string name="HanakoLegacyDeleted">Удалённые сообщения</string>
+    <string name="HanakoLegacyEdits">Предыдущие версии</string>
+    <string name="HanakoLegacyVanished">Исчезнувшие чаты</string>
+    <string name="HanakoLegacyUnreadable">Не удалось прочитать старый архив. Данные не изменены.</string>
+    <string name="HanakoLegacyRetry">Повторить</string>
+    <string name="HanakoLegacyEmpty">В этом разделе нет старых записей.</string>
+    <string name="HanakoLegacyMessageUnreadable">Не удалось прочитать эту запись.</string>
+    <string name="HanakoLegacyNoText">Текст этой записи не был сохранён.</string>
+    <string name="HanakoLegacySaveMedia">Сохранить копию медиа</string>
+    <string name="HanakoLegacySaveThumb">Сохранить копию миниатюры</string>
+    <string name="HanakoLegacyNewer">Более новые записи</string>
+    <string name="HanakoLegacyOlder">Более старые записи</string>
+    <string name="HanakoLegacyMissingMedia">Этого файла больше нет в старом архиве.</string>
+    <string name="HanakoLegacyCopyDone">Копия медиа сохранена.</string>
+    <string name="HanakoLegacyCopyFailed">Не удалось сохранить копию. Файл в выбранной папке может быть неполным.</string>
+    <string name="HanakoLegacySavedAt">Локальное время сохранения: %1$s</string>
 </resources>
