@@ -2,6 +2,7 @@ package it.belloworld.mercurygram;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
 
 import org.telegram.tgnet.TLRPC;
@@ -16,6 +17,8 @@ import java.util.List;
 /** A read-only view of the pre-owner-key archive. The old slot is never interpreted as an account. */
 public final class HanakoLegacyArchive {
     private static final int PAGE_SIZE = 24;
+    // Android's default corruption handler deletes the database, even after a read-only open.
+    static final DatabaseErrorHandler PRESERVE_DAMAGED_ARCHIVE = ignored -> {};
 
     public enum Kind {
         DELETED("mg_message_history.db", "deleted_messages"),
@@ -72,8 +75,9 @@ public final class HanakoLegacyArchive {
             }
             return page;
         }
+        boolean[] corrupt = {false};
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
-                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS, ignored -> corrupt[0] = true);
              Cursor c = db.rawQuery(query(kind, before != null),
                      before == null ? null : new String[]{Long.toString(before)})) {
             long last = 0;
@@ -92,6 +96,7 @@ public final class HanakoLegacyArchive {
                 }
             }
         }
+        if (corrupt[0]) throw new IOException("old archive is damaged");
         return page;
     }
 

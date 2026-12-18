@@ -161,7 +161,7 @@ public class MgMessageHistory {
 
     private static class DbHelper extends SQLiteOpenHelper {
         DbHelper() {
-            super(ApplicationLoader.applicationContext, DB_NAME, null, DB_VERSION);
+            super(ApplicationLoader.applicationContext, DB_NAME, null, DB_VERSION, HanakoLegacyArchive.PRESERVE_DAMAGED_ARCHIVE);
         }
 
         @Override

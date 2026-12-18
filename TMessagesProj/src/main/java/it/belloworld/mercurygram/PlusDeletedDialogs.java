@@ -106,7 +106,7 @@ public final class PlusDeletedDialogs {
 
     private static final class DbHelper extends SQLiteOpenHelper {
         DbHelper() {
-            super(ApplicationLoader.applicationContext, DB_NAME, null, DB_VERSION);
+            super(ApplicationLoader.applicationContext, DB_NAME, null, DB_VERSION, HanakoLegacyArchive.PRESERVE_DAMAGED_ARCHIVE);
         }
 
         @Override
