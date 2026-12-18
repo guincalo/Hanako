@@ -267,17 +267,12 @@ public final class PlusReadLedger {
     }
 
     public static boolean onlySeenReactions(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
-        if (mid <= 0 || reactions == null || reactions.min || reactions.reactions_as_tags || reactions.results == null
-                || reactions.recent_reactions == null || reactions.recent_reactions.isEmpty()) return false;
-        int remaining = reactions.recent_reactions.size();
-        for (TLRPC.ReactionCount result : reactions.results) {
-            if (result == null || result.count <= 0 || result.count > remaining) return false;
-            remaining -= result.count;
-        }
-        if (remaining != 0) return false; // A truncated list may be missing a new reaction.
+        if (mid <= 0 || !completeReactionList(reactions) || reactions.recent_reactions.isEmpty()) return false;
         String scope = key(account, dialogId, topicId);
         if (scope == null || !PlusGhost.readsHidden(account, dialogId)) return false;
-        // Ignore the unrelated, already-read events. If every bit was clamped, require all identities.
+        // A reaction we sent is not an incoming unread. On a clamped copy the other
+        // peers still need their receipts; a newly arrived reaction on this same message wins.
+        long self = UserConfig.getInstance(account).getClientUserId();
         boolean hasUnread = false;
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
             if (event == null) return false;
@@ -288,7 +283,37 @@ public final class PlusReadLedger {
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
             String id = reactionIdentity(scope, mid, event);
             if (id == null || !unique.add(id)) return false;
-            if ((!hasUnread || event.unread) && p.getInt(id, 0) != event.date) return false;
+            boolean outgoing = !event.unread && self > 0 && event.peer_id != null && event.peer_id.user_id == self;
+            if (!outgoing && (!hasUnread || event.unread) && p.getInt(id, 0) != event.date) return false;
+        }
+        return true;
+    }
+
+    private static boolean completeReactionList(TLRPC.TL_messageReactions reactions) {
+        if (reactions == null || reactions.min || reactions.reactions_as_tags || reactions.results == null
+                || reactions.recent_reactions == null) return false;
+        int remaining = reactions.recent_reactions.size();
+        for (TLRPC.ReactionCount result : reactions.results) {
+            if (result == null || result.count <= 0 || result.count > remaining) return false;
+            remaining -= result.count;
+        }
+        return remaining == 0;
+    }
+
+    /** In a live full update every unread flag was explicitly clear, including send-as-channel
+     * echoes. This is not a cache/read receipt and does not hide a message in an unread page. */
+    public static boolean readOnlyReactionUpdate(int account, long did, TLRPC.TL_messageReactions reactions) {
+        if (!completeReactionList(reactions)) return false;
+        boolean hidden = PlusGhost.readsHidden(account, did);
+        long self = UserConfig.getInstance(account).getClientUserId();
+        if (!hidden && (self <= 0 || reactions.recent_reactions.isEmpty())) return false;
+        HashSet<String> ids = new HashSet<>();
+        for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
+            if (event == null || event.unread) return false;
+            // Keep normal reconciliation unless every listed reaction demonstrably came from us.
+            if (!hidden && (event.peer_id == null || event.peer_id.user_id != self)) return false;
+            String id = reactionIdentity("", 0, event);
+            if (id == null || !ids.add(id)) return false;
         }
         return true;
     }

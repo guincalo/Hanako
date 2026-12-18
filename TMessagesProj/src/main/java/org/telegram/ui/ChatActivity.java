@@ -522,7 +522,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     private int reactionsMentionCount;
     private int reactionJumpGeneration;
-    private boolean ghostReactionBadgeEmpty;
+    // Display projection only. Never write it into the server or cached dialog counters.
+    private int ghostReactionBadgeCount = -1, ghostReactionBasis;
+    private long ghostReactionOwner, ghostReactionDialog, ghostReactionTopic;
     private boolean checkingGhostReactionBadge;
     private FrameLayout reactionsMentiondownButton;
     private CounterView reactionsMentiondownButtonCounter;
@@ -7981,7 +7983,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         mentiondownButton.setContentDescription(LocaleController.getString(R.string.AccDescrMentionDown));
 
         reactionsMentiondownButton.setOnClickListener(view -> {
-            if (!view.isEnabled() || ghostReactionBadgeEmpty) return;
+            if (!view.isEnabled() || ghostReactionBadgeCount == 0) return;
             view.setEnabled(false);
             wasManualScroll = true;
             final int count = reactionsMentionCount, generation = reactionJumpGeneration;
@@ -7996,7 +7998,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else if (messageId == 0) {
                     if (reactionsMentionCount != count) return;
                     if (it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
-                        ghostReactionBadgeEmpty = true;
+                        setGhostReactionBadgeCount(0);
                         drawReactionsMentionButton(true);
                     } else {
                         reactionsMentionCount = 0;
@@ -11608,9 +11610,22 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
     }
 
+    private void setGhostReactionBadgeCount(int count) {
+        ghostReactionBadgeCount = count;
+        ghostReactionBasis = reactionsMentionCount;
+        ghostReactionOwner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
+        ghostReactionDialog = dialog_id;
+        ghostReactionTopic = getTopicId();
+    }
+
     private void updateReactionsMentionButton(boolean animated) {
-        reactionJumpGeneration++; // New events can replace old ones without changing the total.
-        ghostReactionBadgeEmpty = false;
+        reactionJumpGeneration++;
+        if (ghostReactionBadgeCount >= 0 && (ghostReactionBasis != reactionsMentionCount
+                || ghostReactionDialog != dialog_id || ghostReactionTopic != getTopicId()
+                || !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, ghostReactionOwner)
+                || !it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id))) {
+            ghostReactionBadgeCount = -1;
+        }
         drawReactionsMentionButton(animated);
         checkGhostReactionBadge();
     }
@@ -11627,8 +11642,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 && dialog == dialog_id && topic == getTopicId() && it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner);
         getMessagesController().checkGhostReactionBadge(dialog, topic, active, result -> {
             checkingGhostReactionBadge = false;
-            if (active.getAsBoolean() && result != null && result == 0) {
-                ghostReactionBadgeEmpty = true;
+            if (active.getAsBoolean() && result != null) {
+                // A failed refresh has no evidence to undo a still-current projection.
+                // An inexact page explicitly declines a projection (-1), leaving the raw count.
+                setGhostReactionBadgeCount(result);
                 drawReactionsMentionButton(true);
             }
             if (generation != reactionJumpGeneration) checkGhostReactionBadge();
@@ -11642,7 +11659,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         // [classic] #127: the jump button follows the bubble visibility preference, not the read state.
         final boolean hideMessageReactions = MessagesController.getGlobalMainSettings().getBoolean("hideMessageReactions", false);
         // Presentation only; never persist a filtered count or emit a read receipt.
-        int count = ghostReactionBadgeEmpty ? 0 : reactionsMentionCount;
+        int count = ghostReactionBadgeCount < 0 ? reactionsMentionCount : ghostReactionBadgeCount;
         boolean visible = !hideMessageReactions && count > 0 && (chatMode == 0 || chatMode == MODE_SUGGESTIONS);
         reactionsMentiondownButtonCounter.setCount(count, animated);
         if (visible && reactionsMentiondownButton.getTag() == null) {
@@ -24390,8 +24407,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 return;
             }
             long did = (Long) args[0];
-            if (args.length > 3 && Boolean.TRUE.equals(args[3]) && did == dialog_id
+            if (args.length > 4 && Boolean.TRUE.equals(args[3]) && did == dialog_id
+                    && (getTopicId() == 0 || getTopicId() == (long) args[4])
                     && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
+                // A fresh incoming reaction can replace an old one at the same raw total.
+                // A poll, our own click, or a clamped replay is not that evidence.
+                ghostReactionBadgeCount = -1;
+                reactionsMentionCount = Math.max(1, reactionsMentionCount);
                 updateReactionsMentionButton(true);
             }
             doOnIdle(() -> {
@@ -25433,12 +25455,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         } else if (id == NotificationCenter.dialogsUnreadReactionsCounterChanged) {
             long dialogId = (long) args[0];
             long topicId = (long) args[1];
-            if (dialogId == dialog_id && ((!isTopic && (!ChatObject.isMonoForum(currentChat) || getTopicId() == 0)) || topicId == getTopicId())) {
+            if (dialogId == dialog_id && topicId == getTopicId()) {
                 reactionsMentionCount = (int) args[2];
-                ArrayList<Integer> messages = null;
-                if (args[2] != null) {
-                    messages = (ArrayList<Integer>) args[3];
-                }
+                ArrayList<Integer> messages = (ArrayList<Integer>) args[3];
+                if (messages != null && !messages.isEmpty()) ghostReactionBadgeCount = -1;
                 if (messages != null) {
                     for (int i = 0; i < messages.size(); i++) {
                         int messageId = messages.get(i);
@@ -31415,6 +31435,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     @Override
     public void onResume() {
         super.onResume();
+        ghostReactionBadgeCount = -1; // Events may have changed while the chat was not observing them.
         updateReactionsMentionButton(false); // [classic] #127: refresh after changing the display preference.
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();

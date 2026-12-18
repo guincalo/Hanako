@@ -19905,9 +19905,10 @@ public class MessagesStorage extends BaseController {
     }
 
     public void markMessageReactionsAsRead(long dialogId, long topicId, int messageId) {
-        final long owner = getUserConfig().getClientUserId();
+        final long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         executeInStorageQueue(() -> {
-            if (owner != 0 && owner == getUserConfig().getClientUserId() && messageId > 0
+            if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
+            if (messageId > 0
                     && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)) {
                 // A topic message can have a counted row in both scopes. Older Ghost builds
                 // also filed headerless General reactions under the dialog rather than topic 1.
@@ -19915,7 +19916,7 @@ public class MessagesStorage extends BaseController {
                 int previousTopicCount = topicId != 0 ? persistGhostReactionRead(dialogId, topicId, messageId) : 0;
                 if (previousDialogCount > 0 || previousTopicCount > 0) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (owner == getUserConfig().getClientUserId()
+                        if (it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)
                                 && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)) {
                             if (previousDialogCount > 0) {
                                 getMessagesController().onGhostReactionReadCommitted(dialogId, 0, previousDialogCount);
