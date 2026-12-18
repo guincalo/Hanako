@@ -12,6 +12,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FlagSecureReason;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
@@ -25,26 +26,27 @@ import java.io.OutputStream;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import it.belloworld.mercurygram.HanakoLegacyArchive;
 import it.belloworld.mercurygram.HanakoLegacyArchive.Kind;
 
 public final class HanakoLegacyArchiveActivity extends BaseFragment {
-    private static final int UNLOCK = 26601;
-    private static final int COPY = 26602;
+    private static final AtomicInteger NEXT_REQUEST = new AtomicInteger(26601);
 
     private LinearLayout items;
+    private FlagSecureReason secureWindow;
     private Kind kind = Kind.DELETED;
     private final ArrayList<Long> previous = new ArrayList<>();
     private boolean unlocked;
-    private boolean checkingCredential;
     private boolean closed;
     private int generation;
+    private int unlockRequest;
+    private int copyRequest;
     private String pendingFile;
 
     @Override public View createView(Context context) {
-        unlocked = false;
-        generation++;
+        forgetView();
         actionBar.setTitle(text(R.string.HanakoLegacyTitle));
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -73,8 +75,24 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
 
     @Override public void onFragmentDestroy() {
         closed = true;
-        pendingFile = null;
+        forgetView();
         super.onFragmentDestroy();
+    }
+
+    private void forgetView() {
+        unlocked = false;
+        generation++;
+        unlockRequest = copyRequest = 0;
+        pendingFile = null;
+        if (items != null) items.removeAllViews();
+        if (secureWindow != null) {
+            secureWindow.detach();
+            secureWindow = null;
+        }
+    }
+
+    private static int requestCode() {
+        return NEXT_REQUEST.getAndUpdate(next -> next == 28671 ? 26601 : next + 1);
     }
 
     private static String text(int id) {
@@ -108,7 +126,7 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
 
     private void unlock() {
         Activity activity = getParentActivity();
-        if (activity == null || checkingCredential) return;
+        if (activity == null || unlockRequest != 0) return;
         KeyguardManager manager = (KeyguardManager) activity.getSystemService(Context.KEYGUARD_SERVICE);
         Intent confirm = manager == null || !manager.isDeviceSecure() ? null
                 : manager.createConfirmDeviceCredentialIntent(text(R.string.HanakoLegacyTitle), text(R.string.HanakoLegacyInfo));
@@ -117,10 +135,10 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
             return;
         }
         try {
-            checkingCredential = true;
-            startActivityForResult(confirm, UNLOCK);
+            unlockRequest = requestCode();
+            startActivityForResult(confirm, unlockRequest);
         } catch (Exception e) {
-            checkingCredential = false;
+            unlockRequest = 0;
             label(text(R.string.HanakoLegacySetLock), false);
         }
     }
@@ -197,8 +215,10 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
             picker.setType("application/octet-stream");
             picker.putExtra(Intent.EXTRA_TITLE, source.getName());
             pendingFile = path;
-            startActivityForResult(picker, COPY);
+            copyRequest = requestCode();
+            startActivityForResult(picker, copyRequest);
         } catch (Exception e) {
+            copyRequest = 0;
             pendingFile = null;
             label(text(R.string.HanakoLegacyCopyFailed), false);
         }
@@ -206,18 +226,26 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
 
     @Override public void onActivityResultFragment(int request, int result, Intent data) {
         if (closed) return;
-        if (request == UNLOCK && checkingCredential) {
-            checkingCredential = false;
-            if (result == Activity.RESULT_OK) {
+        if (unlockRequest != 0 && request == unlockRequest) {
+            unlockRequest = 0;
+            Activity activity = getParentActivity();
+            if (result == Activity.RESULT_OK && activity != null && activity.getWindow() != null) {
+                if (secureWindow == null) {
+                    // Hold through pause as well, so switching apps cannot capture the last archive frame.
+                    secureWindow = new FlagSecureReason(activity.getWindow(), () -> true);
+                    secureWindow.attach();
+                }
                 unlocked = true;
                 choose(kind);
             }
-        } else if (request == COPY) {
+        } else if (copyRequest != 0 && request == copyRequest) {
+            copyRequest = 0;
             String path = pendingFile;
             pendingFile = null;
             Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
             if (path == null || uri == null || !"content".equals(uri.getScheme()) || items == null) return;
-            Context context = items.getContext().getApplicationContext();
+            LinearLayout targetView = items;
+            Context context = targetView.getContext().getApplicationContext();
             Utilities.globalQueue.postRunnable(() -> {
                 boolean copied = false;
                 try {
@@ -231,7 +259,7 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
                 }
                 int status = copied ? R.string.HanakoLegacyCopyDone : R.string.HanakoLegacyCopyFailed;
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!closed && items != null) label(text(status), false);
+                    if (!closed && items == targetView) label(text(status), false);
                 });
             });
         }

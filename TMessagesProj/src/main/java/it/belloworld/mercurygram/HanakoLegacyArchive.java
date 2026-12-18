@@ -62,7 +62,7 @@ public final class HanakoLegacyArchive {
     static String query(Kind kind, boolean older) {
         String fields = kind == Kind.VANISHED ? "title, last_text" : "CASE WHEN length(data)<=262144 THEN data END, media_path, thumb_path";
         return "SELECT rowid, when_ms, " + fields + " FROM " + kind.table
-                + " WHERE (account >= 0 OR account IS NULL)" + (older ? " AND rowid < ?" : "")
+                + " WHERE ((typeof(account)='integer' AND account >= 0) OR account IS NULL)" + (older ? " AND rowid < ?" : "")
                 + " ORDER BY rowid DESC LIMIT " + (PAGE_SIZE + 1);
     }
 
