@@ -774,8 +774,8 @@ public class MgMessageHistory {
     private void forgetFile(android.database.sqlite.SQLiteDatabase db, String path, int note) {
         String[] a = {path};
         for (String t : new String[]{TBL_DELETED, TBL_EDITED}) {
-            db.execSQL("UPDATE " + t + " SET media_path=NULL, media_note=" + note + " WHERE media_path=?", a);
-            db.execSQL("UPDATE " + t + " SET thumb_path=NULL WHERE thumb_path=?", a);
+            db.execSQL("UPDATE " + t + " SET media_path=NULL, media_note=" + note + " WHERE account<0 AND media_path=?", a);
+            db.execSQL("UPDATE " + t + " SET thumb_path=NULL WHERE account<0 AND thumb_path=?", a);
         }
     }
 
