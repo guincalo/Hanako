@@ -134,8 +134,8 @@ jobs:
 
       - name: De-google and configure (CI only)
         env:
-          HANAKO_TELEMETRY_ENDPOINT: ${{ steps.prep.outputs.private == 'true' && secrets.HANAKO_TELEMETRY_ENDPOINT || '' }}
-          HANAKO_TELEMETRY_KEY: ${{ steps.prep.outputs.private == 'true' && secrets.HANAKO_TELEMETRY_KEY || '' }}
+          HANAKO_TELEMETRY_ENDPOINT: ''
+          HANAKO_TELEMETRY_KEY: ''
         run: |
           set -euo pipefail
           sed -i -e '/com\.google\.android\.play/d' -e '/play-services/d' TMessagesProj/build.gradle
