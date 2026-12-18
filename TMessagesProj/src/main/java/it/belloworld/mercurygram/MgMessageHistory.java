@@ -760,10 +760,9 @@ public class MgMessageHistory {
     private static volatile long lastCapCheck;
 
     /** Drops referenced paths from a proposed deletion batch. An unreadable archive permits no deletion. */
-    void removeReferencedMediaPaths(Set<String> candidates, boolean legacyOnly) {
+    void removeReferencedMediaPaths(Set<String> candidates) {
         if (candidates.isEmpty()) return;
-        String where = (legacyOnly ? " WHERE (account >= 0 OR account IS NULL) AND " : " WHERE ")
-                + "(media_path IS NOT NULL OR thumb_path IS NOT NULL)";
+        String where = " WHERE media_path IS NOT NULL OR thumb_path IS NOT NULL";
         synchronized (writeLock) {
             try {
                 android.database.sqlite.SQLiteDatabase db = dbHelper.getReadableDatabase();
@@ -791,6 +790,11 @@ public class MgMessageHistory {
         }
     }
 
+    private static String mediaFileReferences(String table) {
+        return "SELECT media_path AS path, account, when_ms FROM " + table + " WHERE media_path IS NOT NULL"
+                + " UNION ALL SELECT thumb_path AS path, account, when_ms FROM " + table + " WHERE thumb_path IS NOT NULL";
+    }
+
     /**
      * Drops the oldest media copies while the folder is over the storage limit (the messages
      * themselves stay). At most every 5 minutes unless forced. Off the UI thread.
@@ -815,22 +819,16 @@ public class MgMessageHistory {
         }
         final long target = cap - cap / 10;
         ArrayList<String> paths = new ArrayList<>();
-        CursorBody collect = c -> {
-            while (c.moveToNext()) {
-                if (!c.isNull(0)) paths.add(c.getString(0));
-                if (!c.isNull(1)) paths.add(c.getString(1));
-            }
-        };
-        String eligible = " WHERE account<0 AND (media_path IS NOT NULL OR thumb_path IS NOT NULL)";
-        readCursor("SELECT media_path, thumb_path, when_ms FROM " + TBL_DELETED + eligible
-                + " UNION ALL SELECT media_path, thumb_path, when_ms FROM " + TBL_EDITED + eligible
-                + " ORDER BY when_ms ASC LIMIT 20000", new String[0], collect);
+        // Apply the bound to distinct, evictable files, not rows. Thousands of forwards may share
+        // one file, and one unassigned (including NULL) reference is enough to protect it.
+        readCursor("SELECT path FROM (" + mediaFileReferences(TBL_DELETED) + " UNION ALL " + mediaFileReferences(TBL_EDITED)
+                + ") GROUP BY path HAVING MIN(CASE WHEN account<0 THEN 1 ELSE 0 END)=1"
+                + " ORDER BY MIN(when_ms), path LIMIT 40000", new String[0], c -> {
+            while (c.moveToNext()) paths.add(c.getString(0));
+        });
         ArrayList<String> drop = new ArrayList<>();
-        HashSet<String> reclaimable = new HashSet<>(paths);
-        removeReferencedMediaPaths(reclaimable, true);
         for (int i = 0; i < paths.size() && total > target; i++) {
             String p = paths.get(i);
-            if (!reclaimable.remove(p)) continue;
             File f = MgHistoryMedia.ownedMediaFile(p);
             if (f == null) continue;
             total -= f.length();

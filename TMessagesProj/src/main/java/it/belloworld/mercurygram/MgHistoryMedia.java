@@ -15,8 +15,8 @@ import org.telegram.tgnet.TLRPC;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -354,7 +354,7 @@ public final class MgHistoryMedia {
                 if (ownedMediaFile(path) != null) candidates.add(path);
             }
             // Even per-message files and thumbnails can be referenced by an unassigned old row.
-            MgMessageHistory.getInstance().removeReferencedMediaPaths(candidates, false);
+            MgMessageHistory.getInstance().removeReferencedMediaPaths(candidates);
             for (String path : candidates) {
                 try {
                     new File(path).delete();
