@@ -3066,6 +3066,10 @@ public class MessagesStorage extends BaseController {
         public int unreadCount;
     }
 
+    public void readAllDialogs(int folderId) {
+        readAllDialogs(folderId, PlusUtil.NO_OWNER);
+    }
+
     public void readAllDialogs(int folderId, long explicitReadOwner) {
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
