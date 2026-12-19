@@ -15601,6 +15601,8 @@ public class MessagesStorage extends BaseController {
                 LongSparseArray<ArrayList<Integer>> savedMessagesByDialogs = new LongSparseArray<>();
                 HashMap<TopicKey, int[]> topicsMessagesToUpdate = new HashMap<>();
                 LongSparseArray<ArrayList<Integer>> messagesByDialogs = new LongSparseArray<>();
+                final boolean hanakoDelete = messages instanceof it.belloworld.mercurygram.MgMessageHistory.RemoteDeletes remote
+                        && remote.belongsTo(currentAccount) && getUserConfig().mg.savedMessagesHistory;
                 String ids = TextUtils.join(",", messages);
                 ArrayList<File> filesToDelete = new ArrayList<>();
                 ArrayList<String> namesToDelete = new ArrayList<>();
@@ -15688,6 +15690,13 @@ public class MessagesStorage extends BaseController {
                         int mid = cursor.intValue(5);
                         long topicId = 0;
                         unknownMessagesInTopics.remove((Integer) mid);
+                        // A Hanako archive must not re-open with its deleted topic row still live.
+                        if (hanakoDelete && (dialogId != 0 || DialogObject.isUserDialog(did))
+                                && it.belloworld.mercurygram.MgDeletedRetention.shouldSave(currentAccount, did)) {
+                            ArrayList<Integer> cached = messagesByDialogs.get(did);
+                            if (cached == null) messagesByDialogs.put(did, cached = new ArrayList<>());
+                            if (!cached.contains(mid)) cached.add(mid);
+                        }
 
                         NativeByteBuffer data = cursor.byteBufferValue(1);
                         if (data != null) {
@@ -17091,6 +17100,10 @@ public class MessagesStorage extends BaseController {
 
     // put messages in data base while load history
     public void putMessages(TLRPC.messages_Messages messages, long dialogId, int load_type, int max_id, boolean createDialog, int mode, long threadMessageId) {
+        final long topicEditOwner = load_type == -2 && DialogObject.isChatDialog(dialogId)
+                && getUserConfig().mg.savedMessagesHistory
+                ? it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount)
+                : it.belloworld.mercurygram.PlusUtil.NO_OWNER;
         storageQueue.postRunnable(() -> {
             SQLitePreparedStatement state_messages = null;
             SQLitePreparedStatement state_messages_topics = null;
@@ -17285,10 +17298,22 @@ public class MessagesStorage extends BaseController {
                             channelId = message.peer_id.channel_id;
                         }
 
+                        long existingEditTopicId = 0;
                         if (load_type == -2) {
-                            cursor = database.queryFinalized(String.format(Locale.US, "SELECT mid, data, ttl, mention, read_state, send_state, custom_params FROM messages_v2 WHERE mid = %d AND uid = %d", message.id, MessageObject.getDialogId(message)));
-                            boolean exist;
-                            if (exist = cursor.next()) {
+                            long editDialogId = MessageObject.getDialogId(message);
+                            cursor = database.queryFinalized(String.format(Locale.US, "SELECT mid, data, ttl, mention, read_state, send_state, custom_params FROM messages_v2 WHERE mid = %d AND uid = %d", message.id, editDialogId));
+                            boolean exist = cursor.next();
+                            // A forum message loaded only through its topic still has a cached row to update.
+                            if (!exist && editDialogId == dialogId && getUserConfig().mg.savedMessagesHistory
+                                    && it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, topicEditOwner)
+                                    && it.belloworld.mercurygram.MgDeletedRetention.shouldSave(currentAccount, dialogId)) {
+                                cursor.dispose();
+                                cursor = null;
+                                cursor = database.queryFinalized("SELECT mid, data, ttl, mention, read_state, send_state, custom_params, topic_id FROM messages_topics WHERE mid = ? AND uid = ? AND topic_id != 0 ORDER BY rowid DESC LIMIT 1", message.id, dialogId);
+                                exist = cursor.next();
+                                if (exist) existingEditTopicId = cursor.longValue(7);
+                            }
+                            if (exist) {
                                 NativeByteBuffer data = cursor.byteBufferValue(1);
                                 if (data != null) {
                                     TLRPC.Message oldMessage = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
@@ -17424,7 +17449,9 @@ public class MessagesStorage extends BaseController {
                             SQLitePreparedStatement currentState;
                             long topicId = threadMessageId;
                             if (isTopicMessage) {
-                                if (topicId == 0) {
+                                if (existingEditTopicId != 0) {
+                                    topicId = existingEditTopicId;
+                                } else if (topicId == 0) {
                                     topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(message.dialog_id));
                                 }
                                 if (topicId == 0) {
@@ -17438,6 +17465,7 @@ public class MessagesStorage extends BaseController {
                                     changedSavedMessages.add(message);
                                 }
                             } else {
+                                if (existingEditTopicId != 0) continue;
                                 currentState = state_messages;
                             }
 
@@ -17531,7 +17559,7 @@ public class MessagesStorage extends BaseController {
                             }
                         }
 
-                        if (threadMessageId == 0 || load_type == -2) {
+                        if (existingEditTopicId == 0 && (threadMessageId == 0 || load_type == -2)) {
                             if (MediaDataController.canAddMessageToMedia(message)) {
                                 state_media.requery();
                                 state_media.bindInteger(1, message.id);
@@ -17549,13 +17577,16 @@ public class MessagesStorage extends BaseController {
                                 }
                             }
                         }
-                        long topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(message.dialog_id));
-                        if (threadMessageId != 0 || (load_type == -2 && topicId != 0)) {
+                        long topicId = existingEditTopicId != 0 ? existingEditTopicId : threadMessageId;
+                        if (topicId == 0 && load_type == -2) {
+                            topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(message.dialog_id));
+                        }
+                        if (topicId != 0) {
                             if (MediaDataController.canAddMessageToMedia(message)) {
                                 state_media_topics.requery();
                                 state_media_topics.bindInteger(1, message.id);
                                 state_media_topics.bindLong(2, dialogId);
-                                state_media_topics.bindLong(3, threadMessageId != 0 ? threadMessageId : topicId);
+                                state_media_topics.bindLong(3, topicId);
                                 state_media_topics.bindInteger(4, message.date);
                                 state_media_topics.bindInteger(5, MediaDataController.getMediaType(message));
                                 state_media_topics.bindByteBuffer(6, data);

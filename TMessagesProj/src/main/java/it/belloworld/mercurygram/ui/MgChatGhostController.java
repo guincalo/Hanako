@@ -7,7 +7,6 @@ import org.telegram.ui.ChatActivity;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Set;
 
 import it.belloworld.mercurygram.MgMessageHistory;
 
@@ -35,12 +34,13 @@ public final class MgChatGhostController {
         ArrayList<Integer> mgDeleteList = markAsDeletedMessages;
         if (host.getUserConfig().mg.savedMessagesHistory && host.getChatMode() == ChatActivity.MODE_DEFAULT && !movedToScheduled) {
             final int account = host.getCurrentAccount();
-            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(account, -channelId);
+            if (!(markAsDeletedMessages instanceof MgMessageHistory.RemoteDeletes)
+                    || !((MgMessageHistory.RemoteDeletes) markAsDeletedMessages).belongsTo(account)) return mgDeleteList;
             long now = System.currentTimeMillis();
             for (int i = 0; i < resolved.size(); i++) {
                 MessageObject mo = resolved.get(i);
                 long dialogId = mo.getDialogId();
-                if (!mo.scheduled && remote.contains(mo.getId())
+                if (!mo.scheduled && mo.getId() > 0 && mo.getChannelId() == channelId
                         && MgMessageHistory.keepMaskForArchive(account, dialogId, mo.messageOwner) != 0) {
                     mo.mgDeletedGhost = true;
                     mo.mgDeletedWhenMs = now;

@@ -289,7 +289,7 @@ public final class PlusReadLedger {
         return true;
     }
 
-    private static boolean completeReactionList(TLRPC.TL_messageReactions reactions) {
+    public static boolean completeReactionList(TLRPC.TL_messageReactions reactions) {
         if (reactions == null || reactions.min || reactions.reactions_as_tags || reactions.results == null
                 || reactions.recent_reactions == null) return false;
         int remaining = reactions.recent_reactions.size();

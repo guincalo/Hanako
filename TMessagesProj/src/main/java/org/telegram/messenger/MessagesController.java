@@ -17360,7 +17360,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 ArrayList<Integer> arrayList = deletedMessages.get(0);
                 if (arrayList == null) {
-                    arrayList = new ArrayList<>();
+                    arrayList = new it.belloworld.mercurygram.MgMessageHistory.RemoteDeletes(currentAccount);
                     deletedMessages.put(0, arrayList);
                 }
                 arrayList.addAll(update.messages);
@@ -17896,7 +17896,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 long dialogId = -update.channel_id;
                 ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
                 if (arrayList == null) {
-                    arrayList = new ArrayList<>();
+                    arrayList = new it.belloworld.mercurygram.MgMessageHistory.RemoteDeletes(currentAccount);
                     deletedMessages.put(dialogId, arrayList);
                 }
                 arrayList.addAll(update.messages);
@@ -18128,23 +18128,27 @@ public class MessagesController extends BaseController implements NotificationCe
 
                 final long topicId = isMonoForum(dialogId) && ChatObject.canManageMonoForum(currentAccount, dialogId) ? DialogObject.getPeerDialogId(update.saved_peer_id) : update.top_msg_id;
                 long reactionTopicId = getReactionTopicId(dialogId, update.top_msg_id, update.saved_peer_id, chatsDict::get, usersDict.get(dialogId));
-                // The exact same unread event can be replayed after relaunch. An unknown
-                // reaction never opts out of the usual unread-state reconciliation.
-                boolean locallySeen = update.updateUnreadState
-                        && (it.belloworld.mercurygram.PlusReadLedger.readOnlyReactionUpdate(currentAccount, dialogId, update.reactions)
+                // Our send/remove acknowledgement is not evidence of an incoming reaction,
+                // even if the server omitted the reactor list. An actual unread event still wins below.
+                boolean ownGhostAck = update.fromOwnReactionSend
+                        && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
+                boolean localOrSeen = update.updateUnreadState
+                        && (ownGhostAck || it.belloworld.mercurygram.PlusReadLedger.readOnlyReactionUpdate(currentAccount, dialogId, update.reactions)
                         || it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions));
                 it.belloworld.mercurygram.PlusReadLedger.clampReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions);
                 getMessagesStorage().updateMessageReactions(dialogId, update.msg_id, update.reactions);
 
-                if (update.updateUnreadState) {
+                boolean unread = update.updateUnreadState && MessageObject.hasUnreadReactions(update.reactions);
+                // A partial echo with no new unread event cannot clear an existing incoming one, either.
+                if (update.updateUnreadState && (unread || !ownGhostAck
+                        || it.belloworld.mercurygram.PlusReadLedger.completeReactionList(update.reactions))) {
                     SparseBooleanArray sparseBooleanArray = new SparseBooleanArray();
-                    boolean unread = MessageObject.hasUnreadReactions(update.reactions);
                     sparseBooleanArray.put(update.msg_id, unread);
                     if (BuildVars.DEBUG_PRIVATE_VERSION) {
                         FileLog.d("check reactions for " + dialogId + " " + topicId);
                     }
                     long badgeTopicId = reactionBadgeTopicId(dialogId, topicId, reactionTopicId);
-                    checkUnreadReactionsInternal(dialogId, badgeTopicId, sparseBooleanArray, true, locallySeen && !unread);
+                    checkUnreadReactionsInternal(dialogId, badgeTopicId, sparseBooleanArray, true, localOrSeen && !unread);
                 }
                 if (updatesOnMainThread == null) {
                     updatesOnMainThread = new ArrayList<>();
@@ -18404,13 +18408,8 @@ public class MessagesController extends BaseController implements NotificationCe
 
         if (editingMessages != null) {
             for (int b = 0, size = editingMessages.size(); b < size; b++) {
-                TLRPC.TL_messages_messages messagesRes = new TLRPC.TL_messages_messages();
-                ArrayList<MessageObject> messageObjects = editingMessages.valueAt(b);
-                for (int a = 0, size2 = messageObjects.size(); a < size2; a++) {
-                    messagesRes.messages.add(messageObjects.get(a).messageOwner);
-                }
-                it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveEditsBefore(currentAccount, editingMessages.keyAt(b), messagesRes.messages);
-                getMessagesStorage().putMessages(messagesRes, editingMessages.keyAt(b), -2, 0, false, 0, 0);
+                it.belloworld.mercurygram.MgMessageHistory.getInstance().storeEditedMessages(
+                        currentAccount, editingMessages.keyAt(b), editingMessages.valueAt(b));
             }
             LongSparseArray<ArrayList<MessageObject>> editingMessagesFinal = editingMessages;
             getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
@@ -20068,7 +20067,8 @@ public class MessagesController extends BaseController implements NotificationCe
                         dialog.unread_reactions_count = 0;
                     }
                     getMessagesStorage().updateUnreadReactionsCount(dialogId, 0, dialog.unread_reactions_count);
-                    if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) {
+                    if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0
+                            || it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)) {
                         getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, topicId, dialog.unread_reactions_count, newUnreadMessages);
                     }
                 } else {

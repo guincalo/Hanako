@@ -8014,7 +8014,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         reactionsMentiondownButton.setOnLongClickListener(view -> {
             scrimPopupWindow = ReadAllMentionsMenu.show(ReadAllMentionsMenu.TYPE_REACTIONS, getParentActivity(), getParentLayout(), contentView, view, getResourceProvider(), () -> {
                 for (int i = 0; i < messages.size(); i++) {
-                    messages.get(i).markReactionsAsRead();
+                    MessageObject message = messages.get(i);
+                    if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)
+                            || message.getDialogId() == dialog_id) message.markReactionsAsRead();
                 }
                 reactionsMentionCount = 0;
                 updateReactionsMentionButton(true);
@@ -11356,7 +11358,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (fragmentView == null) {
             return;
         }
-        BaseCell cell = findMessageCell(messageId, false);
+        BaseCell cell = findMessageCell(messageId, false,
+                it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id) ? dialog_id : 0);
         if (cell instanceof ChatMessageCell) {
             final ChatMessageCell messageCell = (ChatMessageCell) cell;
             final TLRPC.MessagePeerReaction reaction = messageCell.getMessageObject().getRandomUnreadReaction();
@@ -25462,14 +25465,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (messages != null) {
                     for (int i = 0; i < messages.size(); i++) {
                         int messageId = messages.get(i);
-                        BaseCell cell = findMessageCell(messageId, true);
+                        boolean ghostScoped = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
+                        BaseCell cell = findMessageCell(messageId, true, ghostScoped ? dialogId : 0);
                         if (cell != null && reactionsMentionCount > 0) {
                             reactionsMentionCount--;
                             // forkgram-classic: upstream dropped the `boolean updateReactions` arg;
                             // method now only handles the reactions table.
                             getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageId);
                             AndroidUtilities.runOnUIThread(() -> {
-                                playReactionAnimation(messageId);
+                                if (!ghostScoped || dialog_id == dialogId && getTopicId() == topicId) playReactionAnimation(messageId);
                             }, 200);
                         }
                     }
@@ -34519,6 +34523,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     public BaseCell findMessageCell(int id, boolean visibleForUser) {
+        return findMessageCell(id, visibleForUser, 0);
+    }
+
+    private BaseCell findMessageCell(int id, boolean visibleForUser, long reactionDialog) {
         if (chatListView == null) {
             return null;
         }
@@ -34530,7 +34538,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             } else if (child instanceof ChatActionCell) {
                 messageObject = ((ChatActionCell) child).getMessageObject();
             } else continue;
-            if (messageObject != null && messageObject.getId() == id) {
+            if (messageObject != null && messageObject.getId() == id
+                    && (reactionDialog == 0 || !messageObject.mgDeletedGhost && messageObject.getDialogId() == reactionDialog)) {
                 if (visibleForUser) {
                     float clipTop = chatListViewPaddingTop - chatListViewPaddingVisibleOffset - AndroidUtilities.dp(4);
                     if (child.getY() + child.getMeasuredHeight() < clipTop || child.getY() > chatListView.getMeasuredHeight() - blurredViewBottomOffset) {

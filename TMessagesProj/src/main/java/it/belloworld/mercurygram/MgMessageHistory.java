@@ -3,10 +3,9 @@ package it.belloworld.mercurygram;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteOpenHelper;
-import android.os.SystemClock;
 import android.util.LongSparseArray;
 import android.util.SparseArray;
-import android.util.SparseLongArray;
+import android.util.SparseBooleanArray;
 
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.messenger.ApplicationLoader;
@@ -75,7 +74,6 @@ public class MgMessageHistory {
         final LongSparseArray<List<Entry>> deleted = new LongSparseArray<>();
         final LongSparseArray<SparseArray<Long>> when = new LongSparseArray<>();
         final LongSparseArray<Set<Integer>> edited = new LongSparseArray<>();
-        final LongSparseArray<SparseLongArray> pending = new LongSparseArray<>();
 
         Cache(long owner) {
             this.owner = owner;
@@ -117,6 +115,7 @@ public class MgMessageHistory {
             this.dialogId = dialogId;
             this.mid = mid;
             this.whenMs = whenMs;
+            if (message != null) message.id = mid; // The SQLite row key is authoritative.
             this.message = snapshot == null ? message : null;
             this.mediaPath = mediaPath;
             this.thumbPath = thumbPath;
@@ -136,6 +135,7 @@ public class MgMessageHistory {
         private TLRPC.Message newDisplayMessage() {
             TLRPC.Message copy = deserialize(snapshot);
             if (copy != null) {
+                copy.id = mid;
                 MgHistoryMedia.apply(copy, mediaPath, thumbPath);
             }
             return copy;
@@ -266,6 +266,47 @@ public class MgMessageHistory {
         }
     }
 
+    /** The old row can be Telegram's optimistic edit draft, with the original in its rollback data. */
+    private static TLRPC.Message deserializeBeforeLocalEdit(byte[] bytes, long userId) {
+        if (bytes == null) return null;
+        NativeByteBuffer row = null;
+        try {
+            row = new NativeByteBuffer(bytes.length);
+            row.writeBytes(bytes);
+            row.buffer.rewind();
+            TLRPC.Message old = TLRPC.Message.TLdeserialize(row, row.readInt32(true), true);
+            old.send_state = MessageObject.MESSAGE_SEND_STATE_EDITING;
+            old.readAttachPath(row, userId);
+            String previous = old.params != null ? old.params.get("prevMedia") : null;
+            if (previous == null) return null;
+            SerializedData rollback = new SerializedData(android.util.Base64.decode(previous, android.util.Base64.DEFAULT));
+            try {
+                old.media = TLRPC.MessageMedia.TLdeserialize(rollback, rollback.readInt32(true), true);
+                old.message = rollback.readString(true);
+                old.attachPath = rollback.readString(true);
+                int count = rollback.readInt32(true);
+                if (count < 0 || count > rollback.remaining() / 4) return null;
+                old.entities = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    old.entities.add(TLRPC.MessageEntity.TLdeserialize(rollback, rollback.readInt32(true), true));
+                }
+                old.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+                if (count == 0) old.flags &= ~TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+                else old.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+                old.send_state = MessageObject.MESSAGE_SEND_STATE_SENT;
+                old.params = null;
+                return old;
+            } finally {
+                rollback.cleanup();
+            }
+        } catch (Exception e) {
+            // A malformed local rollback must not turn a draft into an archived revision.
+            return null;
+        } finally {
+            if (row != null) row.reuse();
+        }
+    }
+
     /**
      * Archive messages about to be deleted by the server. Must be called
      * <b>before</b> {@code MessagesStorage.markMessagesAsDeleted}; it enqueues
@@ -276,64 +317,50 @@ public class MgMessageHistory {
         if (!UserConfig.getInstance(account).mg.savedMessagesHistory || mids == null || mids.isEmpty()) {
             return;
         }
-        Cache cache = cacheFor(account);
-        if (cache == null) return;
-        markRemote(cache.pending, dialogId, mids);
-        archive(account, cache.owner, dialogId, mids, true, null);
+        if (!(mids instanceof RemoteDeletes)) return;
+        RemoteDeletes event = (RemoteDeletes) mids;
+        if (event.belongsTo(account)) archive(account, event.owner, dialogId, mids, true, null);
     }
 
-    // Keeps remote deleted mids briefly per (account, dialogKey) so multiple open ChatActivity fragments
-    // (chat + topic/preview/parent) see the same server delete without racing to consume it.
-    private static final long REMOTE_TTL_MS = 10_000L;
-    private void markRemote(LongSparseArray<SparseLongArray> remotePending, long dialogId, Collection<Integer> mids) {
-        if (mids == null || mids.isEmpty()) {
-            return;
+    /** Tags only a server delete batch. All observers receive the same list, even after a UI delay. */
+    public static final class RemoteDeletes extends ArrayList<Integer> {
+        private final long owner;
+        private final int account;
+
+        public RemoteDeletes(int account) {
+            this.account = account;
+            owner = UserConfig.getInstance(account).mg.savedMessagesHistory ? PlusUtil.archiveOwner(account) : PlusUtil.NO_OWNER;
         }
-        long now = SystemClock.elapsedRealtime();
-        synchronized (remotePending) {
-            if (remotePending.size() > 256) {
-                remotePending.clear();
-            }
-            SparseLongArray map = remotePending.get(dialogId);
-            if (map == null) {
-                map = new SparseLongArray();
-                remotePending.put(dialogId, map);
-            } else {
-                for (int i = map.size() - 1; i >= 0; i--) {
-                    if (now - map.valueAt(i) > REMOTE_TTL_MS) {
-                        map.removeAt(i);
-                    }
-                }
-            }
-            for (Integer mid : mids) {
-                if (mid != null && mid > 0) {
-                    map.put(mid, now);
-                }
-            }
+
+        public boolean belongsTo(int account) {
+            return this.account == account && PlusUtil.ownsArchive(account, owner);
         }
     }
 
-    /** Returns live server-deleted mids for this key within the active window (non-destructive across observers). */
-    public Set<Integer> takeRemote(int account, long dialogId) {
-        Cache cache = cacheFor(account);
-        if (cache == null) return Collections.emptySet();
-        LongSparseArray<SparseLongArray> remotePending = cache.pending;
-        long now = SystemClock.elapsedRealtime();
-        synchronized (remotePending) {
-            SparseLongArray map = remotePending.get(dialogId);
-            if (map == null || map.size() == 0) {
-                return Collections.emptySet();
-            }
-            HashSet<Integer> out = new HashSet<>(map.size());
-            for (int i = map.size() - 1; i >= 0; i--) {
-                if (now - map.valueAt(i) > REMOTE_TTL_MS) {
-                    map.removeAt(i);
-                } else {
-                    out.add(map.keyAt(i));
+    public void storeEditedMessages(int account, long dialogId, ArrayList<MessageObject> edits) {
+        TLRPC.TL_messages_messages batch = new TLRPC.TL_messages_messages();
+        // Catch-up can deliver several revisions of the same message in one update array.
+        // Queue each repeated ID after the preceding replacement, not before the whole batch.
+        SparseBooleanArray queued = edits.size() > 1 && UserConfig.getInstance(account).mg.savedMessagesHistory
+                && MgDeletedRetention.shouldSave(account, dialogId) ? new SparseBooleanArray() : null;
+        for (int i = 0; i < edits.size(); i++) {
+            TLRPC.Message message = edits.get(i).messageOwner;
+            if (queued != null) {
+                if (queued.get(message.id)) {
+                    storeEditBatch(account, dialogId, batch);
+                    batch = new TLRPC.TL_messages_messages();
+                    queued.clear();
                 }
+                queued.put(message.id, true);
             }
-            return out;
+            batch.messages.add(message);
         }
+        storeEditBatch(account, dialogId, batch);
+    }
+
+    private void storeEditBatch(int account, long dialogId, TLRPC.TL_messages_messages batch) {
+        archiveEditsBefore(account, dialogId, batch.messages);
+        MessagesStorage.getInstance(account).putMessages(batch, dialogId, -2, 0, false, 0, 0);
     }
 
     /**
@@ -390,6 +417,18 @@ public class MgMessageHistory {
         return new Pending(uid, cv, runPlan ? plan : null);
     }
 
+    // Stock can cache a thread row without a main-history row. Prefer the latter;
+    // if only topic copies exist, use the most recently inserted one, once.
+    static String archiveQuery(long dialogId, String ids) {
+        String filter = " WHERE mid IN(" + ids + ") AND ";
+        String scope = "uid = " + dialogId;
+        // Match Telegram's separate scopes for peerless deletes in its two caches.
+        return "SELECT uid, data, send_state, mid FROM messages_v2" + filter + (dialogId != 0 ? scope : "is_channel = 0")
+                + " UNION ALL SELECT uid, data, send_state, mid FROM messages_topics t" + filter + (dialogId != 0 ? scope : "uid > 0")
+                + " AND NOT EXISTS (SELECT 1 FROM messages_v2 m WHERE m.mid=t.mid AND m.uid=t.uid)"
+                + " AND t.rowid=(SELECT MAX(x.rowid) FROM messages_topics x WHERE x.mid=t.mid AND x.uid=t.uid)";
+    }
+
     /**
      * @param replacements for edits, the new versions by mid: the old media is
      *                     only copied when the edit replaces it (otherwise the
@@ -409,17 +448,22 @@ public class MgMessageHistory {
             ArrayList<Pending> rows = new ArrayList<>();
             try {
                 String ids = android.text.TextUtils.join(",", midsCopy);
-                String where = dialogId != 0
-                        ? String.format(Locale.US, "uid = %d", dialogId)
-                        : "is_channel = 0";
-                cursor = storage.getDatabase().queryFinalized(String.format(Locale.US,
-                        "SELECT uid, data FROM messages_v2 WHERE mid IN(%s) AND %s", ids, where));
+                cursor = storage.getDatabase().queryFinalized(archiveQuery(dialogId, ids));
                 long now = System.currentTimeMillis();
                 while (cursor.next()) {
                     long uid = cursor.longValue(0);
                     byte[] bytes = cursor.byteArrayValue(1);
-                    TLRPC.Message message = deserialize(bytes);
-                    if (message == null || message.id <= 0) continue;
+                    final boolean optimisticEdit = !deleted && cursor.intValue(2) == MessageObject.MESSAGE_SEND_STATE_EDITING;
+                    TLRPC.Message message = optimisticEdit
+                            ? deserializeBeforeLocalEdit(bytes, UserConfig.getInstance(account).getClientUserId())
+                            : deserialize(bytes);
+                    int mid = cursor.intValue(3);
+                    if (message == null || message instanceof TLRPC.TL_messageEmpty || mid <= 0) continue;
+                    message.id = mid; // An acknowledged row can still contain its temporary ID.
+                    if (optimisticEdit) {
+                        bytes = serialize(message);
+                        if (bytes == null) continue;
+                    }
                     final int keep = keepMaskForArchive(account, uid, message);
                     if (keep == 0) continue;
                     MgHistoryMedia.Plan plan = null;
@@ -638,7 +682,7 @@ public class MgMessageHistory {
         final long owner = PlusUtil.archiveOwner(account);
         ArrayList<Entry> out = new ArrayList<>();
         final String sql = "SELECT when_ms, data, media_path, thumb_path FROM " + TBL_EDITED
-                + " WHERE account=? AND dialog_id=? AND mid=? ORDER BY when_ms ASC";
+                + " WHERE account=? AND dialog_id=? AND mid=? ORDER BY when_ms ASC, rowid ASC";
         readCursor(sql,
                 new String[]{Long.toString(owner), Long.toString(dialogId), Integer.toString(mid)},
                 c -> {

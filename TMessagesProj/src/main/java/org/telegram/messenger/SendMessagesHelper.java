@@ -4068,13 +4068,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return;
         }
         TLRPC.TL_messages_sendReaction req = new TLRPC.TL_messages_sendReaction();
+        final long did;
         if (messageObject.messageOwner.isThreadMessage && messageObject.messageOwner.fwd_from != null) {
-            req.peer = getMessagesController().getInputPeer(messageObject.getFromChatId());
+            did = messageObject.getFromChatId();
             req.msg_id = messageObject.messageOwner.fwd_from.saved_from_msg_id;
         } else {
-            req.peer = getMessagesController().getInputPeer(messageObject.getDialogId());
+            did = messageObject.getDialogId();
             req.msg_id = messageObject.getId();
         }
+        req.peer = getMessagesController().getInputPeer(did);
         req.add_to_recent = addToRecent;
         if (addToRecent && addedReaction != null) {
             MediaDataController.getInstance(currentAccount).recentReactions.add(0, ReactionsUtils.toTLReaction(addedReaction));
@@ -4100,13 +4102,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             req.big = true;
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (response != null) {
-                getMessagesController().processUpdates((TLRPC.Updates) response, false);
+            if (response instanceof TLRPC.Updates updates) {
+                markOwnReactionSend(updates.update, did, req.msg_id);
+                for (TLRPC.Update update : updates.updates) markOwnReactionSend(update, did, req.msg_id);
+                getMessagesController().processUpdates(updates, false);
                 if (callback != null) {
                     AndroidUtilities.runOnUIThread(callback);
                 }
             }
         });
+    }
+
+    private static void markOwnReactionSend(TLRPC.Update item, long did, int mid) {
+        if (did != 0 && item instanceof TL_update.TL_updateMessageReactions update
+                && update.msg_id == mid && DialogObject.getPeerDialogId(update.peer) == did) {
+            update.fromOwnReactionSend = true;
+        }
     }
 
     public void requestUrlAuth(String url, ChatActivity parentFragment, boolean ask) {

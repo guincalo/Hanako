@@ -1892,6 +1892,7 @@ public class TL_update {
         public TLRPC.Peer saved_peer_id;
         public TLRPC.TL_messageReactions reactions;
         public boolean updateUnreadState = true; //custom
+        public boolean fromOwnReactionSend; // Local request context, never serialized.
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
