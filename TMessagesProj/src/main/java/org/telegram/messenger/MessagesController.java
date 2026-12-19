@@ -21477,16 +21477,28 @@ public class MessagesController extends BaseController implements NotificationCe
         builder.setTopAnimationIsNew(true);
         builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
         if (offlineDialogId != 0) {
+            final int account = fragment.getCurrentAccount();
+            final long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(account);
             builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (d, w) -> {
-                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(fragment.getCurrentAccount(), offlineDialogId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
-                Bundle args = new Bundle();
-                if (DialogObject.isUserDialog(offlineDialogId)) {
-                    args.putLong("user_id", offlineDialogId);
-                } else {
-                    args.putLong("chat_id", -offlineDialogId);
-                }
-                args.putBoolean("hanako_offline_archive", true);
-                fragment.presentFragment(new ChatActivity(args));
+                if (fragment.isFinished || fragment.getCurrentAccount() != account
+                        || !it.belloworld.mercurygram.PlusUtil.ownsArchive(account, owner)) return;
+                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(account, offlineDialogId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
+                // The record step posts its snapshot to storageQueue. Open the first local
+                // page only after that snapshot (or an already-pending one) has finished.
+                MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
+                    if (fragment.isFinished || fragment.getParentActivity() == null || fragment.getCurrentAccount() != account
+                            || !it.belloworld.mercurygram.PlusUtil.ownsArchive(account, owner)) return;
+                    Bundle args = new Bundle();
+                    if (DialogObject.isUserDialog(offlineDialogId)) {
+                        args.putLong("user_id", offlineDialogId);
+                    } else {
+                        args.putLong("chat_id", -offlineDialogId);
+                    }
+                    args.putBoolean("hanako_offline_archive", true);
+                    ChatActivity archive = new ChatActivity(args);
+                    archive.setCurrentAccount(account);
+                    fragment.presentFragment(archive);
+                }));
             });
         }
         builder.setMessage(reason);

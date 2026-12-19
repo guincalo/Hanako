@@ -1084,6 +1084,12 @@ public class MgMessageHistory {
         }
         // Keep the database snapshot and cache publication ordered with purge/invalidation.
         synchronized (writeLock) {
+            if (!PlusUtil.ownsArchive(account, cache.owner)) return Collections.emptyList();
+            // Another loader may have filled the same entry while this one waited.
+            synchronized (cacheLock) {
+                List<Entry> cached = cache.deleted.get(dialogId);
+                if (cached != null) return cached;
+            }
             pruneDialog(account, cache.owner, dialogId);
             List<Entry> loaded = Collections.unmodifiableList(loadDeletedSnapshots(cache.owner, dialogId));
             SparseArray<Long> whenMap = new SparseArray<>(loaded.size());
@@ -1113,6 +1119,11 @@ public class MgMessageHistory {
             if (cached != null) return cached.contains(mid);
         }
         synchronized (writeLock) {
+            if (!PlusUtil.ownsArchive(account, cache.owner)) return false;
+            synchronized (cacheLock) {
+                Set<Integer> cached = cache.edited.get(dialogId);
+                if (cached != null) return cached.contains(mid);
+            }
             Set<Integer> loaded = getMidsForDialog(cache.owner, dialogId, true);
             if (!PlusUtil.ownsArchive(account, cache.owner)) return false;
             synchronized (cacheLock) {

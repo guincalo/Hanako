@@ -2,18 +2,18 @@ name: Hanako debug APK
 
 "on":
   push:
-    branches: [hanako-debug]
+    branches: [hanako-206-candidate-1]
 
 permissions:
   contents: read
 
 concurrency:
-  group: hanako-debug
+  group: hanako-206-candidate-1
   cancel-in-progress: true
 
 jobs:
   apk:
-    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-debug'
+    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-206-candidate-1'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -177,6 +177,7 @@ jobs:
                       keyPassword "android"
                   }
           """)
+          replace(app, 'applicationId "moe.hanako.chan.test"', 'applicationId "moe.hanako.chan.candidate"')
           replace(app, 'abiFilters "arm64-v8a", "armeabi-v7a"', 'abiFilters "arm64-v8a"')
           replace(app, "debug {\n            debuggable false", "debug {\n            debuggable true")
           replace(app,
@@ -247,7 +248,7 @@ jobs:
           signer="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
           app_id="$("$android" manifest application-id "$apk")" || fail "could not read APK application ID"
           printf 'APK path: %s\nApplication ID: %s\n' "$apk" "$app_id"
-          [[ "$app_id" == moe.hanako.chan.test ]] || fail "unexpected APK application ID: $app_id"
+          [[ "$app_id" == moe.hanako.chan.candidate ]] || fail "unexpected APK application ID: $app_id"
           debuggable="$("$android" manifest debuggable "$apk")" || fail "could not read APK debug flag"
           printf 'Debuggable: %s\n' "$debuggable"
           [[ "$debuggable" == true ]] || fail "APK is not debuggable"

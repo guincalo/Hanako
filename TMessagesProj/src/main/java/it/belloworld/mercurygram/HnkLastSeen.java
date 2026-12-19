@@ -44,11 +44,10 @@ public final class HnkLastSeen {
         if (!PlusUtil.validAccount(account) || userId <= 0 || status == null || !isEnabled(account)) {
             return;
         }
-        int now = ConnectionsManager.getInstance(account).getCurrentTime();
         if (status instanceof TLRPC.TL_userStatusOnline) {
-            record(account, userId, true, now, "online");
+            record(account, userId, true, ConnectionsManager.getInstance(account).getCurrentTime(), "online");
         } else if (status instanceof TLRPC.TL_userStatusOffline && status.expires > 0) {
-            int ts = Math.min(status.expires, now);
+            int ts = Math.min(status.expires, ConnectionsManager.getInstance(account).getCurrentTime());
             record(account, userId, true, ts, "offline");
         }
     }

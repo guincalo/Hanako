@@ -210,8 +210,23 @@ public final class HanakoTelemetry {
         void onResult(FeedbackStatus status);
     }
 
+    // Match the receiver's Python str.strip() for feedback, independent of Android's Unicode version.
+    private static boolean isFeedbackSpace(char c) {
+        return (c >= '\t' && c <= '\r') || (c >= 0x1c && c <= ' ')
+                || c == 0x85 || c == 0xa0 || c == 0x1680
+                || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029
+                || c == 0x202f || c == 0x205f || c == 0x3000;
+    }
+
+    private static String trimFeedbackSpace(String text) {
+        int start = 0, end = text.length();
+        while (start < end && isFeedbackSpace(text.charAt(start))) ++start;
+        while (end > start && isFeedbackSpace(text.charAt(end - 1))) --end;
+        return text.substring(start, end);
+    }
+
     public static String feedbackDraft(CharSequence note) {
-        return note == null ? "" : note.toString().trim();
+        return note == null ? "" : trimFeedbackSpace(note.toString().trim());
     }
 
     /** A manually submitted note is separate from consent to passive diagnostics. */
@@ -488,8 +503,22 @@ public final class HanakoTelemetry {
         if (p == null) p = new JSONObject();
         if (p.optJSONObject("days") == null) p.put("days", new JSONObject());
         if (p.optJSONArray("errors") == null) p.put("errors", new JSONArray());
-        if (p.optJSONArray("feedback") == null) p.put("feedback", new JSONArray());
+        JSONArray feedback = p.optJSONArray("feedback");
+        if (feedback == null) p.put("feedback", new JSONArray());
         pending = p;
+        if (feedback != null) {
+            boolean removed = false;
+            // Old builds queued Unicode-only blanks that the receiver does not count in its receipt.
+            for (int i = feedback.length() - 1; i >= 0; --i) {
+                JSONObject entry = feedback.optJSONObject(i);
+                Object note = entry == null ? null : entry.opt("note");
+                if (note instanceof String && trimFeedbackSpace((String) note).isEmpty()) {
+                    feedback.remove(i);
+                    removed = true;
+                }
+            }
+            if (removed) scheduleSave();
+        }
         return p;
     }
 
