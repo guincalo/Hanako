@@ -10,11 +10,12 @@ src = (root / "TMessagesProj/src/main/java/org/telegram/messenger/MessagesContro
 
 def method(name):
     start = src.index(name)
-    return src[start:src.index("\n    }", start) + 6].replace("it.belloworld.mercurygram.PlusUtil.", "Owners.")
+    return src[start:src.index("\n    }", start) + 6].replace("it.belloworld.mercurygram.PlusUtil.", "Owners.").replace("it.belloworld.mercurygram.PlusGhost.", "PlusGhost.")
 
 
 java = """import java.util.*; import java.util.concurrent.*; import java.util.function.*;
 public class Run {
+  static class PlusGhost {static boolean hidden=true;static boolean readsHidden(int a,long did){return hidden;}}
   static class Peer {long id; Peer(long k){id=k;}}
   static class Owners {static long id=-22; static boolean ownsArchive(int a,long owner){return owner==id;}}
   static class DialogObject {static long getPeerDialogId(Peer p){return p==null?0:p.id;}}
@@ -34,7 +35,7 @@ public class Run {
   static class MessagesStorage {record TopicKey(long dialogId,long topicId){static TopicKey of(long d,long t){return new TopicKey(d,t);}}}
   static class AndroidUtilities {static void runOnUIThread(Runnable r){r.run();}}
   static class NotificationCenter {static int dialogsUnreadReactionsCounterChanged=1;}
-  static class Bus {void postNotificationName(Object... args){}}
+  static class Bus {int count=-1; long did; void postNotificationName(Object... args){did=(long)args[1];count=(int)args[3];}}
   static class Disk {Map<MessagesStorage.TopicKey,Integer> counts=new HashMap<>();
     void updateDialogUnreadReactions(long d,long t,int n,boolean add){counts.merge(MessagesStorage.TopicKey.of(d,t),n,(a,b)->add?a+b:b);}
     void updateUnreadReactionsCount(long d,long t,int n){updateDialogUnreadReactions(d,t,n,false);}
@@ -91,6 +92,11 @@ public class Run {
     submit(10,0,false,true,1);check(d.unread_reactions_count==1 && disk(10,0)==1,"warm positive delta unchanged");
     submit(10,0,true,false,0);net.pending.get(14).accept(null,"timeout");
     check(d.unread_reactions_count==1 && pendingReactionCounts.isEmpty(),"failed requests retire without changing counts");
+    var group=new TLRPC.Dialog(); dialogs_dict.put(-18L,group);submit(-18,0,false,true,1);
+    check(bus.did==-18 && bus.count==1 && disk(-18,0)==1,"Ghost ordinary-channel badge hears the same live delta as private chats");
+    submit(-18,0,false,true,-1);check(bus.count==0 && disk(-18,0)==0,"Ghost ordinary-channel badge clears");
+    PlusGhost.hidden=false;bus.count=-1;submit(-18,0,false,true,1);
+    check(bus.count==-1 && disk(-18,0)==1,"ordinary non-Ghost channel retains existing notification path");
     System.out.println(checks+" callback ordering/response identity controls passed");
   } public static void main(String[] args){new Run().run();}
 }"""
