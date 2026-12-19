@@ -1,5 +1,6 @@
 package org.telegram.ui;
 
+import it.belloworld.mercurygram.PlusGhost;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.getString;
@@ -766,12 +767,13 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                         clearSelectedTopics();
                         break;
                     case read_id:
+                        long explicitReadOwner = PlusGhost.explicitReadOwner(currentAccount, false);
                         list = new ArrayList<>(selectedTopics);
                         for (int i = 0; i < list.size(); ++i) {
                             topic = topicsController.findTopic(chatId, list.get(i));
                             if (topic != null) {
-                                getMessagesController().markMentionsAsRead(-chatId, topic.id);
-                                getMessagesController().markDialogAsRead(-chatId, topic.top_message, 0, topic.topMessage != null ? topic.topMessage.date : 0, false, topic.id, 0, true, 0);
+                                getMessagesController().markMentionsAsRead(-chatId, topic.id, explicitReadOwner);
+                                getMessagesController().markDialogAsRead(-chatId, topic.top_message, 0, topic.topMessage != null ? topic.topMessage.date : 0, false, topic.id, 0, true, 0, explicitReadOwner);
                                 getMessagesStorage().updateRepliesMaxReadId(chatId, topic.id, topic.top_message, 0, true);
                             }
                         }

@@ -153,6 +153,8 @@
     <string name="PlusGhostTurnOff">Выключить режим призрака</string>
     <string name="PlusGhostSettings">Настройки режима призрака</string>
     <string name="PlusGhostOptReadOnReply">Отмечать чат прочитанным</string>
+    <string name="HanakoGhostExplicitReads">Отправлять отметки «Прочитать всё»</string>
+    <string name="HanakoGhostExplicitReadsInfo">Отправляет отметки при выборе «Прочитать всё» в архиве, темах или у счётчиков. Отметки из списка чатов отправляются и без этой настройки.</string>
     <string name="HanakoGhostReadInfo">После отправки или пересылки сообщения, реакции или голосования собеседник получит отметку о прочтении. Это не касается форумов.</string>
     <string name="PlusGhostOptForceOffline">Выходить из сети принудительно</string>
     <string name="PlusGhostSettingsInfo">Команда «Прочитать» всё равно отправляет отметку о прочтении в этот чат.</string>

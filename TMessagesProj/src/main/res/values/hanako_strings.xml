@@ -62,6 +62,8 @@
     <string name="PlusGhostTurnOff">Turn off ghost mode</string>
     <string name="PlusGhostSettings">Ghost mode settings</string>
     <string name="PlusGhostOptReadOnReply">Mark as read on interaction</string>
+    <string name="HanakoGhostExplicitReads">Send Read All receipts</string>
+    <string name="HanakoGhostExplicitReadsInfo">Send receipts when you choose Read All in Archive, topics or unread bubbles. Chat-list Mark as Read already sends receipts.</string>
     <string name="HanakoGhostReadInfo">Send a read receipt when you send or forward a message, react or vote. Does not apply to forums.</string>
     <string name="PlusGhostOptForceOffline">Go offline again if shown online</string>
     <string name="PlusGhostSettingsInfo">Choosing “Mark as read” still sends a read receipt for that chat.</string>

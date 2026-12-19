@@ -8,6 +8,7 @@
 
 package org.telegram.ui;
 
+import it.belloworld.mercurygram.PlusGhost;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.formatPluralStringComma;
@@ -7501,7 +7502,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                 }
                 newMentionsCount = 0;
-                getMessagesController().markMentionsAsRead(dialog_id, getTopicId());
+                getMessagesController().markMentionsAsRead(dialog_id, getTopicId(), PlusGhost.explicitReadOwner(currentAccount, false));
                 hasAllMentionsLocal = true;
                 showMentionDownButton(false, true);
                 if (scrimPopupWindow != null) {
@@ -8020,7 +8021,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 reactionsMentionCount = 0;
                 updateReactionsMentionButton(true);
-                getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+                getMessagesController().markReactionsAsRead(dialog_id, getTopicId(), PlusGhost.explicitReadOwner(currentAccount, false));
                 if (scrimPopupWindow != null) {
                     scrimPopupWindow.dismiss();
                 }
@@ -8093,7 +8094,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 pollVotesMentionCount = 0;
                 updatePollVotesMentionButton(true);
-                getMessagesController().markPollVotesAsRead(dialog_id, getTopicId());
+                getMessagesController().markPollVotesAsRead(dialog_id, getTopicId(), PlusGhost.explicitReadOwner(currentAccount, false));
                 if (scrimPopupWindow != null) {
                     scrimPopupWindow.dismiss();
                 }

@@ -8,6 +8,7 @@
 
 package org.telegram.ui;
 
+import it.belloworld.mercurygram.PlusGhost;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
@@ -8931,7 +8932,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         };
         builder.setItems(items, icons, (d, which) -> {
             if (which == 0) {
-                getMessagesStorage().readAllDialogs(1);
+                getMessagesStorage().readAllDialogs(1, PlusGhost.explicitReadOwner(currentAccount, false));
             } else if (which == 1 && viewPages != null) {
                 for (int a = 0; a < viewPages.length; a++) {
                     if (viewPages[a].dialogsType != 0 || viewPages[a].getVisibility() != View.VISIBLE) {
@@ -10327,13 +10328,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
+        long explicitReadOwner = PlusGhost.explicitReadOwner(currentAccount, true);
         if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
-            getMessagesController().markAllTopicsAsRead(did);
+            getMessagesController().markAllTopicsAsRead(did, explicitReadOwner);
         }
 
-        it.belloworld.mercurygram.PlusGhost.allowReads(currentAccount, did, 2000L);
-        getMessagesController().markMentionsAsRead(did, 0);
-        getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
+        getMessagesController().markMentionsAsRead(did, 0, explicitReadOwner);
+        getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0, explicitReadOwner);
 
         if (selectedDialogIndex >= 0) {
             frozenDialogsList.remove(selectedDialogIndex);
@@ -10373,12 +10374,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         for (int i = 0; i < dialogs.size(); i++) {
             long did = dialogs.get(i).id;
             TLRPC.Dialog dialog = dialogs.get(i);
+            long explicitReadOwner = PlusGhost.explicitReadOwner(currentAccount, true);
             if (getMessagesController().isForum(did) || getMessagesController().isMonoForumWithManageRights(did)) {
-                getMessagesController().markAllTopicsAsRead(did);
+                getMessagesController().markAllTopicsAsRead(did, explicitReadOwner);
             }
-            it.belloworld.mercurygram.PlusGhost.allowReads(currentAccount, did, 2000L);
-            getMessagesController().markMentionsAsRead(did, 0);
-            getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
+            getMessagesController().markMentionsAsRead(did, 0, explicitReadOwner);
+            getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0, explicitReadOwner);
         }
     }
 

@@ -8,6 +8,8 @@
 
 package org.telegram.messenger;
 
+import it.belloworld.mercurygram.PlusGhost;
+import it.belloworld.mercurygram.PlusUtil;
 import static org.telegram.messenger.MessagesController.LOAD_AROUND_DATE;
 import static org.telegram.messenger.MessagesController.LOAD_AROUND_MESSAGE;
 import static org.telegram.messenger.MessagesController.LOAD_BACKWARD;
@@ -3064,7 +3066,7 @@ public class MessagesStorage extends BaseController {
         public int unreadCount;
     }
 
-    public void readAllDialogs(int folderId) {
+    public void readAllDialogs(int folderId, long explicitReadOwner) {
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             try {
@@ -3122,6 +3124,7 @@ public class MessagesStorage extends BaseController {
                     getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
                 }
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (explicitReadOwner != PlusUtil.NO_OWNER && !PlusUtil.ownsArchive(currentAccount, explicitReadOwner)) return;
                     getMessagesController().putUsers(users, true);
                     getMessagesController().putChats(chats, true);
                     getMessagesController().putEncryptedChats(encryptedChats, true);
@@ -3129,9 +3132,9 @@ public class MessagesStorage extends BaseController {
                         long did = dialogs.keyAt(a);
                         ReadDialog dialog = dialogs.valueAt(a);
                         if (getMessagesController().isForum(did) || isForum(did, FORUM_TYPE_BOT) || getMessagesController().isMonoForumWithManageRights(did)) {
-                            getMessagesController().markAllTopicsAsRead(did);
+                            getMessagesController().markAllTopicsAsRead(did, explicitReadOwner);
                         }
-                        getMessagesController().markDialogAsRead(did, dialog.lastMid, dialog.lastMid, dialog.date, false, 0, dialog.unreadCount, true, 0);
+                        getMessagesController().markDialogAsRead(did, dialog.lastMid, dialog.lastMid, dialog.date, false, 0, dialog.unreadCount, true, 0, explicitReadOwner);
                     }
                 });
             } catch (Exception e) {

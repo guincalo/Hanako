@@ -69,7 +69,8 @@ public final class PlusGhost {
     public static final int OPT_READ_ON_SEND = 4;
     /** 0009: when the server reports this account online while this device is in use, push offline again. */
     public static final int OPT_FORCE_OFFLINE = 5;
-    public static final int OPT_COUNT = 6;
+    public static final int OPT_EXPLICIT_READS = 6;
+    public static final int OPT_COUNT = 7;
 
     /** How long a manual "mark as read" lets read receipts of that one chat through. */
     public static final long MANUAL_READ_WINDOW_MS = 10000;
@@ -82,8 +83,8 @@ public final class PlusGhost {
     private static final String MAYBE_ONLINE_KEY = "maybe_online_";
     private static final String SELF_OFFLINE_KEY = "self_offline_at_";
 
-    private static final String[] OPT_KEYS = {"reads", "typing", "online", "stories", "read_on_send", "force_offline"};
-    private static final boolean[] OPT_DEFAULTS = {true, true, true, true, true, false};
+    private static final String[] OPT_KEYS = {"reads", "typing", "online", "stories", "read_on_send", "force_offline", "explicit_reads"};
+    private static final boolean[] OPT_DEFAULTS = {true, true, true, true, true, false, false};
 
     /** A slot may be signed into another account while a manual read is in flight. */
     private static final class ReadWindow {
@@ -114,6 +115,8 @@ public final class PlusGhost {
     private static final AtomicIntegerArray startChecked = new AtomicIntegerArray(UserConfig.MAX_ACCOUNT_COUNT);
     // The request lacks a peer. A message id alone can collide across accounts and chats.
     private static final Map<TLObject, Long> contentReadDialogs = Collections.synchronizedMap(new WeakHashMap<>());
+    private record ExplicitRead(int account, long owner) {}
+    private static final Map<TLObject, ExplicitRead> explicitReads = Collections.synchronizedMap(new WeakHashMap<>());
 
     public static void noteContentRead(long dialogId, TLRPC.TL_messages_readMessageContents request) {
         if (dialogId != 0 && request != null && request.id != null && !request.id.isEmpty()) {
@@ -152,16 +155,23 @@ public final class PlusGhost {
         onSettingsChanged(account);
     }
 
-    /** true = this kind of packet is hidden (not sent) while ghost mode is on. */
+    // The opt-in is new; scope it to the login and backend, with no legacy slot fallback.
+    private static String optionKey(SharedPreferences p, int account, int opt) {
+        return opt == OPT_EXPLICIT_READS ? OPT_KEYS[opt] + "_" + PlusUtil.archiveOwner(account)
+                : PlusUtil.accountKey(p, OPT_KEYS[opt], account);
+    }
+
+    /** true = the selected Ghost option is enabled. */
     public static boolean isHidden(int account, int opt) {
         SharedPreferences p = prefs();
-        return p.getBoolean(PlusUtil.accountKey(p, OPT_KEYS[opt], account), OPT_DEFAULTS[opt]);
+        return p.getBoolean(optionKey(p, account, opt), OPT_DEFAULTS[opt]);
     }
 
     public static void setHidden(int account, int opt, boolean value) {
         HanakoTelemetry.count(HanakoTelemetry.GHOST_OPTION); // hanako: usage statistics (off by default)
         SharedPreferences p = prefs();
-        p.edit().putBoolean(PlusUtil.accountKey(p, OPT_KEYS[opt], account), value).apply();
+        if (opt == OPT_EXPLICIT_READS && PlusUtil.archiveOwner(account) == PlusUtil.NO_OWNER) return;
+        p.edit().putBoolean(optionKey(p, account, opt), value).apply();
         if (opt == OPT_ONLINE) {
             onSettingsChanged(account);
         }
@@ -175,6 +185,19 @@ public final class PlusGhost {
     private static void onSettingsChanged(int account) {
         if (validAccount(account) && active(account, OPT_ONLINE)) {
             scheduleOffline(account, 0);
+        }
+    }
+
+    /** Capture authority at the menu action, never at the later storage or transport callback. */
+    public static long explicitReadOwner(int account, boolean alreadySentByChatList) {
+        return alreadySentByChatList || active(account, OPT_EXPLICIT_READS)
+                ? PlusUtil.archiveOwner(account) : PlusUtil.NO_OWNER;
+    }
+
+    /** Let this exact request through, not other reads of the same chat. */
+    public static void tagExplicitRead(int account, long owner, TLObject request) {
+        if (owner != PlusUtil.NO_OWNER && isReadRequest(request)) {
+            explicitReads.put(request, new ExplicitRead(account, owner));
         }
     }
 
@@ -381,6 +404,10 @@ public final class PlusGhost {
         if (o != null && PlusStoryGuard.dropStoryView(account, o)) { // plus f06: "Open without being seen"
             return drop(o, onComplete);
         }
+        ExplicitRead explicit = explicitReads.remove(o);
+        if (explicit != null && (explicit.account() != account || !PlusUtil.ownsArchive(account, explicit.owner()))) {
+            return drop(o, onComplete);
+        }
         if (o == null || !validAccount(account) || !isEnabled(account)) {
             return false;
         }
@@ -408,7 +435,7 @@ public final class PlusGhost {
                 && !PlusGhostExceptions.typingExcepted(account, typingDialogId(o))) { // plus f01
             return drop(o, onComplete);
         }
-        if (isHidden(account, OPT_READS) && isReadRequest(o) && !readsAllowed(account, readDialogId(o))) {
+        if (isHidden(account, OPT_READS) && isReadRequest(o) && explicit == null && !readsAllowed(account, readDialogId(o))) {
             return drop(o, onComplete);
         }
         if (isHidden(account, OPT_READS) && o instanceof TLRPC.TL_messages_getMessagesViews

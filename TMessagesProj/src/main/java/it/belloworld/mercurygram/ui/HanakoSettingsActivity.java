@@ -72,7 +72,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
 
     // Ghost
     private static final int ID_GHOST_ON = 200;
-    private static final int ID_GHOST_OPT = 210; // + 0..5
+    private static final int ID_GHOST_OPT = 210; // + PlusGhost option
     private static final int ID_GHOST_SILENT = 220;
     private static final int ID_GHOST_EXCEPTIONS = 221;
 
@@ -421,9 +421,12 @@ public class HanakoSettingsActivity extends UniversalFragment {
                     () -> PlusGhost.isHidden(acc, PlusGhost.OPT_STORIES));
             rows.footer(0);
             rows.header(R.string.HanakoGhostBehaviour);
-            rows.when(reads, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READS), () ->
-                    rows.check(ID_GHOST_OPT + PlusGhost.OPT_READ_ON_SEND, R.string.PlusGhostOptReadOnReply,
-                            R.string.HanakoGhostReadInfo, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READ_ON_SEND)));
+            rows.when(reads, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READS), () -> {
+                rows.check(ID_GHOST_OPT + PlusGhost.OPT_READ_ON_SEND, R.string.PlusGhostOptReadOnReply,
+                            R.string.HanakoGhostReadInfo, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_READ_ON_SEND));
+                rows.check(ID_GHOST_OPT + PlusGhost.OPT_EXPLICIT_READS, R.string.HanakoGhostExplicitReads,
+                        R.string.HanakoGhostExplicitReadsInfo, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_EXPLICIT_READS));
+            });
             rows.when(online, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE), () ->
                     rows.check(ID_GHOST_OPT + PlusGhost.OPT_FORCE_OFFLINE, R.string.PlusGhostOptForceOffline,
                             () -> PlusGhost.isHidden(acc, PlusGhost.OPT_FORCE_OFFLINE)));

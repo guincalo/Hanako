@@ -8,6 +8,8 @@
 
 package org.telegram.messenger;
 
+import it.belloworld.mercurygram.PlusGhost;
+import it.belloworld.mercurygram.PlusUtil;
 import org.telegram.messenger.simbinding.SimBindController;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
@@ -1084,13 +1086,14 @@ public class MessagesController extends BaseController implements NotificationCe
         return topicId == 0 && ChatObject.isForum(chat) ? 1 : topicId;
     }
 
-    public void markAllTopicsAsRead(long did) {
+    public void markAllTopicsAsRead(long did, long explicitReadOwner) {
         getMessagesStorage().loadTopics(did, topics -> {
             AndroidUtilities.runOnUIThread(() -> {
+                if (explicitReadOwner != PlusUtil.NO_OWNER && !PlusUtil.ownsArchive(currentAccount, explicitReadOwner)) return;
                 if (topics != null) {
                     for (int i = 0; i < topics.size(); i++) {
                         TLRPC.TL_forumTopic topic = topics.get(i);
-                        getMessagesController().markDialogAsRead(did, topic.top_message, 0, topic.topMessage != null ? topic.topMessage.date : 0, false, isMonoForum(did) ? DialogObject.getPeerDialogId(topic.from_id) : topic.id, 0, true, 0);
+                        getMessagesController().markDialogAsRead(did, topic.top_message, 0, topic.topMessage != null ? topic.topMessage.date : 0, false, isMonoForum(did) ? DialogObject.getPeerDialogId(topic.from_id) : topic.id, 0, true, 0, explicitReadOwner);
                         getMessagesStorage().updateRepliesMaxReadId(-did, isMonoForum(did) ? DialogObject.getPeerDialogId(topic.from_id) : topic.id, topic.top_message, 0, true);
                     }
                 }
@@ -1277,6 +1280,7 @@ public class MessagesController extends BaseController implements NotificationCe
         public int maxId;
         public int maxDate;
         public long sendRequestTime;
+        public long explicitReadOwner = PlusUtil.NO_OWNER;
     }
 
     public static class PrintingUser {
@@ -13029,6 +13033,7 @@ public class MessagesController extends BaseController implements NotificationCe
             req.msg_id = (int) task.replyId;
             req.peer = getInputPeer(task.dialogId);
             req.read_max_id = task.maxId;
+            PlusGhost.tagExplicitRead(currentAccount, task.explicitReadOwner, req);
             getConnectionsManager().sendRequest(req, (response, error) -> {
 
             });
@@ -13053,6 +13058,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 request.max_id = task.maxId;
                 req = request;
             }
+            PlusGhost.tagExplicitRead(currentAccount, task.explicitReadOwner, req);
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (error == null) {
                     if (response instanceof TLRPC.TL_messages_affectedMessages) {
@@ -13069,6 +13075,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.peer.chat_id = chat.id;
                 req.peer.access_hash = chat.access_hash;
                 req.max_date = task.maxDate;
+                PlusGhost.tagExplicitRead(currentAccount, task.explicitReadOwner, req);
                 getConnectionsManager().sendRequest(req, (response, error) -> {
 
                 });
@@ -13126,6 +13133,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markMentionsAsRead(long dialogId, long topicId) {
+        markMentionsAsRead(dialogId, topicId, PlusUtil.NO_OWNER);
+    }
+
+    public void markMentionsAsRead(long dialogId, long topicId, long explicitReadOwner) {
         if (DialogObject.isEncryptedDialog(dialogId) || dialogId == getUserConfig().getClientUserId()) {
             return;
         }
@@ -13136,10 +13147,17 @@ public class MessagesController extends BaseController implements NotificationCe
             req.top_msg_id = (int) topicId;
             req.flags |= 1;
         }
+        if (topicId == 0 || !isMonoForum(dialogId)) {
+            PlusGhost.tagExplicitRead(currentAccount, explicitReadOwner, req);
+        }
         getConnectionsManager().sendRequest(req, null);
     }
 
     public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
+        markDialogAsRead(dialogId, maxPositiveId, maxNegativeId, maxDate, popup, threadId, countDiff, readNow, scheduledCount, PlusUtil.NO_OWNER);
+    }
+
+    public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount, long explicitReadOwner) {
         boolean createReadTask;
 
         if (threadId != 0) {
@@ -13260,6 +13278,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
         if (createReadTask) {
             Utilities.stageQueue.postRunnable(() -> {
+                if (explicitReadOwner != PlusUtil.NO_OWNER && !PlusUtil.ownsArchive(currentAccount, explicitReadOwner)) return;
                 ReadTask currentReadTask;
                 if (threadId != 0) {
                     currentReadTask = threadsReadTasksMap.get(dialogId + "_" + threadId);
@@ -13281,6 +13300,17 @@ public class MessagesController extends BaseController implements NotificationCe
                             readTasks.add(currentReadTask);
                         }
                     }
+                }
+                if (readNow && explicitReadOwner != PlusUtil.NO_OWNER) {
+                    // An explicit read replaces the already queued read of this exact scope.
+                    if (threadId == 0) {
+                        readTasksMap.remove(dialogId);
+                        readTasks.remove(currentReadTask);
+                    } else {
+                        threadsReadTasksMap.remove(dialogId + "_" + threadId);
+                        repliesReadTasks.remove(currentReadTask);
+                    }
+                    currentReadTask.explicitReadOwner = explicitReadOwner;
                 }
                 currentReadTask.maxDate = maxDate;
                 currentReadTask.maxId = maxPositiveId;
@@ -20222,6 +20252,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markReactionsAsRead(long dialogId, long topicId) {
+        markReactionsAsRead(dialogId, topicId, PlusUtil.NO_OWNER);
+    }
+
+    public void markReactionsAsRead(long dialogId, long topicId, long explicitReadOwner) {
         pendingReactionCounts.keySet().removeIf(k -> k.dialogId == dialogId && (topicId == 0 || k.topicId == topicId));
         if (topicId == 0) {
             TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
@@ -20247,6 +20281,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.flags |= 1;
             }
         }
+        PlusGhost.tagExplicitRead(currentAccount, explicitReadOwner, req);
         getConnectionsManager().sendRequest(req, (response, error) -> {
 
         });
@@ -20254,6 +20289,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markPollVotesAsRead(long dialogId, long topicId) {
+        markPollVotesAsRead(dialogId, topicId, PlusUtil.NO_OWNER);
+    }
+
+    public void markPollVotesAsRead(long dialogId, long topicId, long explicitReadOwner) {
         if (topicId == 0) {
             TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
             if (dialog != null) {
@@ -20277,6 +20316,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.top_msg_id = (int) topicId;
                 req.flags |= 1;
             }
+        }
+        if (topicId == 0 || !isMonoForum(dialogId)) {
+            PlusGhost.tagExplicitRead(currentAccount, explicitReadOwner, req);
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {});
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
