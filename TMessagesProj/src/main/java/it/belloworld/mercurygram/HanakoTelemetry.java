@@ -24,6 +24,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -128,8 +130,19 @@ public final class HanakoTelemetry {
     public static String getEndpoint() {
         SharedPreferences p = prefs();
         if (p.contains(KEY_ENDPOINT)) return p.getString(KEY_ENDPOINT, "");
-        String d = BuildConfig.HANAKO_TELEMETRY_ENDPOINT;
-        return d != null && d.startsWith("https://") && d.length() <= 300 ? d : "";
+        return publicEndpoint(BuildConfig.HANAKO_TELEMETRY_ENDPOINT);
+    }
+
+    private static String publicEndpoint(String value) {
+        if (value == null || value.length() > 300) return "";
+        try {
+            URI uri = new URI(value);
+            return "https".equals(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawUserInfo() == null && uri.getRawQuery() == null
+                    && uri.getRawFragment() == null ? value : "";
+        } catch (URISyntaxException e) {
+            return "";
+        }
     }
 
     public static boolean setEndpoint(String url) {
@@ -140,14 +153,14 @@ public final class HanakoTelemetry {
     }
 
     public static boolean hasUploadKey() {
-        return !TextUtils.isEmpty(uploadKey());
+        return !TextUtils.isEmpty(uploadKey(getEndpoint()));
     }
 
-    private static String uploadKey() {
+    private static String uploadKey(String endpoint) {
         SharedPreferences p = prefs();
-        if (p.contains(KEY_SECRET)) return p.getString(KEY_SECRET, "");
-        String d = BuildConfig.HANAKO_TELEMETRY_KEY;
-        return d == null ? "" : d;
+        String custom = p.getString(KEY_ENDPOINT, "");
+        return !TextUtils.isEmpty(custom) && custom.equals(endpoint)
+                ? p.getString(KEY_SECRET, "") : "";
     }
 
     public static void setUploadKey(String key) {
@@ -634,7 +647,7 @@ public final class HanakoTelemetry {
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("User-Agent", "Hanako");
-            String key = uploadKey();
+            String key = uploadKey(endpoint);
             if (!key.isEmpty()) c.setRequestProperty("X-Hanako-Key", key);
             c.setFixedLengthStreamingMode(body.length);
             synchronized (lock) {
