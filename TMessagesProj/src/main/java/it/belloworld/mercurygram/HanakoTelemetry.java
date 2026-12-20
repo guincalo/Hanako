@@ -28,11 +28,15 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class HanakoTelemetry {
@@ -51,6 +55,7 @@ public final class HanakoTelemetry {
     private static final String PENDING = "pending.json";
     private static final String CRASH = "crash.json";
     private static final String FEEDBACK_RECEIPT = "X-Hanako-Feedback-Accepted";
+    private static final String BATCH_ID_HEADER = "X-Hanako-Batch-Id";
 
     public static final int SCHEMA = 1;
     private static final int MAX_ERRORS = 50;
@@ -103,6 +108,8 @@ public final class HanakoTelemetry {
     private static long queueVersion;
     private static boolean saveQueued;
     private static boolean uploading;
+    private static byte[] feedbackRetryDigest;
+    private static String feedbackRetryId;
     public static volatile String lastResult = "";
 
     private HanakoTelemetry() {
@@ -148,7 +155,10 @@ public final class HanakoTelemetry {
     public static boolean setEndpoint(String url) {
         String u = url == null ? "" : url.trim();
         boolean ok = u.isEmpty() || (u.startsWith("https://") && u.length() <= 300);
-        prefs().edit().putString(KEY_ENDPOINT, ok ? u : "").apply();
+        synchronized (lock) {
+            prefs().edit().putString(KEY_ENDPOINT, ok ? u : "").apply();
+            clearFeedbackRetry();
+        }
         return ok;
     }
 
@@ -164,7 +174,30 @@ public final class HanakoTelemetry {
     }
 
     public static void setUploadKey(String key) {
-        prefs().edit().putString(KEY_SECRET, key == null ? "" : key.trim()).apply();
+        synchronized (lock) {
+            prefs().edit().putString(KEY_SECRET, key == null ? "" : key.trim()).apply();
+            clearFeedbackRetry();
+        }
+    }
+
+    private static void clearFeedbackRetry() {
+        feedbackRetryDigest = null;
+        feedbackRetryId = null;
+    }
+
+    // Only the most recent explicit feedback attempt, in memory. A receipt ends the attempt.
+    private static String feedbackBatchId(String endpoint, String key, byte[] body) throws NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] destination = digest.digest(endpoint.getBytes(StandardCharsets.UTF_8));
+        digest.update(destination);
+        byte[] binding = digest.digest(key.getBytes(StandardCharsets.UTF_8));
+        digest.update(binding);
+        byte[] fingerprint = digest.digest(body);
+        if (!Arrays.equals(feedbackRetryDigest, fingerprint)) {
+            feedbackRetryDigest = fingerprint;
+            feedbackRetryId = UUID.randomUUID().toString().replace("-", "");
+        }
+        return feedbackRetryId;
     }
 
     public static String installId() {
@@ -553,6 +586,7 @@ public final class HanakoTelemetry {
     public static void clearPending() {
         synchronized (lock) {
             ++queueVersion;
+            clearFeedbackRetry();
             pending = null;
             file(PENDING).delete();
             file(CRASH).delete();
@@ -647,11 +681,18 @@ public final class HanakoTelemetry {
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("User-Agent", "Hanako");
-            String key = uploadKey(endpoint);
-            if (!key.isEmpty()) c.setRequestProperty("X-Hanako-Key", key);
             c.setFixedLengthStreamingMode(body.length);
+            String batchId = null;
             synchronized (lock) {
-                if (!batch.canSend(pending, isEnabled())) return null;
+                if (!endpoint.equals(getEndpoint()) || !batch.canSend(pending, isEnabled())) return null;
+                String key = uploadKey(endpoint);
+                if (!key.isEmpty()) {
+                    c.setRequestProperty("X-Hanako-Key", key);
+                    if (sentNotes > 0) {
+                        batchId = feedbackBatchId(endpoint, key, body);
+                        c.setRequestProperty(BATCH_ID_HEADER, batchId);
+                    }
+                }
             }
             try (OutputStream out = c.getOutputStream()) {
                 out.write(body);
@@ -661,6 +702,7 @@ public final class HanakoTelemetry {
                 boolean receipt = sentNotes > 0 && Integer.toString(sentNotes).equals(c.getHeaderField(FEEDBACK_RECEIPT));
                 accepted = new UploadAcceptance(batch, receipt);
                 synchronized (lock) {
+                    if (receipt && batchId != null && batchId.equals(feedbackRetryId)) clearFeedbackRetry();
                     if (batch.canSend(pending, isEnabled())) {
                         batch.acknowledge(pending, receipt);
                         save();
