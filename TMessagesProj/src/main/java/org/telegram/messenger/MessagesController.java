@@ -689,7 +689,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (hidden) {
                         AndroidUtilities.runOnUIThread(() -> requestGhostReactionPage(owner, dialogId, topicId, 0, 0, false, active, callback));
                     } else {
-                        requestReactionJump(owner, dialogId, topicId, count, active, callback);
+                        AndroidUtilities.runOnUIThread(() -> requestReactionJump(owner, dialogId, topicId, count, active, callback));
                     }
                     return;
                 }
@@ -738,12 +738,16 @@ public class MessagesController extends BaseController implements NotificationCe
 
     private void requestReactionJump(long owner, long dialogId, long topicId,
                                      int count, BooleanSupplier active, Consumer<Integer> callback) {
+        if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, false)) {
+            callback.accept(null);
+            return;
+        }
         TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
         req.limit = 1;
         req.add_offset = Math.max(0, count - 1);
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+        requestReactionRead(req, res -> {
             if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, false)
-                    || error != null || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
+                    || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
                 callback.accept(null);
                 return;
             }
@@ -784,19 +788,8 @@ public class MessagesController extends BaseController implements NotificationCe
         TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
         req.limit = 32;
         req.offset_id = offsetId; // Advance by actual message IDs, never by the raw badge total.
-        boolean[] finished = {false};
-        int[] token = new int[1];
-        Runnable timeout = () -> {
-            if (finished[0]) return;
-            finished[0] = true;
-            getConnectionsManager().cancelRequest(token[0], false);
-            callback.accept(null);
-        };
-        token[0] = getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
-            if (finished[0]) return;
-            finished[0] = true;
-            AndroidUtilities.cancelRunOnUIThread(timeout);
-            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true) || error != null
+        requestReactionRead(req, res -> {
+            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true)
                     || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
                 callback.accept(null);
                 return;
@@ -844,6 +837,24 @@ public class MessagesController extends BaseController implements NotificationCe
             } else {
                 callback.accept(null);
             }
+        });
+    }
+
+    // Both Hanako reaction lookups are dispatched and completed on the UI handler.
+    private void requestReactionRead(TLRPC.TL_messages_getUnreadReactions req, Consumer<TLRPC.messages_Messages> callback) {
+        boolean[] finished = {false};
+        int[] token = new int[1];
+        Runnable timeout = () -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            getConnectionsManager().cancelRequest(token[0], false);
+            callback.accept(null);
+        };
+        token[0] = getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            AndroidUtilities.cancelRunOnUIThread(timeout);
+            callback.accept(error == null ? res : null);
         });
         AndroidUtilities.runOnUIThread(timeout, 5000);
     }
