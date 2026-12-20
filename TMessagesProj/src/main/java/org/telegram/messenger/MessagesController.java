@@ -785,11 +785,14 @@ public class MessagesController extends BaseController implements NotificationCe
         req.limit = 32;
         req.offset_id = offsetId; // Advance by actual message IDs, never by the raw badge total.
         boolean[] finished = {false};
+        int[] token = new int[1];
         Runnable timeout = () -> {
+            if (finished[0]) return;
             finished[0] = true;
+            getConnectionsManager().cancelRequest(token[0], false);
             callback.accept(null);
         };
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+        token[0] = getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
             if (finished[0]) return;
             finished[0] = true;
             AndroidUtilities.cancelRunOnUIThread(timeout);
