@@ -1383,7 +1383,8 @@ public class MgMessageHistory {
         final ArrayList<TLRPC.User> dbUsers = new ArrayList<>();
         final ArrayList<TLRPC.Chat> dbChats = new ArrayList<>();
         CountDownLatch latch = new CountDownLatch(1);
-        storage.getStorageQueue().postRunnable(() -> {
+        var storageQueue = storage.getStorageQueue();
+        Runnable loadPeers = () -> {
             try {
                 if (!needUsers.isEmpty()) {
                     storage.getUsersInternal(needUsers, dbUsers);
@@ -1396,11 +1397,18 @@ public class MgMessageHistory {
             } finally {
                 latch.countDown();
             }
-        });
+        };
+        if (!storageQueue.postRunnable(loadPeers)) return;
+        boolean complete = false;
         try {
-            latch.await(150, TimeUnit.MILLISECONDS);
+            complete = latch.await(150, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignore) {
             Thread.currentThread().interrupt();
+        }
+        // Only a completed lookup published both lists. Don't run an abandoned queued lookup.
+        if (!complete) {
+            storageQueue.cancelRunnable(loadPeers);
+            return;
         }
         for (int i = 0; i < dbUsers.size(); i++) {
             TLRPC.User u = dbUsers.get(i);
