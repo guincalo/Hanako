@@ -178,6 +178,8 @@ jobs:
                   }
           """)
           replace(app, 'applicationId "moe.hanako.chan.test"', 'applicationId "moe.hanako.chan.preview"')
+          replace("TMessagesProj/config/debug/AndroidManifest_SDK23.xml",
+                  'android:label="@string/AppNameBeta"', 'android:label="Hanako Preview"')
           replace(app, 'abiFilters "arm64-v8a", "armeabi-v7a"', 'abiFilters "arm64-v8a"')
           replace(app, "debug {\n            debuggable false", "debug {\n            debuggable true")
           replace(app,
@@ -191,7 +193,7 @@ jobs:
           export NATIVE_DEPS_NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
           gradle=(./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain
             "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
-            -PF_DROID=1 -PCHECK_UPDATES=0 -Parm64-v8a
+            -PF_DROID=1 -PCHECK_UPDATES=0 -PADDITIONAL_BUILD_NUMBER=1 -Parm64-v8a
             -PAPP_ID=0 -PAPP_HASH= -PLASTFM_API_KEY= -PLASTFM_API_SECRET=)
           # Check this variant's real AGP signing configuration before native compilation.
           report="$RUNNER_TEMP/hanako-signing-report"
