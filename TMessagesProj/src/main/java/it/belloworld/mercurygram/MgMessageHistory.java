@@ -610,6 +610,17 @@ public class MgMessageHistory {
         return out;
     }
 
+    // Cached snapshots are non-null and sorted by descending row ID.
+    private static int firstSnapshotBefore(List<Entry> entries, int cutoff) {
+        int lo = 0, hi = entries.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (entries.get(mid).mid >= cutoff) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
     private List<Entry> loadEntries(long owner, long dialogId, boolean includeEdited) {
         ArrayList<Entry> out = new ArrayList<>();
         synchronized (writeLock) {
@@ -1263,11 +1274,8 @@ public class MgMessageHistory {
             return;
         }
         ArrayList<TLRPC.Message> added = null;
-        for (int i = 0, n = entries.size(); i < n; i++) {
+        for (int i = firstSnapshotBefore(entries, upperExclusive), n = entries.size(); i < n; i++) {
             Entry e = entries.get(i);
-            if (e == null || e.mid <= 0 || e.mid >= upperExclusive) {
-                continue;
-            }
             if (e.mid <= lowerExclusive) {
                 break;
             }
@@ -1321,9 +1329,9 @@ public class MgMessageHistory {
                 List<Entry> entries = getDeletedCached(account, dialogId);
                 androidx.collection.LongSparseArray<TLRPC.User> usersDict = new androidx.collection.LongSparseArray<>();
                 androidx.collection.LongSparseArray<TLRPC.Chat> chatsDict = new androidx.collection.LongSparseArray<>();
-                for (int i = 0, n = entries.size(); i < n; i++) {
+                for (int i = beforeMid > 0 ? firstSnapshotBefore(entries, beforeMid) : 0, n = entries.size(); i < n; i++) {
                     Entry e = entries.get(i);
-                    if (e == null || (beforeMid > 0 && e.mid >= beforeMid) || !e.matchesArchiveThread(threadMessageId)) {
+                    if (!e.matchesArchiveThread(threadMessageId)) {
                         continue;
                     }
                     TLRPC.Message m = e.newDisplayMessage();
