@@ -41,15 +41,13 @@ public final class HnkLastSeen {
     }
 
     public static void onUserStatus(int account, long userId, TLRPC.UserStatus status) {
-        if (!PlusUtil.validAccount(account) || userId <= 0 || status == null || !isEnabled(account)) {
+        boolean online = status instanceof TLRPC.TL_userStatusOnline;
+        boolean offline = status instanceof TLRPC.TL_userStatusOffline && status.expires > 0;
+        if ((!online && !offline) || !PlusUtil.validAccount(account) || userId <= 0 || !isEnabled(account)) {
             return;
         }
-        if (status instanceof TLRPC.TL_userStatusOnline) {
-            record(account, userId, true, ConnectionsManager.getInstance(account).getCurrentTime(), "online");
-        } else if (status instanceof TLRPC.TL_userStatusOffline && status.expires > 0) {
-            int ts = Math.min(status.expires, ConnectionsManager.getInstance(account).getCurrentTime());
-            record(account, userId, true, ts, "offline");
-        }
+        int now = ConnectionsManager.getInstance(account).getCurrentTime();
+        record(account, userId, true, online ? now : Math.min(status.expires, now), online ? "online" : "offline");
     }
 
     public static void onUserActive(int account, long userId, int serverDate, String kind) {
@@ -98,10 +96,8 @@ public final class HnkLastSeen {
     }
 
     public static String savedLastSeenSuffix(int account, TLRPC.User user) {
-        if (!PlusUtil.validAccount(account) || user == null || user.bot || user.self || !isEnabled(account)) {
-            return null;
-        }
-        if (!hasAmbiguousStatus(user.status)) {
+        if (!PlusUtil.validAccount(account) || user == null || user.bot || user.self
+                || !hasAmbiguousStatus(user.status) || !isEnabled(account)) {
             return null;
         }
         SharedPreferences p = prefs();
