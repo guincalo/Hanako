@@ -745,13 +745,20 @@ public class MessageObject {
         if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
             return;
         }
+        ArrayList<TLRPC.MessagePeerReaction> recent = messageOwner.reactions.recent_reactions;
+        int firstUnread = 0;
+        while (firstUnread < recent.size() && !recent.get(firstUnread).unread) {
+            firstUnread++;
+        }
+        if (firstUnread == recent.size()) return;
         long dialogId = getDialogId();
         long topicId = MessagesController.getInstance(currentAccount).getReactionTopicId(dialogId, messageOwner);
         it.belloworld.mercurygram.PlusReadLedger.recordReactions(currentAccount, dialogId, topicId, messageOwner.id, messageOwner.reactions);
         boolean changed = false;
-        for (int i = 0; i < messageOwner.reactions.recent_reactions.size(); i++) {
-            if (messageOwner.reactions.recent_reactions.get(i).unread) {
-                messageOwner.reactions.recent_reactions.get(i).unread = false;
+        for (int i = firstUnread; i < recent.size(); i++) {
+            TLRPC.MessagePeerReaction reaction = recent.get(i);
+            if (reaction.unread) {
+                reaction.unread = false;
                 changed = true;
             }
         }
