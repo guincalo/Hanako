@@ -39361,11 +39361,12 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else {
                     messages = ChatActivity.this.messages;
                 }
-                final int mgVt = it.belloworld.mercurygram.PlusMessageFilters.getViewType(messages.get(position - messagesStartRow), getValidGroupedMessage(messages.get(position - messagesStartRow)));
+                final MessageObject msg = messages.get(position - messagesStartRow);
+                final int mgVt = it.belloworld.mercurygram.PlusMessageFilters.getViewType(msg, ChatActivity.this);
                 if (mgVt != 0) {
                     return mgVt;
                 }
-                return messages.get(position - messagesStartRow).contentType;
+                return msg.contentType;
             } else if (position == botInfoRow) {
                 return 3;
             } else if (position == userInfoRow) {

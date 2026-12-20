@@ -24,6 +24,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
@@ -404,12 +405,8 @@ public final class PlusMessageFilters {
     }
 
     /** Decides what to do with a message (or an album, judged by its primary message). */
-    public static int decide(MessageObject primary, MessageObject.GroupedMessages group) {
-        ensureLoaded();
-        if (!enabled || !isFilterable(primary)) {
-            return RESULT_NONE;
-        }
-        if (filters.isEmpty() && banned.isEmpty() && !hideBlocked) {
+    private static int decide(MessageObject primary, MessageObject.GroupedMessages group) {
+        if (!isFilterable(primary)) {
             return RESULT_NONE;
         }
         String text = collectText(primary, group);
@@ -476,10 +473,15 @@ public final class PlusMessageFilters {
      * ChatActivity adapter hook: the view type to use instead of the message's own, or 0.
      * Albums are judged as a whole; when collapsed only the primary row shows the pill.
      */
-    public static int getViewType(MessageObject msg, MessageObject.GroupedMessages group) {
+    public static int getViewType(MessageObject msg, ChatActivity chat) {
         if (msg == null) {
             return 0;
         }
+        ensureLoaded();
+        if (!enabled || (filters.isEmpty() && banned.isEmpty() && !hideBlocked)) {
+            return 0;
+        }
+        MessageObject.GroupedMessages group = chat.getValidGroupedMessage(msg);
         MessageObject primary = primaryOf(msg, group);
         int r = decide(primary, group);
         if (r == RESULT_HIDE) {
