@@ -405,21 +405,22 @@ public class ConnectionsManager extends BaseController {
 
     public int sendRequestSync(final TLObject object, final RequestDelegate onComplete, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
         final int requestToken = lastRequestToken.getAndIncrement();
-        sendRequestInternal(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
+        sendRequestInternal(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, it.belloworld.mercurygram.PlusGhostExceptions.captureStatus(currentAccount, object));
         return requestToken;
     }
 
     public int sendRequest(final TLObject object, final RequestDelegate onComplete, final RequestDelegateTimestamp onCompleteTimestamp, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
         final int requestToken = lastRequestToken.getAndIncrement();
+        final it.belloworld.mercurygram.PlusGhostExceptions.OpenChat presence = it.belloworld.mercurygram.PlusGhostExceptions.captureStatus(currentAccount, object);
         Utilities.stageQueue.postRunnable(() -> {
-            sendRequestInternal(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
+            sendRequestInternal(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, presence);
         });
         return requestToken;
     }
 
-    private void sendRequestInternal(TLObject object, RequestDelegate onCompleteIn, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+    private void sendRequestInternal(TLObject object, RequestDelegate onCompleteIn, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken, it.belloworld.mercurygram.PlusGhostExceptions.OpenChat presence) {
         if (it.belloworld.mercurygram.folders.MgFolders.dropIfMercurygram(object, onCompleteIn)) return;
-        if (it.belloworld.mercurygram.PlusGhost.intercept(currentAccount, object, onCompleteIn)) return;
+        if (it.belloworld.mercurygram.PlusGhost.intercept(currentAccount, object, onCompleteIn, presence)) return;
         final RequestDelegate onComplete = it.belloworld.mercurygram.PlusGhost.wrapCompletion(currentAccount, object, onCompleteIn);
         it.belloworld.mercurygram.PlusGhostSilent.apply(currentAccount, object);
         if (BuildVars.LOGS_ENABLED) {
@@ -470,7 +471,7 @@ public class ConnectionsManager extends BaseController {
                         final long delta = Math.max(0, (System.currentTimeMillis() - finalStartRequestTime) - ping_time);
                         DefaultBandwidthMeter.getSingletonInstance(ApplicationLoader.applicationContext).onTransfer(size, delta);
                     }
-                    if (BuildVars.DEBUG_PRIVATE_VERSION && !getUserConfig().isClientActivated() && error != null && error.code == 400 && Objects.equals(error.text, "CONNECTION_NOT_INITED")) {
+                    if (presence == null && BuildVars.DEBUG_PRIVATE_VERSION && !getUserConfig().isClientActivated() && error != null && error.code == 400 && Objects.equals(error.text, "CONNECTION_NOT_INITED")) {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d("Cleanup keys for " + currentAccount + " because of CONNECTION_NOT_INITED");
                         }
@@ -515,7 +516,17 @@ public class ConnectionsManager extends BaseController {
                     downloadSize = ((TLRPC.TL_upload_getCdnFile) object).limit;
                 }
             }
-            native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
+            if (presence == null) {
+                native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
+            } else {
+                final int size = downloadSize;
+                if (!it.belloworld.mercurygram.PlusGhostExceptions.dispatchStatus(currentAccount, object, presence,
+                        () -> native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, size))) {
+                    requestCallbacks.remove(requestToken);
+                    buffer.reuse();
+                    it.belloworld.mercurygram.PlusGhost.dropStaleStatus(object, onCompleteIn);
+                }
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -781,6 +792,7 @@ public class ConnectionsManager extends BaseController {
     public void switchBackend(boolean restart) {
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         preferences.edit().remove("language_showed2").commit();
+        it.belloworld.mercurygram.PlusGhostExceptions.clearSession(currentAccount);
         native_switchBackend(currentAccount, restart);
     }
 

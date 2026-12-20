@@ -1149,10 +1149,6 @@ public class MgMessageHistory {
         }
     }
 
-    public boolean isDeletedCached(int account, long dialogId, int mid) {
-        return deletedWhenMsIfGhost(account, dialogId, mid) > 0;
-    }
-
     public boolean isEditedCached(int account, long dialogId, int mid) {
         Cache cache = cacheFor(account);
         if (cache == null || dialogId == 0 || mid == 0 || !UserConfig.getInstance(account).mg.savedMessagesHistory) {
@@ -1189,10 +1185,6 @@ public class MgMessageHistory {
             Long when = map != null ? map.get(mid) : null;
             return when != null ? when : 0L;
         }
-    }
-
-    public boolean hasArchivedDeleted(int account, long dialogId) {
-        return !getDeletedCached(account, dialogId).isEmpty();
     }
 
     public void addLiveGhost(int account, long dialogId, TLRPC.Message msg, long whenMs) {
@@ -1243,28 +1235,25 @@ public class MgMessageHistory {
         final int upperExclusive;
         final boolean startReached = isEnd || (!isCache && (loadType == 0 || loadType == 2) && origSize < count);
         if (origSize == 0) {
-            if (loadType == 0) {
+            if (loadType == 0 || loadType == 2) {
                 lowerExclusive = 0;
                 upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;
             } else if (loadType == 1) {
                 lowerExclusive = Math.max(0, maxId);
                 upperExclusive = Integer.MAX_VALUE;
-            } else if (loadType == 2) {
-                lowerExclusive = 0;
-                upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;
             } else {
                 return;
             }
         } else if (loadType == 1) {
             lowerExclusive = Math.max(0, maxId);
             boolean bottomReached = !isCache && origSize < count;
-            upperExclusive = bottomReached ? Integer.MAX_VALUE : (pageMaxPosId > 0 ? pageMaxPosId : 0);
+            upperExclusive = bottomReached ? Integer.MAX_VALUE : pageMaxPosId;
         } else if (loadType == 2) {
             boolean unreadCapped = maxId > 0 || (unreadCount > 0 && count > 0 && unreadCount >= count);
-            upperExclusive = unreadCapped ? (pageMaxPosId > 0 ? pageMaxPosId : 0) : Integer.MAX_VALUE;
+            upperExclusive = unreadCapped ? pageMaxPosId : Integer.MAX_VALUE;
             lowerExclusive = startReached ? 0 : (pageMinPosId < Integer.MAX_VALUE ? pageMinPosId : 0);
         } else if (loadType == 3 || loadType == 4) {
-            upperExclusive = pageMaxPosId > 0 ? pageMaxPosId : 0;
+            upperExclusive = pageMaxPosId;
             lowerExclusive = isEnd ? 0 : (pageMinPosId < Integer.MAX_VALUE ? pageMinPosId : 0);
         } else {
             upperExclusive = maxId > 0 ? maxId : Integer.MAX_VALUE;

@@ -4,7 +4,6 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 
 import org.telegram.messenger.SharedConfig;
-import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 
@@ -45,26 +44,6 @@ public class MgAccountConfig {
     public String folderEmoticons = "";
     /** Pinned chats of the All chats list, top first (see MgPins). */
     public final ArrayList<Long> mainPins = new ArrayList<>();
-
-    /**
-     * Whether {@code draftMessage} may go to the server. An empty draft carries no
-     * content, so let the clear reach the server even with cloud drafts off:
-     * otherwise a draft stored before the toggle was enabled stays on the server
-     * forever and gets pushed back into the composer on the next sync.
-     *
-     * <p>The emptiness test enumerates TL fields that change on every layer bump, so
-     * it lives here rather than inline in MediaDataController.
-     */
-    public boolean allowsCloudSync(TLRPC.DraftMessage draftMessage) {
-        if (!disableCloudDrafts) {
-            return true;
-        }
-        return TextUtils.isEmpty(draftMessage.message)
-            && (draftMessage.reply_to == null || draftMessage.reply_to.reply_to_msg_id == 0)
-            && draftMessage.effect == 0
-            && draftMessage.rich_message == null
-            && draftMessage.suggested_post == null;
-    }
 
     // MG: the reduced temp-key TTL ladder (1h→6h→24h) exhausted on this
     // account — server kept rejecting bindTempAuthKey, so native reduced

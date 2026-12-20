@@ -3439,6 +3439,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private void readUnavailableChatOffline() {
         if (!hanakoOfflineArchive) {
             hanakoOfflineArchive = true;
+            it.belloworld.mercurygram.PlusGhostExceptions.onChatPaused(currentAccount, classGuid);
             mergeDialogId = 0;
             // A live page can omit retained rows at or above its cursor. Start from the archive itself.
             clearOnLoad = fakePostponedScroll = false;
@@ -3530,6 +3531,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             messageMetricsView.finish();
         }
         org.telegram.messenger.FeedReports.closeChat(currentAccount, this);
+        it.belloworld.mercurygram.PlusGhostExceptions.onChatPaused(currentAccount, classGuid);
         super.onFragmentDestroy();
         if (chatActivityEnterView != null) {
             chatActivityEnterView.onDestroy();
@@ -28145,6 +28147,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     public void onBecomeFullyVisible() {
         isFullyVisible = true;
         super.onBecomeFullyVisible();
+        resumeHanakoPresence();
         if (showCloseChatDialogLater) {
             showDialog(closeChatDialog);
         }
@@ -31438,8 +31441,22 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     Bulletin.Delegate bulletinDelegate;
 
     @Override
+    public void onPreviewOpenAnimationEnd() {
+        super.onPreviewOpenAnimationEnd();
+        resumeHanakoPresence();
+    }
+
+    private void resumeHanakoPresence() {
+        if (chatMode == 0 && !hanakoOfflineArchive && !isInPreviewMode()
+                && !isPaused() && parentLayout != null && parentLayout.getLastFragment() == this) {
+            it.belloworld.mercurygram.PlusGhostExceptions.onChatResumed(currentAccount, dialog_id, classGuid);
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
+        resumeHanakoPresence();
         ghostReactionBadgeCount = -1; // Events may have changed while the chat was not observing them.
         updateReactionsMentionButton(false); // [classic] #127: refresh after changing the display preference.
         checkShowBlur(false);
@@ -31661,6 +31678,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onPause() {
+        it.belloworld.mercurygram.PlusGhostExceptions.onChatPaused(currentAccount, classGuid);
         super.onPause();
         scrolling = false;
         if (scrimPopupWindow != null) {

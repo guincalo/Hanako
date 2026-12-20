@@ -104,7 +104,6 @@ public final class HanakoApiConfig {
     private static final Pattern HASH = Pattern.compile("^[0-9a-fA-F]{32}$");
 
     private static boolean applied;
-    private static int activePreset = PRESET_BUILD;
     private static int activeId = BuildConfig.APP_ID;
 
     private HanakoApiConfig() {
@@ -148,7 +147,6 @@ public final class HanakoApiConfig {
         }
         BuildVars.APP_ID = id;
         BuildVars.APP_HASH = hash;
-        activePreset = preset;
         activeId = id;
     }
 
@@ -221,10 +219,6 @@ public final class HanakoApiConfig {
 
     public static int getActiveId() {
         return activeId;
-    }
-
-    public static int getActivePreset() {
-        return activePreset;
     }
 
     /** Preset saved for the next start (custom without a valid pair counts as build). */

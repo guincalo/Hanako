@@ -13,7 +13,6 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
-import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.utils.proxy.ProxySettings;
 
 import java.io.File;
@@ -68,7 +67,6 @@ public final class HanakoTelemetry {
     public static final String BACKUP_CREATE = "backup_create";
     public static final String BACKUP_RESTORE = "backup_restore";
     public static final String CHAT_EXPORT = "chat_export";
-    public static final String SETTINGS_SEARCH = "settings_search_open";
     public static final String SCHEDULED_SEND = "scheduled_send";
     public static final String MESSAGE_SHOT = "message_shot";
     public static final String DELETED_MEDIA_EXPORT = "deleted_media_export";
@@ -317,11 +315,6 @@ public final class HanakoTelemetry {
         } catch (Throwable t) {
             Log.w(TAG, "snapshot failed");
         }
-    }
-
-    public static void searchOpen(BaseFragment from, BaseFragment page) {
-        count(SETTINGS_SEARCH);
-        from.presentFragment(page);
     }
 
     private static boolean isNoise(Throwable t) {

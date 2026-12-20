@@ -10,8 +10,10 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -22,7 +24,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicIntegerArray;
-import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.WeakHashMap;
 
 /**
  * plus f01: per-chat ghost exceptions. Ghost mode stays on everywhere except the chats
@@ -40,8 +42,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * mixes a user and a group with the same numeric id), an optional "online while open"
  * flag, and a settings list.
  *
- * Nothing is ever sent just because an exception exists; it only stops PlusGhost from
- * dropping packets the client sends on its own. With no exceptions everything is as before.
+ * Storing an exception alone never sends a packet.
  */
 public final class PlusGhostExceptions {
 
@@ -55,9 +56,11 @@ public final class PlusGhostExceptions {
 
     private static final int ALL_FLAGS = FLAG_READS | FLAG_TYPING | FLAG_ONLINE;
     private static final AtomicIntegerArray sessions = new AtomicIntegerArray(UserConfig.MAX_ACCOUNT_COUNT);
-    private record OpenChat(long owner, long dialog, int session) {}
-    private static final AtomicReferenceArray<OpenChat> openChat = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
-    private static final AtomicReferenceArray<OpenChat> onlineChat = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    public record OpenChat(long owner, long dialog, int session, int view) {}
+    private static final OpenChat[] openChat = new OpenChat[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final OpenChat[] possiblyOnline = new OpenChat[UserConfig.MAX_ACCOUNT_COUNT];
+    private record Offline(OpenChat captured, boolean exactView) {}
+    private static final Map<TLObject, Offline> scopedOffline = new WeakHashMap<>();
 
     private PlusGhostExceptions() {
     }
@@ -106,7 +109,7 @@ public final class PlusGhostExceptions {
         return (getFlags(account, dialogId) & flag) != 0;
     }
 
-    private static boolean setFlags(int account, long owner, long dialogId, int flags, int session) {
+    private static synchronized boolean setFlags(int account, long owner, long dialogId, int flags, int session) {
         if (dialogId == 0 || !validFlags(flags) || !sameSession(account, owner, session)) return false;
         String key = prefix(account, owner) + dialogId;
         int previous = storedFlags(key);
@@ -117,11 +120,10 @@ public final class PlusGhostExceptions {
         edit.apply();
         HanakoTelemetry.count(HanakoTelemetry.GHOST_EXCEPTION); // usage statistics are off by default
 
-        OpenChat chat = openChat.get(account);
+        OpenChat chat = openChat[account];
         if (((previous ^ flags) & FLAG_ONLINE) != 0 && chat != null && chat.dialog() == dialogId
                 && chat.owner() == owner && chat.session() == session) {
-            if ((flags & FLAG_ONLINE) != 0) allowOnline(account, chat);
-            else stopOnline(account, chat);
+            changeChat(account, new OpenChat(owner, dialogId, session, chat.view()));
         }
         return sameSession(account, owner, session);
     }
@@ -160,72 +162,124 @@ public final class PlusGhostExceptions {
         return has(account, dialogId, FLAG_TYPING);
     }
 
-    private static OpenChat activeOnlineChat(int account) {
-        if (!PlusUtil.validAccount(account)) return null;
-        OpenChat chat = onlineChat.get(account);
-        if (chat == null || !sameSession(account, chat.owner(), chat.session())) return null;
-        return chat;
+    private static boolean isOnlineView(int account, OpenChat chat) {
+        return chat != null && chat.dialog() != 0 && !ApplicationLoader.mainInterfacePaused
+                && ApplicationLoader.isScreenOn && !SharedConfig.appLocked
+                && account == UserConfig.selectedAccount && sameSession(account, chat.owner(), chat.session())
+                && has(account, chat.dialog(), FLAG_ONLINE)
+                && PlusGhost.isEnabled(account) && PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE);
     }
 
-    public static boolean onlineExceptedNow(int account) {
-        return activeOnlineChat(account) != null;
+    public static synchronized boolean onlineExceptedNow(int account) {
+        return PlusUtil.validAccount(account) && isOnlineView(account, openChat[account]);
     }
 
-    public static boolean onlineExceptedNow(int account, long dialogId) {
-        OpenChat chat = activeOnlineChat(account);
-        return chat != null && chat.dialog() == dialogId;
+    /** Snapshot at enqueue, not later when an unrelated chat may be visible. */
+    public static OpenChat captureStatus(int account, TLObject request) {
+        if (!(request instanceof TL_account.updateStatus)) return null;
+        synchronized (PlusGhostExceptions.class) {
+            Offline closing = scopedOffline.get(request);
+            if (closing != null) return closing.captured();
+            return !((TL_account.updateStatus) request).offline && onlineExceptedNow(account) ? openChat[account] : null;
+        }
     }
 
-    /** A logout or login in this slot does not carry an open window or an old popup into the next session. */
-    public static void clearSession(int account) {
+    static synchronized OpenChat offlineWindow(int account) {
+        long owner = owner(account);
+        if (owner == PlusUtil.NO_OWNER) return null;
+        OpenChat current = openChat[account];
+        if (current == null || !sameSession(account, current.owner(), current.session())) {
+            current = new OpenChat(owner, 0, sessions.get(account), 0);
+        }
+        return current;
+    }
+
+    static synchronized boolean tagOffline(int account, TL_account.updateStatus request, OpenChat expected, boolean exactView) {
+        OpenChat current = openChat[account];
+        if (!sameSession(account, expected.owner(), expected.session()) || isOnlineView(account, current)
+                || exactView && current != expected) return false;
+        scopedOffline.put(request, new Offline(expected, exactView));
+        return true;
+    }
+
+    static synchronized boolean isScopedOffline(TLObject request) {
+        return scopedOffline.containsKey(request);
+    }
+
+    static synchronized boolean statusIsCurrent(int account, TLObject request, OpenChat expected) {
+        OpenChat current = openChat[account];
+        if (!sameSession(account, expected.owner(), expected.session())) return false;
+        Offline closing = scopedOffline.get(request);
+        if (closing != null) {
+            return closing.captured() == expected && (!closing.exactView() || current == expected)
+                    && !isOnlineView(account, current)
+                    && PlusGhost.isEnabled(account) && PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE);
+        }
+        return current == expected && isOnlineView(account, current);
+    }
+
+    public static synchronized boolean dispatchStatus(int account, TLObject request, OpenChat expected, Runnable send) {
+        if (!statusIsCurrent(account, request, expected)) return false;
+        Offline closing = scopedOffline.get(request);
+        if (closing != null && closing.exactView() && possiblyOnline[account] == null) return false;
+        // Order the final check and JNI handoff with pause, view replacement and session reset.
+        send.run();
+        if (((TL_account.updateStatus) request).offline) {
+            possiblyOnline[account] = null;
+        } else {
+            possiblyOnline[account] = expected;
+            PlusGhost.markMaybeOnline(account);
+        }
+        return true;
+    }
+
+    /** Logout/backend switch invalidates even a future login with the same user ID. */
+    public static synchronized void clearSession(int account) {
         if (!PlusUtil.validAccount(account)) return;
         sessions.incrementAndGet(account);
-        openChat.set(account, null);
-        onlineChat.set(account, null);
+        openChat[account] = null;
+        possiblyOnline[account] = null;
     }
 
-    // ---- ChatActivity hooks (UI thread) ----
-
-    public static void onChatResumed(int account, long dialogId) {
+    public static synchronized void onChatResumed(int account, long dialogId, int view) {
         long owner = owner(account);
-        if (owner == PlusUtil.NO_OWNER || dialogId == 0) return;
-        OpenChat chat = new OpenChat(owner, dialogId, sessions.get(account));
-        if (!sameSession(account, owner, chat.session())) return;
-        openChat.set(account, chat);
-        allowOnline(account, chat);
+        if (owner == PlusUtil.NO_OWNER || dialogId == 0 || account != UserConfig.selectedAccount
+                || ApplicationLoader.mainInterfacePaused || !ApplicationLoader.isScreenOn || SharedConfig.appLocked) return;
+        OpenChat next = new OpenChat(owner, dialogId, sessions.get(account), view);
+        if (!next.equals(openChat[account]) && sameSession(account, owner, next.session())) {
+            changeChat(account, next);
+        }
     }
 
-    private static void allowOnline(int account, OpenChat chat) {
-        if (!sameSession(account, chat.owner(), chat.session())
-                || !has(account, chat.dialog(), FLAG_ONLINE)
-                || !PlusGhost.isEnabled(account) || !PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE)) return;
-        boolean wasOnline = activeOnlineChat(account) != null;
-        onlineChat.set(account, chat);
-        if (!wasOnline && sameSession(account, chat.owner(), chat.session())) {
-            try {
+    public static synchronized void onChatPaused(int account, int view) {
+        OpenChat current = openChat[account];
+        if (current != null && current.dialog() != 0 && current.view() == view) leaveChat(account);
+    }
+
+    public static synchronized void leaveChat(int account) {
+        OpenChat current = openChat[account];
+        if (current != null && current.dialog() != 0) {
+            changeChat(account, new OpenChat(current.owner(), 0, current.session(), 0));
+        }
+    }
+
+    private static void changeChat(int account, OpenChat next) {
+        openChat[account] = next;
+        OpenChat sent = possiblyOnline[account];
+        if (sent != null && (sent.owner() != next.owner() || sent.session() != next.session())) {
+            possiblyOnline[account] = sent = null;
+        }
+        try {
+            if (isOnlineView(account, next)) {
+                if (sent == null) ConnectionsManager.getInstance(account).sendRequest(new TL_account.updateStatus(), null);
+            } else if (sent != null && sameSession(account, next.owner(), next.session())
+                    && PlusGhost.isEnabled(account) && PlusGhost.isHidden(account, PlusGhost.OPT_ONLINE)) {
                 TL_account.updateStatus req = new TL_account.updateStatus();
-                req.offline = false;
-                ConnectionsManager.getInstance(account).sendRequest(req, null);
-            } catch (Exception e) {
-                FileLog.e(e);
+                req.offline = true;
+                PlusGhost.sendOffline(account, req, next, true);
             }
-        }
-    }
-
-    public static void onChatPaused(int account, long dialogId) {
-        if (!PlusUtil.validAccount(account) || dialogId == 0) return;
-        OpenChat chat = openChat.get(account);
-        if (chat != null && chat.dialog() == dialogId && sameSession(account, chat.owner(), chat.session())) {
-            openChat.compareAndSet(account, chat, null);
-            stopOnline(account, chat);
-        }
-    }
-
-    private static void stopOnline(int account, OpenChat chat) {
-        OpenChat current = activeOnlineChat(account);
-        if (chat.equals(current) && onlineChat.compareAndSet(account, current, null)
-                && sameSession(account, chat.owner(), chat.session())) {
-            PlusGhost.goOfflineNow(account); // offline=true only while Stay offline is in effect
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 

@@ -29,7 +29,6 @@ import org.telegram.ui.ActionBar.SimpleTextView;
 
 import java.util.Collections;
 import java.util.Map;
-import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -45,8 +44,8 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
  * "Stay offline": account.updateStatus is never sent by the normal status timer, neither
  * online nor offline (0009: no offline packet at app start either, because offline=true
  * stamps "last seen = now"; AyuGram Desktop with sendOnlinePackets=false sends nothing too).
- * The only status packets that go out are the ones PlusGhost builds itself (marked in
- * {@link #ownStatusRequests}): one offline=true when Stay offline is switched on, and one
+ * Outside an explicitly excepted chat, only its own view/session-bound offline packets
+ * go out: one when Stay offline is switched on, and one
  * after each request that makes the server show us online (sending, forwarding, reacting,
  * voting, editing, calls, ...). Optionally (OPT_FORCE_OFFLINE) also when the server reports
  * our own account online while this device is in use.
@@ -98,13 +97,6 @@ public final class PlusGhost {
 
     @SuppressWarnings("unchecked")
     private static final ConcurrentHashMap<Long, ReadWindow>[] allowedReads = new ConcurrentHashMap[UserConfig.MAX_ACCOUNT_COUNT];
-    /**
-     * updateStatus objects built by PlusGhost itself; only these pass while Stay offline is on.
-     * (0008 used a per-account "next packet may pass" flag instead. That flag was raised when the
-     * offline was scheduled, so a timer packet sent in the 1.5-6 s gap used it up before the send
-     * reached the server, and the real offline was then skipped, leaving us online.)
-     */
-    private static final Set<TLObject> ownStatusRequests = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Runnable[] offlineRunnables = new Runnable[UserConfig.MAX_ACCOUNT_COUNT];
     private static final long[] lastActivityAt = new long[UserConfig.MAX_ACCOUNT_COUNT];
     private static final long[] lastForcedOfflineAt = new long[UserConfig.MAX_ACCOUNT_COUNT];
@@ -237,14 +229,6 @@ public final class PlusGhost {
             return false;
         }
         return true;
-    }
-
-    /**
-     * plus f12: is a manual "mark as read" window open for this dialog? (PlusPeek honours it.)
-     * A per-chat read exception (f01) does not count: a peek never sends read receipts.
-     */
-    public static boolean isReadAllowed(int account, long dialogId) {
-        return manualReadWindowOpen(account, dialogId);
     }
 
     /** hanako: would a read receipt for this dialog be dropped right now? (PlusReadLedger) */
@@ -400,7 +384,7 @@ public final class PlusGhost {
     // ---- hooks ----
 
     /** @return true when the request must be dropped (its callback is completed with a fake result). */
-    public static boolean intercept(int account, TLObject o, RequestDelegate onComplete) {
+    public static boolean intercept(int account, TLObject o, RequestDelegate onComplete, PlusGhostExceptions.OpenChat presence) {
         if (o != null && PlusStoryGuard.dropStoryView(account, o)) { // plus f06: "Open without being seen"
             return drop(o, onComplete);
         }
@@ -418,15 +402,10 @@ public final class PlusGhost {
             if (!isHidden(account, OPT_ONLINE)) {
                 return false;
             }
-            if (ownStatusRequests.remove(o)) {
-                ((TL_account.updateStatus) o).offline = true; // one of our own offline packets
-                return false;
-            }
-            if (PlusGhostExceptions.onlineExceptedNow(account)) {
-                if (!((TL_account.updateStatus) o).offline) {
-                    markMaybeOnline(account); // plus f01 (landed 0009): an online packet goes out, so arm the cold-start check
-                }
-                return false; // plus f01: an "online while open" exception chat is on screen
+            if (presence != null) {
+                if (PlusGhostExceptions.statusIsCurrent(account, o, presence)) return false;
+                dropStaleStatus(o, onComplete);
+                return true;
             }
             return drop(o, onComplete); // no online packets, no periodic last-seen refresh, nothing at start
         }
@@ -583,7 +562,7 @@ public final class PlusGhost {
     }
 
     /** An action that shows us online went out; remembered across process death until an offline is confirmed. */
-    private static void markMaybeOnline(int account) {
+    static void markMaybeOnline(int account) {
         try {
             prefs().edit().putLong(MAYBE_ONLINE_KEY + account, System.currentTimeMillis()).apply();
         } catch (Exception e) {
@@ -627,41 +606,46 @@ public final class PlusGhost {
         }
     }
 
-    /** plus f01: send one offline packet now (only while Stay offline is in effect). */
-    public static void goOfflineNow(int account) {
-        if (validAccount(account) && active(account, OPT_ONLINE)) {
-            scheduleOffline(account, 0);
+    public static void dropStaleStatus(TLObject request, RequestDelegate onComplete) {
+        if (!PlusGhostExceptions.isScopedOffline(request)) drop(request, onComplete);
+    }
+
+    private static void scheduleOffline(int account, long delay) {
+        PlusGhostExceptions.OpenChat presence = PlusGhostExceptions.offlineWindow(account);
+        if (presence == null) return;
+        synchronized (PlusGhost.class) {
+            if (offlineRunnables[account] != null) {
+                Utilities.globalQueue.cancelRunnable(offlineRunnables[account]);
+            }
+            final Runnable r = () -> {
+                synchronized (PlusGhost.class) {
+                    offlineRunnables[account] = null;
+                }
+                if (active(account, OPT_ONLINE)) {
+                    TL_account.updateStatus req = new TL_account.updateStatus();
+                    req.offline = true;
+                    sendOffline(account, req, presence, false);
+                }
+            };
+            offlineRunnables[account] = r;
+            Utilities.globalQueue.postRunnable(r, delay);
         }
     }
 
-    private static synchronized void scheduleOffline(int account, long delay) {
-        if (offlineRunnables[account] != null) {
-            Utilities.globalQueue.cancelRunnable(offlineRunnables[account]);
-        }
-        final Runnable r = () -> {
-            synchronized (PlusGhost.class) {
-                offlineRunnables[account] = null;
+    static void sendOffline(int account, TL_account.updateStatus req, PlusGhostExceptions.OpenChat presence, boolean exactView) {
+        if (!PlusGhostExceptions.tagOffline(account, req, presence, exactView)) return;
+        final long sentAt = System.currentTimeMillis();
+        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+            if (error == null && PlusGhostExceptions.statusIsCurrent(account, req, presence)) {
+                clearMaybeOnline(account, sentAt);
+                try {
+                    prefs().edit().putInt(SELF_OFFLINE_KEY + account, ConnectionsManager.getInstance(account).getCurrentTime()).apply();
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_STATUS));
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
             }
-            if (active(account, OPT_ONLINE) && !PlusGhostExceptions.onlineExceptedNow(account)) { // plus f01: not while an "online while open" chat is on screen
-                TL_account.updateStatus req = new TL_account.updateStatus();
-                req.offline = true;
-                ownStatusRequests.add(req); // lets exactly this object through intercept()
-                final long sentAt = System.currentTimeMillis();
-                ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-                    if (error == null) {
-                        clearMaybeOnline(account, sentAt);
-                        try {
-                            prefs().edit().putInt(SELF_OFFLINE_KEY + account, ConnectionsManager.getInstance(account).getCurrentTime()).apply();
-                            AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_STATUS));
-                        } catch (Exception e) {
-                            FileLog.e(e);
-                        }
-                    }
-                });
-            }
-        };
-        offlineRunnables[account] = r;
-        Utilities.globalQueue.postRunnable(r, delay);
+        });
     }
 
     // ---- honest own-profile status (hanako 1.3.1) ----

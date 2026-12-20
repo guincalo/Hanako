@@ -7299,10 +7299,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
-        final int mgFolderIdx = it.belloworld.mercurygram.MgDefaultFolder.folderIndex(getUserConfig(), getMessagesController());
-        if (mgFolderIdx >= 0 && mgFolderIdx < filters.size()) {
-            return mgFolderIdx;
-        }
         if (prefs.getBoolean("hideAllChatsTab", false)) {
             for (int a = 0; a < filters.size(); a++) {
                 if (!filters.get(a).isDefault()) {
@@ -7776,7 +7772,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 fragmentSearchField.editText.clearFocus();
             }
             return false;
-        } else if (!it.belloworld.mercurygram.MgDefaultFolder.isOnBackLandingTab(getUserConfig(), getMessagesController(), filterTabsView) && filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
+        } else if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
             if (invoked) filterTabsView.selectFirstTab();
             return false;
         } else if (commentView != null && commentView.isPopupShowing()) {

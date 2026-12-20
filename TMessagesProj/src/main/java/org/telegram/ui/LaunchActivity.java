@@ -1664,6 +1664,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             HiddenAccountHelper.clearUnlockedHiddenAccount();
         }
         switchingAccount = true;
+        it.belloworld.mercurygram.PlusGhostExceptions.leaveChat(currentAccount);
 
         ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         UserConfig.selectedAccount = account;
@@ -1913,6 +1914,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             selectAnimatedEmojiDialog = null;
         }
         SharedConfig.appLocked = true;
+        it.belloworld.mercurygram.PlusGhostExceptions.leaveChat(currentAccount);
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
