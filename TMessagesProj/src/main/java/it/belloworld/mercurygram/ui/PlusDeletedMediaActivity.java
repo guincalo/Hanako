@@ -686,10 +686,34 @@ public class PlusDeletedMediaActivity extends BaseFragment {
                 if (account != currentAccount || !PlusUtil.ownsArchive(account, archiveOwner)) return;
                 if (notesDialog == did) {
                     notKept = counts;
-                    applyFilters();
+                    updateNotesRow();
                 }
             });
         });
+    }
+
+    private void updateNotesRow() {
+        CharSequence note = notesText();
+        Row first = rowAt(0);
+        boolean hadNote = first != null && first.type == ROW_NOTE;
+        if (note == null) {
+            if (hadNote) {
+                rows.remove(0);
+                if (adapter != null) adapter.notifyItemRemoved(0);
+            }
+        } else if (hadNote) {
+            first.title = note;
+            if (adapter != null) adapter.notifyItemChanged(0);
+        } else {
+            Row row = new Row(ROW_NOTE);
+            row.title = note;
+            rows.add(0, row);
+            if (adapter != null) adapter.notifyItemInserted(0);
+        }
+        updateHeader();
+        if (listView != null) {
+            listView.post(this::updatePinnedHeader);
+        }
     }
 
     /** "Media not kept: 12 never downloaded · 3 over the size limit", plus the chat's own switch. */
