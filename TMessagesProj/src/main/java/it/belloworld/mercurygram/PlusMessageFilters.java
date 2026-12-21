@@ -115,6 +115,7 @@ public final class PlusMessageFilters {
         public long dialogId;
     }
 
+    private static boolean settingsLoaded;
     private static boolean loaded;
     private static boolean enabled = true;
     private static boolean hideBlocked = false;
@@ -132,15 +133,26 @@ public final class PlusMessageFilters {
         return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static synchronized void ensureLoaded() {
-        if (loaded) {
+    private static void ensureLoaded() {
+        ensureLoaded(true);
+    }
+
+    private static synchronized void ensureLoaded(boolean includeDisabledRules) {
+        if (loaded || (settingsLoaded && !includeDisabledRules && !enabled)) {
+            return;
+        }
+        SharedPreferences p = prefs();
+        if (!settingsLoaded) {
+            enabled = p.getBoolean(KEY_ENABLED, true);
+            hideBlocked = p.getBoolean(KEY_HIDE_BLOCKED, false);
+            usersCollapse = p.getBoolean(KEY_USERS_COLLAPSE, false);
+            settingsLoaded = true;
+        }
+        // Row rendering and status checks can leave disabled rules unparsed.
+        if (!includeDisabledRules && !enabled) {
             return;
         }
         loaded = true;
-        SharedPreferences p = prefs();
-        enabled = p.getBoolean(KEY_ENABLED, true);
-        hideBlocked = p.getBoolean(KEY_HIDE_BLOCKED, false);
-        usersCollapse = p.getBoolean(KEY_USERS_COLLAPSE, false);
         filters.clear();
         banned.clear();
         try {
@@ -218,7 +230,7 @@ public final class PlusMessageFilters {
     // ---- settings accessors ----
 
     public static boolean isEnabled() {
-        ensureLoaded();
+        ensureLoaded(false);
         return enabled;
     }
 
@@ -477,7 +489,7 @@ public final class PlusMessageFilters {
         if (msg == null) {
             return 0;
         }
-        ensureLoaded();
+        ensureLoaded(false);
         if (!enabled || (filters.isEmpty() && banned.isEmpty() && !hideBlocked)) {
             return 0;
         }
