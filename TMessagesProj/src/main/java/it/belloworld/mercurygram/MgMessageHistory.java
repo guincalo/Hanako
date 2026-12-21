@@ -1447,7 +1447,7 @@ public class MgMessageHistory {
 
     static String archiveDialogQuery(long dialogId) {
         // Topic caches may contain replies not present in the main dialog cache.
-        return "SELECT data FROM (SELECT mid, data FROM messages_v2 WHERE uid = " + dialogId + " AND mid > 0"
+        return "SELECT mid, data FROM (SELECT mid, data FROM messages_v2 WHERE uid = " + dialogId + " AND mid > 0"
                 + " UNION ALL SELECT t.mid, t.data FROM messages_topics t WHERE t.uid = " + dialogId + " AND t.mid > 0"
                 + " AND NOT EXISTS (SELECT 1 FROM messages_v2 m WHERE m.mid=t.mid AND m.uid=t.uid)"
                 + " AND t.rowid=(SELECT MAX(x.rowid) FROM messages_topics x WHERE x.mid=t.mid AND x.uid=t.uid))"
@@ -1472,11 +1472,12 @@ public class MgMessageHistory {
             cursor = storage.getDatabase().queryFinalized(archiveDialogQuery(dialogId));
             long now = System.currentTimeMillis();
             while (cursor.next()) {
-                byte[] bytes = cursor.byteArrayValue(0);
+                byte[] bytes = cursor.byteArrayValue(1);
                 TLRPC.Message message = deserialize(bytes);
                 if (message == null || isExcluded(account, dialogId, message)) {
                     continue;
                 }
+                message.id = cursor.intValue(0); // Keep the acknowledged row key and store the original blob.
                 final int keep = MgDeletedRetention.keepFor(account, dialogId, MgDeletedRetention.senderOf(dialogId, message));
                 if (!MgDeletedRetention.keepsMessage(keep, message)) {
                     continue;
