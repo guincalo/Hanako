@@ -293,14 +293,16 @@ public final class PlusDeletedMedia {
     /** Builds a frame thumbnail from the saved file off the UI thread; callback on the UI thread. */
     public static void loadVideoThumb(String path, Utilities.Callback<Bitmap> callback) {
         Utilities.globalQueue.postRunnable(() -> {
-            Bitmap bmp = null;
-            try {
-                bmp = ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MINI_KIND);
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
-            if (bmp != null) {
-                videoThumbs.put(path, bmp);
+            Bitmap bmp = videoThumbs.get(path);
+            if (bmp == null) {
+                try {
+                    bmp = ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MINI_KIND);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+                if (bmp != null) {
+                    videoThumbs.put(path, bmp);
+                }
             }
             final Bitmap result = bmp;
             AndroidUtilities.runOnUIThread(() -> callback.run(result));
