@@ -11000,7 +11000,14 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (item == null) {
             return;
         }
-        boolean show = selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 2;
+        int selectedCount = selectedMessagesIds[0].size() + selectedMessagesIds[1].size();
+        boolean show = selectedCount >= 2;
+        if (show && chatMode == MODE_DEFAULT && currentEncryptedChat == null && !isReport()) {
+            SparseArray<MessageObject> selection = selectedMessagesIds[0].size() == 0 ? selectedMessagesIds[1] : selectedMessagesIds[0];
+            if (selection.size() == selectedCount) {
+                show = (long) selection.keyAt(selectedCount - 1) - selection.keyAt(0) > selectedCount - 1;
+            }
+        }
         item.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -24028,11 +24035,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     builder.setMessage(LocaleController.getString(R.string.JoinByPeekChannelText));
                 }
                 builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
-                if (chatMode == MODE_DEFAULT) {
-                    builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (dialogInterface, whichButton) -> {
-                        readUnavailableChatOffline();
-                    });
-                }
                 if (showDialog(closeChatDialog = builder.create()) == null) {
                     showCloseChatDialogLater = true;
                 }
