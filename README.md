@@ -1,6 +1,6 @@
 # Hanako
 
-[Download Hanako 2.05](https://github.com/guincalo/Hanako/releases/tag/v2.05) · Android 6.0+ · arm64-v8a
+[Download Hanako 2.06](https://github.com/guincalo/Hanako/releases/tag/v2.06) · Android 6.0+ · arm64-v8a
 
 Hanako is an unofficial Telegram client for Android based on [Forkgram Classic](https://github.com/forkgram/forkgram-classic).
 
@@ -10,7 +10,7 @@ You can change read receipts per chat, keep deleted messages and earlier edits, 
 
 ## Hanako Beta
 
-`hanako-debug` builds Hanako Beta (`moe.hanako.chan.test`). It installs alongside Hanako 2.05 (`moe.hanako.chan`). APKs downloaded directly from GitHub Actions use a new signing key each run, so they can’t update each other.
+`hanako-debug` builds Hanako Beta (`moe.hanako.chan.test`). It installs alongside stable Hanako (`moe.hanako.chan`). APKs downloaded directly from GitHub Actions use a new signing key each run, so they can’t update each other.
 
 **First run:** Hanako Beta has no API ID selected by default. Before signing in or restoring a backup, tap **Set up API ID**. Choose **Custom**, enter [your Telegram API ID and hash](https://core.telegram.org/api/obtaining_api_id), then tap **Save → Restart now**.
 

@@ -26,6 +26,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.forkgram.FolderIcons;
@@ -1092,10 +1093,8 @@ public class ForkSettingsActivity extends BaseFragment {
         } else if (id == ID_VOICE_TIMECODES) {
             presentFragment(new VoiceTimecodesSettingsActivity());
 
-        } else if (id == ID_EXPORT_SETTINGS) {
-            exportSettings();
-        } else if (id == ID_IMPORT_SETTINGS) {
-            importSettings();
+        } else if (id == ID_EXPORT_SETTINGS || id == ID_IMPORT_SETTINGS) {
+            openSettingsPicker(id == ID_EXPORT_SETTINGS);
         } else if (id == ID_RESET_LAUNCHER_SHORTCUTS) {
             showResetLauncherShortcutsDialog();
         }
@@ -1792,26 +1791,26 @@ public class ForkSettingsActivity extends BaseFragment {
         }
     }
 
-    private void exportSettings() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("application/json");
-            intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
-            startActivityForResult(intent, REQUEST_EXPORT_SETTINGS);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
+    private boolean canOpenSettingsPicker(Activity activity) {
+        return activity != null && getParentLayout() != null && !isFinished && !isPaused()
+                && !activity.isFinishing() && !activity.isDestroyed();
     }
 
-    private void importSettings() {
+    private void openSettingsPicker(boolean export) {
+        Activity activity = null;
         try {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            activity = getParentActivity();
+            if (!canOpenSettingsPicker(activity)) return;
+            Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_GET_CONTENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("*/*");
-            startActivityForResult(intent, REQUEST_IMPORT_SETTINGS);
+            intent.setType(export ? "application/json" : "*/*");
+            if (export) intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
+            startActivityForResult(intent, export ? REQUEST_EXPORT_SETTINGS : REQUEST_IMPORT_SETTINGS);
         } catch (Exception e) {
             FileLog.e(e);
+            if (canOpenSettingsPicker(activity)) {
+                Toast.makeText(activity, LocaleController.getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -1835,22 +1834,29 @@ public class ForkSettingsActivity extends BaseFragment {
         Context context = ApplicationLoader.applicationContext;
         if (requestCode == REQUEST_EXPORT_SETTINGS) {
             try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
-                if (out != null) {
-                    out.write(SettingsBackup.export(context).getBytes(StandardCharsets.UTF_8));
-                    out.flush();
+                if (out == null) {
+                    throw new java.io.IOException("No settings export output stream");
                 }
-                showSettingsBackupInfo(LocaleController.getString(R.string.ExportSettingsDone));
+                out.write(SettingsBackup.export(context).getBytes(StandardCharsets.UTF_8));
+                out.flush();
             } catch (Exception e) {
                 FileLog.e(e);
-                showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+                showSettingsBackupInfo(LocaleController.getString(R.string.ErrorOccurred));
+                return;
             }
+            showSettingsBackupInfo(LocaleController.getString(R.string.ExportSettingsDone));
         } else if (requestCode == REQUEST_IMPORT_SETTINGS) {
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            try {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int read;
-                while (in != null && (read = in.read(buffer)) != -1) {
-                    baos.write(buffer, 0, read);
+                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new java.io.IOException("No settings import input stream");
+                    }
+                    byte[] buffer = new byte[4096];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        baos.write(buffer, 0, read);
+                    }
                 }
                 boolean ok = SettingsBackup.restore(context, new String(baos.toByteArray(), StandardCharsets.UTF_8));
                 showSettingsBackupInfo(LocaleController.getString(ok ? R.string.ImportSettingsRestart : R.string.ImportSettingsError));

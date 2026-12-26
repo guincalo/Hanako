@@ -23,7 +23,7 @@ for d in RES_DIRS:
         if INC.search(os.path.basename(f)):
             for n in names:
                 if n in defined: dups[n] = f
-            defined.update(names)
+                defined.add(n)
         else:
             for n in names: stray[n] = f
 # plural roots: Foo_one/Foo_other define Foo

@@ -1,6 +1,7 @@
 package org.telegram.messenger.forkgram
 
 import android.content.Context
+import android.content.SharedPreferences
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,7 +21,14 @@ object SettingsBackup {
         "voippipconfig"
     )
 
-    private fun isAllowed(name: String?) = ALLOWED_PREFS.any { it == name }
+    // These files also contain unrelated data or may acquire new keys. Never export
+    // or restore a whole additional preference file; only portable UI booleans.
+    private val HANAKO_BOOLEAN_PREFS = mapOf(
+        "plus_f13" to mapOf("background" to true),
+        "plus_f16" to mapOf("voice" to false, "round" to false, "sticker" to false, "gif" to false,
+            "voice_call" to false, "video_call" to false),
+        "userconfing" to mapOf("mg_disableProximitySensor" to false)
+    )
 
     @JvmStatic
     @Throws(Exception::class)
@@ -29,14 +37,16 @@ object SettingsBackup {
         root.put(MARKER, 1)
         root.put("appVersion", BuildVars.BUILD_VERSION_STRING)
         val prefsObject = JSONObject()
-        for (name in ALLOWED_PREFS) {
+        for (name in ALLOWED_PREFS + HANAKO_BOOLEAN_PREFS.keys) {
             val all = context.getSharedPreferences(name, Context.MODE_PRIVATE).all
-            if (all.isEmpty()) {
-                continue
-            }
+            val allowed = HANAKO_BOOLEAN_PREFS[name]
+            // Only untouched ordinary Hanako settings get defaults; explicit values and native sparse exports stay intact.
+            val defaults = if (name == "mainconfig") mapOf("hanako_pitchBlack" to false, "hanako_pitchBlackWallpaper" to true)
+                else allowed.orEmpty()
+            val snapshot = if (defaults.isEmpty()) all else all + defaults.filterKeys { it !in all }
             val fileObject = JSONObject()
-            for (entry in all.entries) {
-                val value = entry.value
+            for ((key, value) in snapshot) {
+                if (allowed != null && (key !in allowed || value !is Boolean)) continue
                 val typed = JSONObject()
                 when (value) {
                     is Boolean -> {
@@ -69,9 +79,9 @@ object SettingsBackup {
                     }
                     else -> continue
                 }
-                fileObject.put(entry.key, typed)
+                fileObject.put(key, typed)
             }
-            prefsObject.put(name, fileObject)
+            if (fileObject.length() > 0) prefsObject.put(name, fileObject)
         }
         root.put("prefs", prefsObject)
         return root.toString(2)
@@ -81,14 +91,16 @@ object SettingsBackup {
     @Throws(Exception::class)
     fun restore(context: Context, json: String): Boolean {
         val root = JSONObject(json)
-        if (!root.has(MARKER)) {
+        if (root.opt(MARKER) != 1) {
             return false
         }
         val prefsObject = root.optJSONObject("prefs") ?: return false
+        val editors = ArrayList<SharedPreferences.Editor>()
         val fileNames = prefsObject.keys()
         while (fileNames.hasNext()) {
             val name = fileNames.next()
-            if (!isAllowed(name)) {
+            val allowed = HANAKO_BOOLEAN_PREFS[name]
+            if (name !in ALLOWED_PREFS && allowed == null) {
                 continue
             }
             val fileObject = prefsObject.getJSONObject(name)
@@ -96,7 +108,12 @@ object SettingsBackup {
             val keys = fileObject.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
-                val typed = fileObject.getJSONObject(key)
+                val typed = if (allowed == null) fileObject.getJSONObject(key) else {
+                    if (key !in allowed) continue
+                    val candidate = fileObject.optJSONObject(key) ?: continue
+                    if (candidate.optString("t") != "b" || candidate.opt("v") !is Boolean) continue
+                    candidate
+                }
                 when (typed.getString("t")) {
                     "b" -> editor.putBoolean(key, typed.getBoolean("v"))
                     "i" -> editor.putInt(key, typed.getInt("v"))
@@ -113,8 +130,10 @@ object SettingsBackup {
                     }
                 }
             }
-            editor.apply()
+            editors.add(editor)
         }
+        // Do not apply a valid file before detecting a malformed later file.
+        editors.forEach { it.apply() }
         return true
     }
 }

@@ -3336,6 +3336,27 @@ public class Theme {
     private static FragmentContextViewWavesDrawable fragmentContextViewWavesDrawable;
     private static RoundVideoProgressShadow roundPlayDrawable;
 
+    private static final int[] PITCH_BLACK_KEYS = {
+            key_windowBackgroundWhite, key_windowBackgroundGray, key_actionBarDefault, key_actionBarDefaultArchived,
+            key_actionBarActionModeDefault, key_actionBarActionModeDefaultTop, key_avatar_backgroundActionBarBlue,
+            key_chats_menuBackground, key_chats_menuTopBackground, key_chats_menuTopBackgroundCats,
+            key_dialogBackground, key_dialogTopBackground, key_chat_messagePanelBackground, key_chat_emojiPanelBackground,
+            key_chat_topPanelBackground, key_player_background, key_iv_background, key_iv_navigationBackground,
+            key_glass_targetMainTabs, key_glass_targetMainTopPanel, key_chat_messagePanelVoiceLockBackground,
+    };
+
+    private static void addHanakoAssetTheme(String name, String asset, int background, int incoming, int outgoing, int order) {
+        ThemeInfo theme = new ThemeInfo();
+        theme.name = name;
+        theme.assetName = asset;
+        theme.previewBackgroundColor = background;
+        theme.previewInColor = incoming;
+        theme.previewOutColor = outgoing;
+        theme.sortIndex = order;
+        themes.add(theme);
+        themesDict.put(name, theme);
+    }
+
     static {
         defaultColors = ThemeColors.createDefaultColors();
 
@@ -3842,25 +3863,8 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
-        themeInfo = new ThemeInfo();
-        themeInfo.name = "Hanako";
-        themeInfo.assetName = "hanako.attheme";
-        themeInfo.previewBackgroundColor = 0xfff6ebf2;
-        themeInfo.previewInColor = 0xffffffff;
-        themeInfo.previewOutColor = 0xfffadde8;
-        themeInfo.sortIndex = 0;
-        themes.add(themeInfo);
-        themesDict.put("Hanako", themeInfo);
-
-        themeInfo = new ThemeInfo();
-        themeInfo.name = "Rin";
-        themeInfo.assetName = "rin.attheme";
-        themeInfo.previewBackgroundColor = 0xff121011;
-        themeInfo.previewInColor = 0xff242022;
-        themeInfo.previewOutColor = 0xff7a2832;
-        themeInfo.sortIndex = 1;
-        themes.add(themeInfo);
-        themesDict.put("Rin", themeInfo);
+        addHanakoAssetTheme("Hanako", "hanako.attheme", 0xfff6ebf2, 0xffffffff, 0xfffadde8, 0);
+        addHanakoAssetTheme("Rin", "rin.attheme", 0xff121011, 0xff242022, 0xff7a2832, 1);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             themeInfo = new ThemeInfo();
@@ -5951,36 +5955,22 @@ public class Theme {
         return hsv[1] > .02f ? adaptHue(baseColor, bubbleColor) : baseColor;
     }
 
-    private static Boolean pitchBlack;
-    private static Boolean pitchBlackWallpaper;
-
     public static boolean isPitchBlackEnabled() {
-        if (pitchBlack == null) {
-            pitchBlack = MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlack", false);
-        }
-        return pitchBlack;
+        return MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlack", false);
     }
 
     public static boolean isPitchBlackWallpaperEnabled() {
-        if (pitchBlackWallpaper == null) {
-            pitchBlackWallpaper = MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlackWallpaper", true);
-        }
-        return pitchBlackWallpaper;
+        return MessagesController.getGlobalMainSettings().getBoolean("hanako_pitchBlackWallpaper", true);
     }
 
     public static boolean isPitchBlackActive() {
         return currentTheme != null && currentTheme.isDark() && isPitchBlackEnabled();
     }
 
-    public static void setPitchBlack(boolean on) {
-        pitchBlack = on;
-        MessagesController.getGlobalMainSettings().edit().putBoolean("hanako_pitchBlack", on).apply();
-        reapplyForPitchBlack();
-    }
-
-    public static void setPitchBlackWallpaper(boolean on) {
-        pitchBlackWallpaper = on;
-        MessagesController.getGlobalMainSettings().edit().putBoolean("hanako_pitchBlackWallpaper", on).apply();
+    public static void togglePitchBlack(boolean wallpaper) {
+        boolean enabled = wallpaper ? isPitchBlackWallpaperEnabled() : isPitchBlackEnabled();
+        MessagesController.getGlobalMainSettings().edit()
+                .putBoolean(wallpaper ? "hanako_pitchBlackWallpaper" : "hanako_pitchBlack", !enabled).apply();
         reapplyForPitchBlack();
     }
 
@@ -5996,15 +5986,7 @@ public class Theme {
         if (colors == null || !isPitchBlackActive()) {
             return;
         }
-        final int[] keys = {
-                key_windowBackgroundWhite, key_windowBackgroundGray, key_actionBarDefault, key_actionBarDefaultArchived,
-                key_actionBarActionModeDefault, key_actionBarActionModeDefaultTop, key_avatar_backgroundActionBarBlue,
-                key_chats_menuBackground, key_chats_menuTopBackground, key_chats_menuTopBackgroundCats,
-                key_dialogBackground, key_dialogTopBackground, key_chat_messagePanelBackground, key_chat_emojiPanelBackground,
-                key_chat_topPanelBackground, key_player_background, key_iv_background, key_iv_navigationBackground,
-                key_glass_targetMainTabs, key_glass_targetMainTopPanel, key_chat_messagePanelVoiceLockBackground,
-        };
-        for (int key : keys) {
+        for (int key : PITCH_BLACK_KEYS) {
             colors.put(key, 0xff000000);
         }
         colors.put(key_graySection, 0xff0a0a0a);
@@ -9368,22 +9350,32 @@ public class Theme {
     }
 
     private static Drawable loadWallpaperInternal(OverrideWallpaperInfo overrideWallpaper, String patternSlug, int intensity, boolean wallpaperMotion, TLRPC.Document finalWallpaperDocument, boolean defaultTheme) {
-        BackgroundDrawableSettings settings = createBackgroundDrawable(
-                currentTheme,
-                overrideWallpaper,
-                currentColors,
-                patternSlug,
-                themedWallpaperLink,
-                themedWallpaperFileOffset,
-                intensity,
-                previousPhase,
-                defaultTheme,
-                hasPreviousTheme,
-                isApplyingAccent,
-                wallpaperMotion,
-                finalWallpaperDocument,
-                false
-        );
+        BackgroundDrawableSettings settings;
+        if (isPitchBlackActive() && isPitchBlackWallpaperEnabled()) {
+            settings = new BackgroundDrawableSettings();
+            settings.wallpaper = new ColorDrawable(0xff000000);
+            settings.isWallpaperMotion = false;
+            settings.isPatternWallpaper = false;
+            settings.isCustomTheme = true;
+            intensity = 0;
+        } else {
+            settings = createBackgroundDrawable(
+                    currentTheme,
+                    overrideWallpaper,
+                    currentColors,
+                    patternSlug,
+                    themedWallpaperLink,
+                    themedWallpaperFileOffset,
+                    intensity,
+                    previousPhase,
+                    defaultTheme,
+                    hasPreviousTheme,
+                    isApplyingAccent,
+                    wallpaperMotion,
+                    finalWallpaperDocument,
+                    false
+            );
+        }
         isWallpaperMotion = settings.isWallpaperMotion != null ? settings.isWallpaperMotion : isWallpaperMotion;
         isPatternWallpaper = settings.isPatternWallpaper != null ? settings.isPatternWallpaper : isPatternWallpaper;
         isCustomTheme = settings.isCustomTheme != null ? settings.isCustomTheme : isCustomTheme;

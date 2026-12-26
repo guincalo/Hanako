@@ -18,21 +18,12 @@ public class MgAccountConfig {
 
     private static final boolean HIDE_SPONSORED_ADS_DEFAULT = true;
 
-    public boolean rearRoundCamera = false;
     public boolean hideChatKeyboard = false;
-    public boolean hideAllTab = false;
-    public int defaultFolderId = 0;
     public boolean messageDetailsMenu = true;
-    public boolean disableLivePhotosByDefault = false;
     public boolean savedMessagesHistory = true;
-    public boolean hideStories = false;
     public boolean hidePremiumPromo = true;
     public boolean hideSponsoredAds = HIDE_SPONSORED_ADS_DEFAULT;
     public boolean disableGlobalSearch = false;
-    public boolean disableAiEditor = false;
-    public boolean disableAiSummary = false;
-    public boolean disableInstantView = false;
-    public boolean disableLinkPreviews = false;
     public boolean preferSecretChats = false;
     public boolean deleteForAllByDefault = false;
     public boolean stripTrackingParams = false;
@@ -76,21 +67,12 @@ public class MgAccountConfig {
     public boolean mgReducedTrackingExhausted = false;
 
     public void save(SharedPreferences.Editor editor) {
-        editor.putBoolean("rearRoundCamera", rearRoundCamera);
         editor.putBoolean("hideChatKeyboard", hideChatKeyboard);
-        editor.putBoolean("hideAllTab", hideAllTab);
-        editor.putInt("defaultFolderId", defaultFolderId);
         editor.putBoolean("messageDetailsMenu", messageDetailsMenu);
-        editor.putBoolean("disableLivePhotosByDefault", disableLivePhotosByDefault);
         editor.putBoolean("savedMessagesHistory", savedMessagesHistory);
-        editor.putBoolean("hideStories", hideStories);
         editor.putBoolean("hidePremiumPromo", hidePremiumPromo);
         editor.putBoolean("hideSponsoredAds", hideSponsoredAds);
         editor.putBoolean("disableGlobalSearch", disableGlobalSearch);
-        editor.putBoolean("disableAiEditor", disableAiEditor);
-        editor.putBoolean("disableAiSummary", disableAiSummary);
-        editor.putBoolean("disableInstantView", disableInstantView);
-        editor.putBoolean("disableLinkPreviews", disableLinkPreviews);
         editor.putBoolean("preferSecretChats", preferSecretChats);
         editor.putBoolean("deleteForAllByDefault", deleteForAllByDefault);
         editor.putBoolean("stripTrackingParams", stripTrackingParams);
@@ -104,21 +86,12 @@ public class MgAccountConfig {
     }
 
     public void load(SharedPreferences preferences) {
-        rearRoundCamera = preferences.getBoolean("rearRoundCamera", false);
         hideChatKeyboard = preferences.getBoolean("hideChatKeyboard", false);
-        hideAllTab = preferences.getBoolean("hideAllTab", false);
-        defaultFolderId = preferences.getInt("defaultFolderId", 0);
         messageDetailsMenu = preferences.getBoolean("messageDetailsMenu", true);
-        disableLivePhotosByDefault = preferences.getBoolean("disableLivePhotosByDefault", false);
         savedMessagesHistory = preferences.getBoolean("savedMessagesHistory", true);
-        hideStories = preferences.getBoolean("hideStories", false);
         hidePremiumPromo = preferences.getBoolean("hidePremiumPromo", true);
         hideSponsoredAds = preferences.getBoolean("hideSponsoredAds", HIDE_SPONSORED_ADS_DEFAULT);
         disableGlobalSearch = preferences.getBoolean("disableGlobalSearch", false);
-        disableAiEditor = preferences.getBoolean("disableAiEditor", false);
-        disableAiSummary = preferences.getBoolean("disableAiSummary", false);
-        disableInstantView = preferences.getBoolean("disableInstantView", false);
-        disableLinkPreviews = preferences.getBoolean("disableLinkPreviews", false);
         preferSecretChats = preferences.getBoolean("preferSecretChats", false);
         deleteForAllByDefault = preferences.getBoolean("deleteForAllByDefault", false);
         stripTrackingParams = preferences.getBoolean("stripTrackingParams", false);
@@ -138,21 +111,12 @@ public class MgAccountConfig {
     }
 
     public void reset() {
-        rearRoundCamera = false;
         hideChatKeyboard = false;
-        hideAllTab = false;
-        defaultFolderId = 0;
         messageDetailsMenu = true;
-        disableLivePhotosByDefault = false;
         savedMessagesHistory = true;
-        hideStories = false;
         hidePremiumPromo = true;
         hideSponsoredAds = HIDE_SPONSORED_ADS_DEFAULT;
         disableGlobalSearch = false;
-        disableAiEditor = false;
-        disableAiSummary = false;
-        disableInstantView = false;
-        disableLinkPreviews = false;
         preferSecretChats = false;
         deleteForAllByDefault = false;
         stripTrackingParams = false;

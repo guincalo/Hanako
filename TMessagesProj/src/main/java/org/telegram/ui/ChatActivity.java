@@ -4037,23 +4037,20 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 } else if (id == forward_anonym) {
                     showAnonymShareAlert(false);
                 } else if (id == hanako_msg_shot) {
+                    if (!canShowHanakoMessageShot()) return;
                     ArrayList<MessageObject> shotMessages = new ArrayList<>();
                     for (int a = 1; a >= 0; a--) {
-                        ArrayList<Integer> ids = new ArrayList<>();
                         for (int b = 0; b < selectedMessagesIds[a].size(); b++) {
-                            ids.add(selectedMessagesIds[a].keyAt(b));
-                        }
-                        Collections.sort(ids);
-                        for (int b = 0; b < ids.size(); b++) {
-                            MessageObject mo = selectedMessagesIds[a].get(ids.get(b));
+                            MessageObject mo = selectedMessagesIds[a].valueAt(b);
                             if (mo != null) {
                                 shotMessages.add(mo);
                             }
                         }
                     }
-                    clearSelectionMode();
-                    if (!shotMessages.isEmpty()) {
-                        it.belloworld.mercurygram.PlusMessageShot.show(ChatActivity.this, shotMessages);
+                    if (!shotMessages.isEmpty() && it.belloworld.mercurygram.PlusMessageShot.show(ChatActivity.this, shotMessages)) {
+                        clearSelectionMode();
+                    } else if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(), LocaleController.getString(R.string.PlusMessageShotFailed), android.widget.Toast.LENGTH_SHORT).show();
                     }
                 } else if (id == share) {
                     share();
@@ -7697,6 +7694,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 TLRPC.TL_document document = (TLRPC.TL_document) object;
                 Object parent = mentionContainer.getAdapter().getItemParent(position);
                 String query = MessageObject.findAnimatedEmojiEmoticon(document);
+                final boolean nativePaidPrompt = AlertsCreator.needsPaidMessageAlert(currentAccount, getDialogId());
                 AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, price -> {
                     Runnable sendAction = () -> {
                         if (chatMode == MODE_SCHEDULED) {
@@ -7708,7 +7706,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         chatActivityEnterView.addStickerToRecent(document);
                         chatActivityEnterView.setFieldText("");
                     };
-                    it.belloworld.mercurygram.PlusSendPrompts.runSend(getParentActivity(), it.belloworld.mercurygram.PlusSendPrompts.stickerKind(document), chatMode == MODE_SCHEDULED ? 1 : 0, price, themeDelegate, sendAction);
+                    it.belloworld.mercurygram.PlusSendPrompts.runSend(getParentActivity(), it.belloworld.mercurygram.PlusSendPrompts.stickerKind(document), chatMode == MODE_SCHEDULED ? 1 : 0, nativePaidPrompt && price > 0, themeDelegate, sendAction);
                 });
             } else if (object instanceof TLRPC.Chat) {
                 TLRPC.Chat chat = (TLRPC.Chat) object;
@@ -10990,7 +10988,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         actionMode.setItemVisibility(delete, cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(tag_message, getUserConfig().isPremium() ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(share, View.GONE);
-        actionMode.setItemVisibility(hanako_msg_shot, it.belloworld.mercurygram.PlusMessageShot.isEnabled() && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() > 0 ? View.VISIBLE : View.GONE);
+        actionMode.setItemVisibility(hanako_msg_shot, canShowHanakoMessageShot() ? View.VISIBLE : View.GONE);
         updateMultipleSelection(actionMode);
     }
 
@@ -13247,6 +13245,21 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             videoPlayerContainer.setLayerType(View.LAYER_TYPE_NONE, null);
         }
         contentView.removeView(videoPlayerContainer);
+    }
+
+    private boolean canShowHanakoMessageShot() {
+        if (!it.belloworld.mercurygram.PlusMessageShot.isEnabled() || isSecretChat()
+                || !it.belloworld.mercurygram.PlusMessageShot.isCaptureAllowed(getParentActivity())
+                || getMessagesController().isPeerNoForwards(getDialogId())
+                || selectedMessagesIds[0].size() + selectedMessagesIds[1].size() == 0) return false;
+        for (int a = 0; a < selectedMessagesIds.length; ++a) {
+            for (int b = 0; b < selectedMessagesIds[a].size(); ++b) {
+                MessageObject message = selectedMessagesIds[a].valueAt(b);
+                if (!it.belloworld.mercurygram.PlusMessageShot.isEligibleMessage(message)
+                        || getMessagesController().isPeerNoForwards(message.getDialogId())) return false;
+            }
+        }
+        return true;
     }
 
     private boolean hasSelectedNoforwardsMessage() {
@@ -20455,7 +20468,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 View shotItem = actionBar.createActionMode().getItem(hanako_msg_shot);
                 if (shotItem != null) {
-                    shotItem.setVisibility(it.belloworld.mercurygram.PlusMessageShot.isEnabled() && selectedCount > 0 ? View.VISIBLE : View.GONE);
+                    shotItem.setVisibility(canShowHanakoMessageShot() ? View.VISIBLE : View.GONE);
                 }
                 hasUnfavedSelected = false;
                 for (int a = 0; a < 2; a++) {
@@ -34069,10 +34082,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
             };
             updateGreetingLock();
-            greetingsViewContainer.setListener((sticker) -> {
-                animatingDocuments.put(sticker, 0);
-                SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, null, dialog_id, null, null, null, replyingQuote, null, true, 0, 0, false, null, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
-            });
+            attachGreetingStickerListener();
 //            greetingsViewContainer.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsViewContainer, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
             emptyViewContent = new LinearLayout(getContext());
             emptyViewContent.setOrientation(LinearLayout.VERTICAL);
@@ -34118,10 +34128,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         }
                     };
                     updateGreetingLock();
-                    greetingsViewContainer.setListener((sticker) -> {
-                        animatingDocuments.put(sticker, 0);
-                        SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, null, dialog_id, null, null, null, replyingQuote, null, true, 0, 0, false, null, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
-                    });
+                    attachGreetingStickerListener();
 //                    greetingsViewContainer.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsViewContainer, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
                     if (userInfo != null && userInfo.business_intro != null) {
                         greetingsViewContainer.setPreview(userInfo.business_intro.title, userInfo.business_intro.description);
@@ -34154,6 +34161,18 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             emptyViewContainer.addView(bigEmptyView, new FrameLayout.LayoutParams(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
         }
+    }
+
+    private void attachGreetingStickerListener() {
+        final ChatGreetingsView source = greetingsViewContainer;
+        source.setListener(sticker -> it.belloworld.mercurygram.PlusSendPrompts.runSend(getParentActivity(),
+                it.belloworld.mercurygram.PlusSendPrompts.stickerKind(sticker), 0, false, themeDelegate, () -> {
+                    if (greetingsViewContainer != source || isFinished || userBlocked) return;
+                    updateGreetingLock();
+                    if (!source.isGreetingStickerShown()) return;
+                    animatingDocuments.put(sticker, 0);
+                    SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, null, dialog_id, null, null, null, replyingQuote, null, true, 0, 0, false, null, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+                }));
     }
 
     private void updateGreetingLock() {

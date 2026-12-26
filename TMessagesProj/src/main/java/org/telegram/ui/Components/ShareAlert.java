@@ -232,6 +232,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private SizeNotifierFrameLayout sizeNotifierFrameLayout;
     private ArrayList<DialogsSearchAdapter.RecentSearchObject> recentSearchObjects = new ArrayList<>();
     private LongSparseArray<DialogsSearchAdapter.RecentSearchObject> recentSearchObjectsById = new LongSparseArray<>();
+    private int shareAccountGeneration;
     TL_stories.StoryItem storyItem;
 
     public void setStoryToShare(TL_stories.StoryItem storyItem) {
@@ -2007,9 +2008,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
         }
 
+        final int recentAccountGeneration = shareAccountGeneration;
         DialogsSearchAdapter.loadRecentSearch(currentAccount, 0, new DialogsSearchAdapter.OnRecentSearchLoaded() {
             @Override
             public void setRecentSearch(ArrayList<DialogsSearchAdapter.RecentSearchObject> arrayList, LongSparseArray<DialogsSearchAdapter.RecentSearchObject> hashMap) {
+                if (recentAccountGeneration != shareAccountGeneration) {
+                    return;
+                }
                 if (arrayList != null) {
                     for (int i = 0; i < arrayList.size(); ++i) {
                         DialogsSearchAdapter.RecentSearchObject recentSearchObject = arrayList.get(i);
@@ -3310,7 +3315,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         private ArrayList<Object> searchResult = new ArrayList<>();
         private SearchAdapterHelper searchAdapterHelper;
         private Runnable searchRunnable;
-        private Runnable searchRunnable2;
         private String lastSearchText;
         private int reqId;
         private int lastReqId;
@@ -3334,8 +3338,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         public void setAccount(int account) {
             searchAdapterHelper.setAccount(account);
             lastSearchText = null;
-            searchResult.clear();
-            notifyDataSetChanged();
+            searchView.searchEditText.setText("");
+            searchDialogs("");
         }
 
         public ShareSearchAdapter(Context context) {
@@ -3371,13 +3375,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
 
         boolean internalDialogsIsSearching = false;
-        private void searchDialogsInternal(final String query, final int searchId) {
-            MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
+        private void searchDialogsInternal(final String query, final int searchId, final int account) {
+            MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
                 try {
                     String search1 = query.trim().toLowerCase();
                     if (search1.length() == 0) {
-                        lastSearchId = -1;
-                        updateSearchResults(new ArrayList<>(), lastSearchId);
+                        updateSearchResults(new ArrayList<>(), searchId);
                         return;
                     }
                     String search2 = LocaleController.getInstance().getTranslitString(search1);
@@ -3395,7 +3398,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     int resultCount = 0;
 
                     LongSparseArray<DialogSearchResult> dialogsResult = new LongSparseArray<>();
-                    SQLiteCursor cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized("SELECT did, date FROM dialogs ORDER BY date DESC LIMIT 400");
+                    SQLiteCursor cursor = MessagesStorage.getInstance(account).getDatabase().queryFinalized("SELECT did, date FROM dialogs ORDER BY date DESC LIMIT 400");
                     while (cursor.next()) {
                         long id = cursor.longValue(0);
                         DialogSearchResult dialogSearchResult = new DialogSearchResult();
@@ -3415,7 +3418,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     cursor.dispose();
 
                     if (!usersToLoad.isEmpty()) {
-                        cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized(String.format(Locale.US, "SELECT data, status, name FROM users WHERE uid IN(%s)", TextUtils.join(",", usersToLoad)));
+                        cursor = MessagesStorage.getInstance(account).getDatabase().queryFinalized(String.format(Locale.US, "SELECT data, status, name FROM users WHERE uid IN(%s)", TextUtils.join(",", usersToLoad)));
                         while (cursor.next()) {
                             String name = cursor.stringValue(2);
                             String tName = LocaleController.getInstance().getTranslitString(name);
@@ -3460,7 +3463,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     }
 
                     if (!chatsToLoad.isEmpty()) {
-                        cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized(String.format(Locale.US, "SELECT data, name FROM chats WHERE uid IN(%s)", TextUtils.join(",", chatsToLoad)));
+                        cursor = MessagesStorage.getInstance(account).getDatabase().queryFinalized(String.format(Locale.US, "SELECT data, name FROM chats WHERE uid IN(%s)", TextUtils.join(",", chatsToLoad)));
                         while (cursor.next()) {
                             String name = cursor.stringValue(1);
                             String tName = LocaleController.getInstance().getTranslitString(name);
@@ -3497,7 +3500,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         }
                     }
 
-                    cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized("SELECT u.data, u.status, u.name, u.uid FROM users as u INNER JOIN contacts as c ON u.uid = c.uid");
+                    cursor = MessagesStorage.getInstance(account).getDatabase().queryFinalized("SELECT u.data, u.status, u.name, u.uid FROM users as u INNER JOIN contacts as c ON u.uid = c.uid");
                     while (cursor.next()) {
                         long uid = cursor.longValue(3);
                         if (dialogsResult.indexOfKey(uid) >= 0) {
@@ -3606,18 +3609,22 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             });
         }
 
-        public void searchDialogs(final String query) {
-            if (query != null && query.equals(lastSearchText)) {
+        public void searchDialogs(final String input) {
+            final String query = input == null || input.trim().isEmpty() ? "" : input;
+            if (query.equals(lastSearchText)) {
                 return;
             }
             lastSearchText = query;
+            final int searchId = ++lastSearchId;
+            final int account = currentAccount;
             if (searchRunnable != null) {
                 Utilities.searchQueue.cancelRunnable(searchRunnable);
                 searchRunnable = null;
             }
-            if (searchRunnable2 != null) {
-                AndroidUtilities.cancelRunOnUIThread(searchRunnable2);
-                searchRunnable2 = null;
+            final boolean empty = query.isEmpty();
+            internalDialogsIsSearching = !empty;
+            if (empty) {
+                searchEmptyView.showProgress(false, true);
             }
             searchResult.clear();
             searchAdapterHelper.mergeResults(null);
@@ -3625,19 +3632,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             notifyDataSetChanged();
             checkCurrentList(true);
 
-            if (TextUtils.isEmpty(query)) {
+            if (empty) {
                 topBeforeSwitch = getCurrentTop();
-                lastSearchId = -1;
-                internalDialogsIsSearching = false;
             } else {
-                internalDialogsIsSearching = true;
-                final int searchId = ++lastSearchId;
                 searchEmptyView.showProgress(true, true);
                 Utilities.searchQueue.postRunnable(searchRunnable = () -> {
-                    searchRunnable = null;
-                    searchDialogsInternal(query, searchId);
-                    AndroidUtilities.runOnUIThread(searchRunnable2 = () -> {
-                        searchRunnable2 = null;
+                    searchDialogsInternal(query, searchId, account);
+                    AndroidUtilities.runOnUIThread(() -> {
                         if (searchId != lastSearchId) {
                             return;
                         }
@@ -4164,6 +4165,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 return;
             }
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.dialogsNeedReload);
+            shareAccountGeneration++;
+            recentSearchObjects.clear();
+            recentSearchObjectsById.clear();
             currentAccount = nextAccount;
             NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
             selectedDialogs.clear();

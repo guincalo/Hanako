@@ -1,12 +1,16 @@
 package it.belloworld.mercurygram;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.widget.Toast;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
@@ -21,7 +25,7 @@ import org.telegram.ui.ActionBar.Theme;
  * Purely local: a dialog in front of an action the user started anyway. No network requests.
  *
  * Skipped on purpose: scheduled sends (the date picker already is a confirmation) and paid
- * messages (Telegram's own paid-message dialog already asks).
+ * sends for which Telegram already asks. A saved price cap may skip that native dialog.
  */
 public final class PlusSendPrompts {
 
@@ -34,9 +38,6 @@ public final class PlusSendPrompts {
     public static final int KIND_COUNT = 6;
 
     private static final String[] KEYS = {"voice", "round", "sticker", "gif", "voice_call", "video_call"};
-
-    /** Set while a confirmed action re-enters its own entry point, so it does not ask twice. */
-    private static boolean bypass;
 
     private PlusSendPrompts() {
     }
@@ -103,10 +104,11 @@ public final class PlusSendPrompts {
     /**
      * Hook for sticker / GIF sends that already sit behind the paid-message check: runs
      * {@code send} now, or after the dialog when the kind is switched on.
-     * {@code scheduleDate != 0} and {@code payStars > 0} send straight away (already confirmed).
+     * {@code scheduleDate != 0} or {@code nativePaidPrompt} send straight away (already confirmed).
+     * Forkgram’s combined sticker/GIF confirmation switch also applies to either media kind.
      */
-    public static void runSend(Context context, int kind, int scheduleDate, long payStars, Theme.ResourcesProvider resourcesProvider, Runnable send) {
-        if (scheduleDate != 0 || payStars > 0 || !isEnabled(kind)) {
+    public static void runSend(Context context, int kind, int scheduleDate, boolean nativePaidPrompt, Theme.ResourcesProvider resourcesProvider, Runnable send) {
+        if (scheduleDate != 0 || nativePaidPrompt || !(isEnabled(kind) || (kind == KIND_STICKER || kind == KIND_GIF) && MessagesController.getGlobalMainSettings().getBoolean("confirmGifStickerSend", false))) {
             send.run();
             return;
         }
@@ -114,24 +116,22 @@ public final class PlusSendPrompts {
     }
 
     /**
-     * Hook at the top of VoIPHelper.initiateCall (private 1:1 calls only, after the permission
-     * check). Returns true when a dialog was shown; {@code retry} re-enters initiateCall on "Call".
+     * Hook for a new private call after native permission and service-state checks.
+     * {@code retry} re-enters the checked entry for this confirmed attempt only.
      */
     public static boolean interceptCall(Context context, TLRPC.User user, boolean videoCall, Runnable retry) {
-        if (bypass || context == null || user == null || !isEnabled(videoCall ? KIND_VIDEO_CALL : KIND_VOICE_CALL)) {
+        if (context == null || user == null || !isEnabled(videoCall ? KIND_VIDEO_CALL : KIND_VOICE_CALL)) {
             return false;
         }
         final String name = UserObject.getUserName(user);
+        final boolean[] consumed = {false};
         show(new AlertDialog.Builder(context)
                 .setTitle(LocaleController.getString(videoCall ? R.string.VideoCall : R.string.Call))
                 .setMessage(LocaleController.formatString(videoCall ? R.string.PlusPromptVideoCallMessage : R.string.PlusPromptVoiceCallMessage, name))
                 .setPositiveButton(LocaleController.getString(videoCall ? R.string.VideoCall : R.string.Call), (d, w) -> {
-                    bypass = true;
-                    try {
-                        retry.run();
-                    } finally {
-                        bypass = false;
-                    }
+                    if (consumed[0]) return;
+                    consumed[0] = true;
+                    retry.run();
                 })
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null));
         return true;
@@ -140,9 +140,17 @@ public final class PlusSendPrompts {
     /** If the window is gone the dialog fails and nothing is sent: an unconfirmed send is what the switch is for. */
     private static void show(AlertDialog.Builder builder) {
         try {
-            builder.show();
+            if (builder.show().isShowing()) return;
         } catch (Exception e) {
             FileLog.e(e);
+        }
+        Activity activity = AndroidUtilities.findActivity(builder.getContext());
+        if (AndroidUtilities.isActivityRunning(activity)) {
+            try {
+                Toast.makeText(activity, LocaleController.getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
         }
     }
 }

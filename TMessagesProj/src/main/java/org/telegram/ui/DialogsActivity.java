@@ -7298,10 +7298,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
-        final int mgFolderIdx = it.belloworld.mercurygram.MgDefaultFolder.folderIndex(getUserConfig(), getMessagesController());
-        if (mgFolderIdx >= 0 && mgFolderIdx < filters.size()) {
-            return mgFolderIdx;
-        }
         if (prefs.getBoolean("hideAllChatsTab", false)) {
             for (int a = 0; a < filters.size(); a++) {
                 if (!filters.get(a).isDefault()) {
@@ -7775,7 +7771,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 fragmentSearchField.editText.clearFocus();
             }
             return false;
-        } else if (!it.belloworld.mercurygram.MgDefaultFolder.isOnBackLandingTab(getUserConfig(), getMessagesController(), filterTabsView) && filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
+        } else if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && !tabsAnimationInProgress && !filterTabsView.isAnimatingIndicator() && !startedTracking && !filterTabsView.isFirstTabSelected()) {
             if (invoked) filterTabsView.selectFirstTab();
             return false;
         } else if (commentView != null && commentView.isPopupShowing()) {
@@ -11343,7 +11339,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateUnreadOnlyBanner(true);
             slowedReloadAfterDialogClick = false;
         } else if (id == NotificationCenter.topicsDidLoaded) {
-            updateVisibleRows(0);
+            updateVisibleRows(0, true, args.length > 1 && args[0] instanceof Long && Boolean.TRUE.equals(args[1]) ? -(Long) args[0] : 0);
             // a forum's unread state comes from its topics: lists hiding read dialogs may change once they load
             if (viewPages != null) {
                 for (ViewPage page : viewPages) {
@@ -12078,7 +12074,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void updateVisibleRows(int mask, boolean animated) {
-        if ((dialogsListFrozen && (mask & MessagesController.UPDATE_MASK_REORDER) == 0) || isPaused) {
+        updateVisibleRows(mask, animated, 0);
+    }
+
+    private void updateVisibleRows(int mask, boolean animated, long forumDialogId) {
+        boolean frozenOrPaused = (dialogsListFrozen && (mask & MessagesController.UPDATE_MASK_REORDER) == 0) || isPaused;
+        if (frozenOrPaused && forumDialogId == 0) {
             return;
         }
         for (int c = 0; c < 3; c++) {
@@ -12088,9 +12089,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 list = searchViewPager != null ? searchViewPager.searchListView : null;
             } else if (viewPages != null) {
                 list = c < viewPages.length ? viewPages[c].listView : null;
-                if (list != null && viewPages[c].getVisibility() != View.VISIBLE) {
-                    continue;
-                }
                 if (list != null) {
                     viewPage = viewPages[c];
                 }
@@ -12098,6 +12096,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 continue;
             }
             if (list == null || list.getAdapter() == null) {
+                continue;
+            }
+            if (forumDialogId != 0) {
+                for (int a = 0; a < list.getChildCount(); a++) {
+                    View child = list.getChildAt(a);
+                    if (child instanceof DialogCell && ((DialogCell) child).getDialogId() == forumDialogId && ((DialogCell) child).isForumCell()) {
+                        ((DialogCell) child).invalidateForumTopics();
+                    }
+                }
+            }
+            if (frozenOrPaused || viewPage != null && viewPage.getVisibility() != View.VISIBLE) {
                 continue;
             }
             if ((mask & MessagesController.UPDATE_MASK_NEW_MESSAGE) != 0 || mask == 0) {

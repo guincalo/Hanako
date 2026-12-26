@@ -80,6 +80,10 @@ public class SearchAdapterHelper {
 
     private int currentAccount = UserConfig.selectedAccount;
     public void setAccount(int account) {
+        if (currentAccount == account) return;
+        cancelPendingSearch();
+        clearSearchResults();
+        mergeResults(null);
         currentAccount = account;
     }
 
@@ -115,19 +119,31 @@ public class SearchAdapterHelper {
     public void queryServerSearch(String query, boolean allowUsername, boolean allowChats, boolean allowBots, boolean allowSelf, boolean canAddGroupsOnly, long channelId, boolean phoneNumbers, int type, int searchId, long exceptDialogId) {
         queryServerSearch(query, allowUsername, allowChats, allowBots, allowSelf, canAddGroupsOnly, channelId, phoneNumbers, type, searchId, exceptDialogId, null);
     }
-    public void queryServerSearch(String query, boolean allowUsername, boolean allowChats, boolean allowBots, boolean allowSelf, boolean canAddGroupsOnly, long channelId, boolean phoneNumbers, int type, int searchId, long exceptDialogId, Runnable onEnd) {
+    private int searchGeneration;
+
+    private void cancelPendingSearch() {
+        searchGeneration++;
         for (int reqId : pendingRequestIds) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
         }
         pendingRequestIds.clear();
+    }
+
+    private void clearSearchResults() {
+        groupSearch.clear();
+        groupSearchMap.clear();
+        globalSearch.clear();
+        globalSearchMap.clear();
+        localServerSearch.clear();
+        phonesSearch.clear();
+        phoneSearchMap.clear();
+    }
+
+    public void queryServerSearch(String query, boolean allowUsername, boolean allowChats, boolean allowBots, boolean allowSelf, boolean canAddGroupsOnly, long channelId, boolean phoneNumbers, int type, int searchId, long exceptDialogId, Runnable onEnd) {
+        cancelPendingSearch();
+        final int generation = searchGeneration;
         if (query == null) {
-            groupSearch.clear();
-            groupSearchMap.clear();
-            globalSearch.clear();
-            globalSearchMap.clear();
-            localServerSearch.clear();
-            phonesSearch.clear();
-            phoneSearchMap.clear();
+            clearSearchResults();
             delegate.onDataSetChanged(searchId);
             return;
         }
@@ -314,6 +330,9 @@ public class SearchAdapterHelper {
             responses.add(null);
             AtomicInteger reqId = new AtomicInteger();
             reqId.set(ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (generation != searchGeneration) {
+                    return;
+                }
                 responses.set(index, new Pair<>(response, error));
                 Integer reqIdValue = reqId.get();
                 if (!pendingRequestIds.contains(reqIdValue)) {
