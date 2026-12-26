@@ -29,6 +29,7 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -216,6 +217,21 @@ public final class PlusMessageFilters {
     }
 
     // ---- settings accessors ----
+
+    /** Keep an already-loaded options cache from overwriting imported preferences. */
+    public static synchronized void onOptionsRestored(Map<String, Boolean> options) {
+        if (!loaded) return;
+
+        boolean newEnabled = options.getOrDefault(KEY_ENABLED, enabled);
+        boolean newHideBlocked = options.getOrDefault(KEY_HIDE_BLOCKED, hideBlocked);
+        boolean newUsersCollapse = options.getOrDefault(KEY_USERS_COLLAPSE, usersCollapse);
+        if (enabled == newEnabled && hideBlocked == newHideBlocked && usersCollapse == newUsersCollapse) return;
+
+        enabled = newEnabled;
+        hideBlocked = newHideBlocked;
+        usersCollapse = newUsersCollapse;
+        invalidate();
+    }
 
     public static boolean isEnabled() {
         ensureLoaded();
