@@ -263,7 +263,7 @@ public final class PlusMessageShot {
         }));
 
         if (!isCaptureAllowed(activity) || !isWindowCaptureAllowed(sheet.getWindow())) return false;
-        return fragment.showDialog(sheet) != null;
+        return fragment.showDialog(sheet) != null && sheet.isShowing() && !sheet.isDismissed();
     }
 
     /** True (and asks for it) when Android 6-9 still needs the storage permission to save to the gallery. */
