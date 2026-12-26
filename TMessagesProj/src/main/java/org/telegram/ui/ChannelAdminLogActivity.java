@@ -2167,7 +2167,8 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                     }
                 }
                 if (path == null || path.length() == 0) {
-                    path = getFileLoader().getPathToMessage(selectedObject.messageOwner).toString();
+                    File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                    path = (cached != null ? cached : getFileLoader().getPathToMessage(selectedObject.messageOwner)).toString();
                 }
                 if (selectedObject.type == MessageObject.TYPE_VIDEO || selectedObject.type == MessageObject.TYPE_PHOTO) {
                     if (Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -2190,6 +2191,12 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                 }
                 if (locFile == null) {
                     File f = getFileLoader().getPathToMessage(selectedObject.messageOwner);
+                    if (!f.exists()) {
+                        File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                        if (cached != null) {
+                            f = cached;
+                        }
+                    }
                     if (f.exists()) {
                         locFile = f;
                     }
@@ -2254,7 +2261,8 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                     }
                 }
                 if (path == null || path.length() == 0) {
-                    path = getFileLoader().getPathToMessage(selectedObject.messageOwner).toString();
+                    File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                    path = (cached != null ? cached : getFileLoader().getPathToMessage(selectedObject.messageOwner)).toString();
                 }
                 Intent intent = new Intent(Intent.ACTION_SEND);
                 intent.setType(selectedObject.getDocument().mime_type);
@@ -2284,7 +2292,8 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                     }
                 }
                 if (path == null || path.length() == 0) {
-                    path = getFileLoader().getPathToMessage(selectedObject.messageOwner).toString();
+                    File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                    path = (cached != null ? cached : getFileLoader().getPathToMessage(selectedObject.messageOwner)).toString();
                 }
                 if (Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                     getParentActivity().requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
@@ -2318,7 +2327,8 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                     }
                 }
                 if (path == null || path.length() == 0) {
-                    path = getFileLoader().getPathToMessage(selectedObject.messageOwner).toString();
+                    File cached = it.belloworld.mercurygram.MgLocalMedia.cachedFile(selectedObject);
+                    path = (cached != null ? cached : getFileLoader().getPathToMessage(selectedObject.messageOwner)).toString();
                 }
                 MediaController.saveFile(path, getParentActivity(), selectedObject.isMusic() ? 3 : 2, fileName, selectedObject.getDocument() != null ? selectedObject.getDocument().mime_type : "");
                 break;

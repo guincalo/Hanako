@@ -2165,6 +2165,10 @@ public class ItemOptions {
 
     private ValueAnimator dimAnimator;
     private void dismissDim(ViewGroup container) {
+        dismissDim(container, true);
+    }
+
+    private void dismissDim(ViewGroup container, boolean animated) {
         if (dimView == null) {
             return;
         }
@@ -2173,6 +2177,24 @@ public class ItemOptions {
         dimViewFinal.leaving = leaveScrimInPlace && allowMoveScrim;
         if (dimAnimator != null) {
             dimAnimator.cancel();
+            dimAnimator = null;
+        }
+        Runnable clearScrim = () -> {
+            dimViewFinal.setProgress(0);
+            dimViewFinal.invalidate();
+            AndroidUtilities.removeFromParent(dimViewFinal);
+            container.getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
+            // Keep a departing news row hidden until it is rebound.
+            if (hideScrimUnder && !dimViewFinal.leaving) {
+                setScrimHidden(false);
+                if (scrimView instanceof GiftSheet.GiftCell) {
+                    ((GiftSheet.GiftCell) scrimView).invalidateCustom();
+                }
+            }
+        };
+        if (!animated) {
+            clearScrim.run();
+            return;
         }
         dimAnimator = ValueAnimator.ofFloat(dimViewFinal.dimProgress, 0);
         dimAnimator.addUpdateListener((anm) -> {
@@ -2182,18 +2204,7 @@ public class ItemOptions {
         dimAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                dimViewFinal.setProgress(0);
-                dimViewFinal.invalidate();
-
-                AndroidUtilities.removeFromParent(dimViewFinal);
-                container.getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
-                // [NEWS-FEED] a row that left the list stays hidden to the end of its removal (its rebind shows it again)
-                if (hideScrimUnder && !dimViewFinal.leaving) {
-                    setScrimHidden(false);
-                    if (scrimView instanceof GiftSheet.GiftCell) {
-                        ((GiftSheet.GiftCell) scrimView).invalidateCustom();
-                    }
-                }
+                clearScrim.run();
             }
         });
         if (dimViewFinal.leaving) {
@@ -2258,14 +2269,28 @@ public class ItemOptions {
     }
 
     public void dismiss() {
+        dismiss(true);
+    }
+
+    /** Closes the menu and its scrim before a caller changes the underlying screen. */
+    public void dismiss(boolean animated) {
         if (dontDismiss) {
             dontDismiss = false;
             return;
         }
         if (menuOverlayShown && menuOverlay != null) {
-            menuOverlay.close(true);
+            menuOverlay.close(animated);
         } else if (actionBarPopupWindow != null) {
-            actionBarPopupWindow.dismiss();
+            if (animated) {
+                actionBarPopupWindow.dismiss();
+            } else {
+                actionBarPopupWindow.setAnimationStyle(0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    actionBarPopupWindow.setExitTransition(null);
+                }
+                dismissDim(pointContainer, false);
+                actionBarPopupWindow.dismiss(false);
+            }
         } else if (dismissListener != null) {
             dismissListener.run();
         }

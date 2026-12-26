@@ -1712,6 +1712,9 @@ public class DatabaseMigrationHelper {
         if (version == 180) {
             // Test builds rewrote step 179 in place, so a database at 180 may lack these tables or have the
             // early widget_state with a height column: bring both to the current schema.
+            if (!hasColumn(database, "dialog_filter", "emoticon")) {
+                database.executeFast("ALTER TABLE dialog_filter ADD COLUMN emoticon TEXT default ''").stepThis().dispose();
+            }
             if (hasColumn(database, "widget_state", "height")) {
                 database.executeFast("DROP TABLE widget_state").stepThis().dispose();
             }

@@ -372,6 +372,9 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             doOnAnimationReadyRunnables.clear();
             return;
         }
+        if (it.belloworld.mercurygram.PlusStoryGuard.confirmOpen(context, account, storyItem, peerIds, position, storiesList, () -> open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed), () -> doOnAnimationReadyRunnables.clear())) {
+            return;
+        }
         if (openCloseAnimator != null) {
             openCloseAnimator.cancel();
             openCloseAnimator = null;

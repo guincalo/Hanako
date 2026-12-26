@@ -268,6 +268,7 @@ import java.util.Locale;
 import java.util.Stack;
 import java.util.concurrent.atomic.AtomicReference;
 
+import it.belloworld.mercurygram.PlusReadLedger;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
@@ -1543,6 +1544,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     boolean drawCommentNumber;
     int commentArrowX;
     int commentUnreadX;
+    private PlusReadLedger.CommentMarker commentMarker;
     boolean commentDrawUnread;
     private int commentWidth;
     int commentX;
@@ -15755,6 +15757,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+        if (currentMessageObject.mgDeletedGhost) {
+            timeString = (currentPosition != null ? "del" : LocaleController.getString(R.string.HanakoDeletedTimePrefix)) + " · " + timeString;
+        }
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }
@@ -17621,7 +17626,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
 
-        final int sponosoredAlpha = (int) (255 * (1f - isSponsoredMessageHidden.getFloatValue()));
+        final int ghostAlpha = (!drawForBlur && currentMessageObject != null && currentMessageObject.mgDeletedGhost) ? 165 : 255;
+        final int sponosoredAlpha = (int) (ghostAlpha * (1f - isSponsoredMessageHidden.getFloatValue()));
         if (sponosoredAlpha == 0) {
             return;
         }
@@ -18356,6 +18362,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     public boolean drawBackgroundInParent() {
+        if (currentMessageObject != null && currentMessageObject.mgDeletedGhost) {
+            return false;
+        }
         if (canDrawBackgroundInParent && currentMessageObject != null && currentMessageObject.isOutOwner()) {
             return getThemedColor(Theme.key_chat_outBubbleGradient1) != 0;
         }
@@ -21134,13 +21143,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         arrow.setColorFilter(null);
         arrow.setAlpha(255);
         cx += size - dp(COMPACT_COMMENT_ARROW_INSET);
-        final TLRPC.MessageReplies replies = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty() ? (currentMessagesGroup.messages.get(0).hasReplies() ? currentMessagesGroup.messages.get(0).messageOwner.replies : null) : (currentMessageObject.hasReplies() ? currentMessageObject.messageOwner.replies : null);
-        if (replies != null && replies.read_max_id != 0 && replies.read_max_id < replies.max_id) {
+        if (hasUnreadComments()) {
             Theme.chat_docBackPaint.setColor(getThemedColor(Theme.key_chat_inInstant));
             canvas.drawCircle(cx + dp(8), y + size / 2f, dp(2.5f), Theme.chat_docBackPaint);
         }
         compactHeaderTextPaint.setColor(textColor);
         canvas.restore();
+    }
+
+    private boolean hasUnreadComments() {
+        MessageObject post = currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()
+                ? currentMessagesGroup.messages.get(0) : currentMessageObject;
+        if (commentMarker == null) commentMarker = new PlusReadLedger.CommentMarker();
+        return post.hasUnreadComments(commentMarker);
     }
 
     public void drawCommentLayout(Canvas canvas, float alpha) {
@@ -21348,18 +21363,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     if (drawCommentNumber) {
                         commentUnreadX += commentNumberWidth + dp(4);
                     }
-                    TLRPC.MessageReplies replies = null;
-                    if (currentMessagesGroup != null && !currentMessagesGroup.messages.isEmpty()) {
-                        MessageObject messageObject = currentMessagesGroup.messages.get(0);
-                        if (messageObject.hasReplies()) {
-                            replies = messageObject.messageOwner.replies;
-                        }
-                    } else {
-                        if (currentMessageObject.hasReplies()) {
-                            replies = currentMessageObject.messageOwner.replies;
-                        }
-                    }
-                    if (commentDrawUnread = (replies != null && replies.read_max_id != 0 && replies.read_max_id < replies.max_id)) {
+                    if (commentDrawUnread = hasUnreadComments()) {
                         int color = getThemedColor(Theme.key_chat_inInstant);
                         Theme.chat_docBackPaint.setColor(color);
                         int unreadX;

@@ -1,0 +1,289 @@
+name: Hanako debug APK
+
+"on":
+  push:
+    branches: [hanako-debug]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hanako-debug
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-debug'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+
+    steps:
+      - name: Check runner disk space
+        run: df -h .
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android toolchain
+        shell: bash
+        run: |
+          git submodule status --recursive | tee "$RUNNER_TEMP/submodule-pins"
+          # Android does not compile these two upstream JavaScript conformance suites.
+          awk '
+            /^-/ && (($1 == "-d53ebc8b1931d9f1541e43d59650776e4b766248" && $2 == "TMessagesProj/jni/twidget/nova-safe/tests/test262") ||
+                     ($1 == "-5ef1e5723be95296f36afb0386676fed0205869c" && $2 == "TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262")) { next }
+            /^[-+U]/ { print "Submodule not at its expected revision: " $0 > "/dev/stderr"; bad = 1 }
+            END { exit bad }
+          ' "$RUNNER_TEMP/submodule-pins"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
+          sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdk" --licenses > /dev/null)
+          "$sdk" "ndk;27.2.12479018" "cmake;3.22.1" "build-tools;36.0.0" "platforms;android-36"
+          rustup default stable
+          rustup target add aarch64-linux-android
+          while IFS= read -r dir; do
+            (cd "$dir" && (rustup toolchain install || rustup install) && rustup target add aarch64-linux-android)
+          done < <(find TMessagesProj/jni -maxdepth 3 -type f \
+            \( -name rust-toolchain -o -name rust-toolchain.toml \) -printf '%h\n' | sort -u)
+
+      - name: Fingerprint the build cache
+        id: cache-key
+        shell: bash
+        continue-on-error: true
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/hanako-gradle" >> "$GITHUB_ENV"
+          shopt -s inherit_errexit
+          key=$(
+            {
+              printf '%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageVersion:-unknown}" arm64-v8a
+              git rev-parse HEAD:TMessagesProj/jni
+              sed -n '/name: Build the ARM64 test package/,/^      - name:/p' .github/workflows/hanako-debug.yml
+              git ls-files -s -- '*.gradle' '*.gradle.kts' '*gradle.properties' \
+                '*.versions.toml' '*gradle.lockfile' gradle/wrapper buildSrc
+              awk '{print $1, $2}' "$RUNNER_TEMP/submodule-pins"
+              cat "$ANDROID_SDK_ROOT/ndk/27.2.12479018/source.properties"
+              dpkg-query -W gperf meson nasm yasm ninja-build pkg-config cmake libuv1-dev
+              java -version 2>&1
+              cmake --version
+              go version
+              rustc --version
+            } | sha256sum | cut -d ' ' -f1
+          )
+          echo "key=hanako-debug-arm64-v3-$key" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/native-manifest.sh" <<'SH'
+          set -euo pipefail
+          cd TMessagesProj/jni
+          lib=prebuild/lib/arm64-v8a
+          hdr=prebuild/include
+          marker=cache_keys/prebuild
+          [[ -d "$hdr" && -d "$lib" && -f "$marker" ]]
+          [[ -z "$(find "$lib" "$hdr" "$marker" ! -type f ! -type d -print -quit)" ]]
+          [[ -z "$(find "$lib" -type f ! -name '*.a' -print -quit)" ]]
+          [[ -z "$(find "$hdr" -type f ! \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \
+                  -o -name RUST_BUNDLE_COMMITS -o -path "$hdr/twidget_rust/COMMITS" \) -print -quit)" ]]
+          [[ "$(wc -c < "$marker")" == 40 ]]
+          grep -Exq '[0-9a-f]{40}' "$marker"
+          for a in avcodec avformat avutil crypto dav1d openh264 opus sqlite ssl \
+                   swresample swscale tde2e tdutils tgrust twidget_rust vpx; do
+            test -s "$lib/lib$a.a"
+          done
+          for h in sqlite/sqlite3.h tinyasr/tinyasr.h twidget_rust/twidget_rust.h \
+                   wallet-engine/wallet_engine.hpp RUST_BUNDLE_COMMITS twidget_rust/COMMITS; do
+            test -s "$hdr/$h"
+          done
+          find "$lib" "$hdr" "$marker" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --
+          SH
+
+      - name: Restore build cache
+        if: steps.cache-key.outcome == 'success'
+        id: build-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: &build-cache-paths |
+            ${{ runner.temp }}/hanako-gradle/caches/modules-2
+            ${{ runner.temp }}/hanako-gradle/wrapper/dists
+            TMessagesProj/jni/prebuild/lib/arm64-v8a
+            TMessagesProj/jni/prebuild/include
+            TMessagesProj/jni/cache_keys/prebuild
+            ${{ runner.temp }}/hanako-native.sha256
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Validate cache restore
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == true ]] &&
+             bash "$RUNNER_TEMP/native-manifest.sh" > "$RUNNER_TEMP/native-actual.sha256" &&
+             cmp -s "$RUNNER_TEMP/hanako-native.sha256" "$RUNNER_TEMP/native-actual.sha256"; then
+            echo "ARM64 native cache verified"
+          else
+            rm -f -- TMessagesProj/jni/cache_keys/prebuild
+            if [[ -d "$RUNNER_TEMP/hanako-gradle" ]]; then
+              mv -- "$RUNNER_TEMP/hanako-gradle" "$RUNNER_TEMP/hanako-gradle-discarded"
+            fi
+            echo "Cold build: no intact cache for these inputs"
+          fi
+
+      - name: Create the disposable APK signer
+        shell: bash
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/hanako-ci-debug.p12"
+          cert="$RUNNER_TEMP/hanako-debug-cert.der"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keyalg RSA -keysize 2048 \
+            -validity 3650 -dname "CN=Hanako CI Debug" -alias hanako-ci-debug \
+            -keystore "$key" -storepass android -keypass android
+          keytool -exportcert -alias hanako-ci-debug -keystore "$key" -storepass android -file "$cert"
+
+      - name: Build the ARM64 test package
+        shell: bash
+        run: |
+          # These changes stay in this runner and do not touch release configuration.
+          export HANAKO_CI_DEBUG_KEYSTORE="$RUNNER_TEMP/hanako-ci-debug.p12"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace(file, before, after):
+              path = Path(file)
+              source = path.read_text()
+              if source.count(before) != 1:
+                  raise SystemExit(f"Build configuration changed: {file}")
+              path.write_text(source.replace(before, after, 1))
+
+          replace("TMessagesProj/build.gradle",
+                  "'ndk=' + ndkDir, 'arm', 'arm64'",
+                  "'ndk=' + ndkDir, 'arm64'")
+          app = "TMessagesProj_App/build.gradle"
+          replace(app, "    signingConfigs {\n", """    signingConfigs {
+                  create("hanakoCiPreview") {
+                      storeFile file(System.getenv("HANAKO_CI_DEBUG_KEYSTORE"))
+                      storeType "PKCS12"
+                      storePassword "android"
+                      keyAlias "hanako-ci-debug"
+                      keyPassword "android"
+                  }
+          """)
+          replace(app, 'abiFilters "arm64-v8a", "armeabi-v7a"', 'abiFilters "arm64-v8a"')
+          replace(app, "debug {\n            debuggable false", "debug {\n            debuggable true")
+          replace(app,
+                  "jniDebuggable true\n            if (!fdroid) signingConfig signingConfigs.debug\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled true",
+                  "jniDebuggable true\n            signingConfig signingConfigs.hanakoCiPreview\n"
+                  "            applicationIdSuffix appSuffix\n            minifyEnabled false")
+          PY
+          unset HANAKO_TELEMETRY_ENDPOINT HANAKO_TELEMETRY_KEY
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > local.properties
+          export NATIVE_DEPS_NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          gradle=(./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
+            -PF_DROID=1 -PCHECK_UPDATES=0 -Parm64-v8a
+            -PAPP_ID=0 -PAPP_HASH= -PLASTFM_API_KEY= -PLASTFM_API_SECRET=)
+          # Check this variant's real AGP signing configuration before native compilation.
+          report="$RUNNER_TEMP/hanako-signing-report"
+          "${gradle[@]}" :TMessagesProj_App:signingReport > "$report"
+          signing_sha=$(awk -v store="$HANAKO_CI_DEBUG_KEYSTORE" '
+            /^Variant: / { active = ($0 == "Variant: forkTestDebug"); if (active) count++ }
+            active && $0 == "Config: hanakoCiPreview" { config = 1 }
+            active && $0 == "Store: " store { same_store = 1 }
+            active && $0 == "Alias: hanako-ci-debug" { same_alias = 1 }
+            active && /^SHA-256: / { digest = $2; gsub(/:/, "", digest) }
+            END {
+              if (count != 1 || !config || !same_store || !same_alias || length(digest) != 64) exit 1
+              print tolower(digest)
+            }
+          ' "$report") || { echo "::error::forkTestDebug does not use the disposable CI signing config"; exit 1; }
+          expected="$(sha256sum "$RUNNER_TEMP/hanako-debug-cert.der" | cut -d ' ' -f1)"
+          [[ "$signing_sha" == "$expected" ]] || { echo "::error::forkTestDebug signing digest mismatch"; exit 1; }
+          echo "forkTestDebug signing preflight passed"
+          "${gradle[@]}" :TMessagesProj_App:assembleForkTestDebug
+
+      - name: Check cache before saving
+        if: steps.cache-key.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
+        id: seal-cache
+        shell: bash
+        continue-on-error: true
+        run: |
+          mib=$(du -cm "$GRADLE_USER_HOME/caches/modules-2" "$GRADLE_USER_HOME/wrapper/dists" \
+            TMessagesProj/jni/prebuild/{lib/arm64-v8a,include} | awk 'END {print $1}')
+          [[ "$mib" =~ ^[0-9]+$ ]] && ((mib <= 2560)) || exit 1
+          bash "$RUNNER_TEMP/native-manifest.sh" > "$RUNNER_TEMP/hanako-native.sha256"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save build cache before APK verification
+        if: steps.seal-cache.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: *build-cache-paths
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Verify the test APK
+        shell: bash
+        run: |
+          fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
+          trap 'printf "::error::APK verifier stopped at shell line %s\n" "$LINENO" >&2' ERR
+          shopt -s nullglob
+          apks=(TMessagesProj_App/build/outputs/apk/forkTest/debug/*.apk)
+          if (("${#apks[@]}" != 1)); then
+            find TMessagesProj_App/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null || true
+            fail "expected exactly one forkTest debug APK; found ${#apks[@]}"
+          fi
+          apk="${apks[0]}"
+          android="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          signer="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          app_id="$("$android" manifest application-id "$apk")" || fail "could not read APK application ID"
+          printf 'APK path: %s\nApplication ID: %s\n' "$apk" "$app_id"
+          [[ "$app_id" == moe.hanako.chan.test ]] || fail "unexpected APK application ID: $app_id"
+          debuggable="$("$android" manifest debuggable "$apk")" || fail "could not read APK debug flag"
+          printf 'Debuggable: %s\n' "$debuggable"
+          [[ "$debuggable" == true ]] || fail "APK is not debuggable"
+          sig="$("$signer" verify --verbose --print-certs "$apk")" || fail "APK signature does not verify"
+          printf '%s\n' "$sig"
+          mapfile -t digests < <(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($2) }' <<<"$sig")
+          [[ "${#digests[@]}" -eq 1 ]] || fail "expected one APK certificate digest; found ${#digests[@]}"
+          cert="$RUNNER_TEMP/hanako-debug-cert.der"
+          [[ -s "$cert" ]] || fail "disposable APK signer certificate was not generated"
+          expected="$(sha256sum "$cert" | cut -d ' ' -f1)" || fail "could not hash disposable APK signer certificate"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || fail "disposable APK signer certificate digest is invalid"
+          [[ "${digests[0]}" == "$expected" ]] || fail "APK is not signed by the disposable CI key"
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              libs = {n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              required = {"lib/arm64-v8a/libtmessages.49.so", "lib/arm64-v8a/libtwidget.so"}
+              if not required <= libs or not all(n.startswith("lib/arm64-v8a/") for n in libs):
+                  raise SystemExit("Missing required native libs or wrong ABI")
+              for lib in libs:
+                  with apk.open(lib) as file:
+                      elf = file.read(20)
+                  if elf[:6] != b"\x7fELF\x02\x01" or int.from_bytes(elf[18:20], "little") != 183:
+                      raise SystemExit(f"Non-AArch64 ELF: {lib}")
+          PY
+          mkdir -p dist
+          cp "$apk" dist/Hanako-test-arm64.apk
+          git rev-parse HEAD > dist/source-commit.txt
+          printf '%s\n' "$expected" > dist/debug-cert.sha256
+          (cd dist && sha256sum Hanako-test-arm64.apk > Hanako-test-arm64.apk.sha256)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hanako-debug-arm64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

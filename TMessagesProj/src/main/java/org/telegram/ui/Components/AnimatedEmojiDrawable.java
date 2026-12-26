@@ -1248,9 +1248,13 @@ public class AnimatedEmojiDrawable extends Drawable {
                 particles.setBounds(bounds);
                 particles.process();
                 particles.draw(canvas, Theme.multAlpha(lastColor == null ? 0xFFFFFFFF : lastColor, particlesAlpha));
-                Choreographer60FpsContent.getInstance().addFrameCallback(invalidateRunnable, 15);
+                particlesDrawn = true;
+                if (!particleFramesActive) {
+                    Choreographer60FpsContent.getInstance().addFrameCallback(invalidateRunnable, 15);
+                    particleFramesActive = true;
+                }
             } else {
-                Choreographer60FpsContent.getInstance().removeFrameCallback(invalidateRunnable);
+                stopParticleFrames();
             }
             if (drawables[1] != null && progress < 1) {
                 drawables[1].setAlpha((int) (alpha * (1f - progress)));
@@ -1473,6 +1477,7 @@ public class AnimatedEmojiDrawable extends Drawable {
         }
 
         public void detach() {
+            stopParticleFrames();
             if (!attached) {
                 return;
             }
@@ -1521,7 +1526,26 @@ public class AnimatedEmojiDrawable extends Drawable {
             return PixelFormat.TRANSPARENT;
         }
 
-        private final Runnable invalidateRunnable = this::invalidate;
+        // A retained view can stop drawing without detaching. Keep the 15 Hz subscription
+        // only while the previous invalidation produces another particle draw.
+        private boolean particleFramesActive;
+        private boolean particlesDrawn;
+        private final Runnable invalidateRunnable = () -> {
+            if (!particlesDrawn) {
+                stopParticleFrames();
+                return;
+            }
+            particlesDrawn = false;
+            invalidate();
+        };
+
+        private void stopParticleFrames() {
+            if (!particleFramesActive) return;
+            particleFramesActive = false;
+            particlesDrawn = false;
+            Choreographer60FpsContent.getInstance().removeFrameCallback(invalidateRunnable);
+        }
+
         @Override
         public void invalidate() {
             if (parentView != null) {

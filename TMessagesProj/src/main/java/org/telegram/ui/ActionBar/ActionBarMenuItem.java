@@ -362,7 +362,7 @@ public class ActionBarMenuItem extends FrameLayout {
                     }
                     if (overlayShown) {
                         overlay.close(true);
-                    } else if (popupWindow != null) {
+                    } else if (popupWindow != null && popupWindow.isShowing()) {
                         popupWindow.dismiss(allowCloseAnimation);
                     }
                 }
@@ -1402,13 +1402,23 @@ public class ActionBarMenuItem extends FrameLayout {
     }
 
     public void closeSubMenu() {
+        closeSubMenu(true);
+    }
+
+    public void closeSubMenu(boolean animated) {
         final SimpleActionBarMenuOverlay overlay = getShownSubMenuOverlay();
         if (overlay != null) {
-            overlay.close(true);
+            overlay.close(animated);
             return;
         }
         if (popupWindow != null && popupWindow.isShowing()) {
-            popupWindow.dismiss();
+            if (!animated) {
+                popupWindow.setAnimationStyle(0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    popupWindow.setExitTransition(null);
+                }
+            }
+            popupWindow.dismiss(animated);
         }
     }
 

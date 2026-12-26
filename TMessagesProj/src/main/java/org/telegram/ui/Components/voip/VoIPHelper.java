@@ -104,6 +104,9 @@ public class VoIPHelper {
 		}
 
 		if (Build.VERSION.SDK_INT >= 23) {
+			if (it.belloworld.mercurygram.PlusSendPrompts.interceptCall(activity, user, videoCall, () -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance))) {
+				return;
+			}
 			int code;
 			ArrayList<String> permissions = new ArrayList<>();
 			if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -118,6 +121,9 @@ public class VoIPHelper {
 				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
 			}
 		} else {
+			if (it.belloworld.mercurygram.PlusSendPrompts.interceptCall(activity, user, videoCall, () -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance))) {
+				return;
+			}
 			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
 		}
 	}

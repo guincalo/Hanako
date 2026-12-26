@@ -89,7 +89,20 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
 
     private boolean topicWasVisible;
 
-    private final int currentAccount = UserConfig.selectedAccount;
+    private int currentAccount = UserConfig.selectedAccount;
+    public void setAccount(int account) {
+        if (currentAccount == account) {
+            return;
+        }
+        boolean attached = isAttachedToWindow();
+        if (attached) {
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        }
+        currentAccount = account;
+        if (attached) {
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        }
+    }
     public final Theme.ResourcesProvider resourcesProvider;
 
     public static final int TYPE_SHARE = 0;

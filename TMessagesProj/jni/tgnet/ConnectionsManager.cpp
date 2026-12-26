@@ -421,6 +421,9 @@ void ConnectionsManager::loadConfig() {
             if (version >= 4) {
                 lastInitSystemLangcode = buffer->readString(nullptr);
             }
+            if (version >= 6) {
+                (void) buffer->readInt32(nullptr);
+            }
             if (buffer->readBool(nullptr)) {
                 currentDatacenterId = buffer->readUint32(nullptr);
                 timeDifference = buffer->readInt32(nullptr);
@@ -493,6 +496,7 @@ void ConnectionsManager::saveConfigInternal(NativeByteBuffer *buffer) {
     buffer->writeBool(testBackend);
     buffer->writeBool(clientBlocked);
     buffer->writeString(lastInitSystemLangcode);
+    buffer->writeInt32(0);
     Datacenter *currentDatacenter = getDatacenterWithId(currentDatacenterId);
     buffer->writeBool(currentDatacenter != nullptr);
     if (currentDatacenter != nullptr) {
@@ -3739,6 +3743,19 @@ ConnectionState ConnectionsManager::getConnectionState() {
 
 void ConnectionsManager::setDelegate(ConnectiosManagerDelegate *connectiosManagerDelegate) {
     delegate = connectiosManagerDelegate;
+}
+
+// hanako: forget which DCs got initConnection, so the next request re-sends it with the current api_id
+void ConnectionsManager::forceInitConnection() {
+    scheduleTask([&] {
+        for (auto &iter : datacenters) {
+            Datacenter *datacenter = iter.second;
+            if (datacenter == nullptr) continue;
+            datacenter->lastInitVersion = 0;
+            datacenter->lastInitMediaVersion = 0;
+        }
+        saveConfig();
+    });
 }
 
 void ConnectionsManager::setPushConnectionEnabled(bool value) {

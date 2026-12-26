@@ -270,6 +270,7 @@ public class ConnectionsManager extends BaseController {
             userPremium = getUserConfig().getCurrentUser().premium;
         }
         init(SharedConfig.buildVersion(), TLRPC.LAYER, BuildVars.APP_ID, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, FileLog.getNetworkLogPath(), pushString, fingerprint, timezoneOffset, getUserConfig().getClientUserId(), userPremium, enablePushConnection);
+        it.belloworld.mercurygram.HanakoApiConfig.afterNativeInit(this, currentAccount, getUserConfig().getClientUserId()); // hanako: push a changed api_id to the server
     }
 
     private String getRegId() {
@@ -416,7 +417,11 @@ public class ConnectionsManager extends BaseController {
         return requestToken;
     }
 
-    private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+    private void sendRequestInternal(TLObject object, RequestDelegate onCompleteIn, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+        if (it.belloworld.mercurygram.folders.MgFolders.dropIfMercurygram(object, onCompleteIn)) return;
+        if (it.belloworld.mercurygram.PlusGhost.intercept(currentAccount, object, onCompleteIn)) return;
+        final RequestDelegate onComplete = it.belloworld.mercurygram.PlusGhost.wrapCompletion(currentAccount, object, onCompleteIn);
+        it.belloworld.mercurygram.PlusGhostSilent.apply(currentAccount, object);
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
@@ -454,6 +459,7 @@ public class ConnectionsManager extends BaseController {
                         error = new TLRPC.TL_error();
                         error.code = errorCode;
                         error.text = errorText;
+                        it.belloworld.mercurygram.HnkFloodLog.record(object.getClass().getSimpleName(), errorText);
                         if (BuildVars.LOGS_ENABLED && error.code != -2000) {
                             FileLog.e(object + " got error " + error.code + " " + error.text);
                         }
@@ -469,7 +475,7 @@ public class ConnectionsManager extends BaseController {
                             FileLog.d("Cleanup keys for " + currentAccount + " because of CONNECTION_NOT_INITED");
                         }
                         cleanup(true);
-                        sendRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
+                        sendRequest(object, onCompleteIn, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
                         return;
                     }
                     if (resp != null) {
@@ -664,6 +670,11 @@ public class ConnectionsManager extends BaseController {
 
     public void setPushConnectionEnabled(boolean value) {
         native_setPushConnectionEnabled(currentAccount, value);
+    }
+
+    /** hanako: next request on every DC is wrapped in initConnection again (api_id switch). */
+    public void forceInitConnection() {
+        native_forceInitConnection(currentAccount);
     }
 
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
@@ -1465,6 +1476,7 @@ public class ConnectionsManager extends BaseController {
     public static native void native_setJava(boolean useJavaByteBuffers);
     public static native void native_setRustEngine(int currentAccount, boolean value);
     public static native void native_setPushConnectionEnabled(int currentAccount, boolean value);
+    public static native void native_forceInitConnection(int currentAccount);
     public static native void native_applyDnsConfig(int currentAccount, long address, String phone, int date);
     public static native long native_checkProxy(int currentAccount, String address, int port, String username, String password, String secret, RequestTimeDelegate requestTimeDelegate);
     public static native void native_onHostNameResolved(String host, long address, String ip);

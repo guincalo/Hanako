@@ -3263,6 +3263,10 @@ public class ImageLoader {
                                     img.imageType = FileLoader.IMAGE_TYPE_SVG;
                                 }
                             }
+                            File mgSaved = it.belloworld.mercurygram.MgHistoryMedia.redirect(imageLocation.document);
+                            if (mgSaved != null) {
+                                cacheFile = mgSaved;
+                            }
                             fileSize = document.size;
                         } else if (imageLocation.webFile != null) {
                             cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT), url);

@@ -137,7 +137,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     private int reqId = 0;
     private int lastReqId;
     private int reqForumId = 0;
-    private String sponsoredQuery;
+    private TLRPC.TL_contacts_getSponsoredPeers sponsoredRequest;
     private int sponsoredReqId;
     private int lastForumReqId;
     public DialogsSearchAdapterDelegate delegate;
@@ -1094,6 +1094,43 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
         notifyDataSetChanged();
     }
 
+    public void onSponsoredAdsChanged() {
+        boolean hadAds = !sponsoredPeers.isEmpty();
+        searchSponsoredPeers(lastSearchText == null ? null : lastSearchText.trim());
+        if (hadAds) notifyDataSetChanged();
+    }
+
+    private void searchSponsoredPeers(String query) {
+        UserConfig config = UserConfig.getInstance(currentAccount);
+        if (query == null || query.length() < 4 || config.mg.hideSponsoredAds
+                || (config.isPremium() && MessagesController.getInstance(currentAccount).isSponsoredDisabled())) {
+            query = null;
+        }
+        if (TextUtils.equals(sponsoredRequest == null ? null : sponsoredRequest.q, query)) return;
+        sponsoredRequest = null;
+        sponsoredPeers.clear();
+        if (sponsoredReqId != 0) {
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(sponsoredReqId, true);
+            sponsoredReqId = 0;
+        }
+        if (query == null) return;
+
+        final TLRPC.TL_contacts_getSponsoredPeers req = new TLRPC.TL_contacts_getSponsoredPeers();
+        req.q = query;
+        sponsoredRequest = req;
+        sponsoredReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            // A canceled lookup can finish even after the same query was started again.
+            if (sponsoredRequest != req) return;
+            sponsoredReqId = 0;
+            if (config.mg.hideSponsoredAds || !(res instanceof TLRPC.TL_contacts_sponsoredPeers)) return;
+            final TLRPC.TL_contacts_sponsoredPeers r = (TLRPC.TL_contacts_sponsoredPeers) res;
+            MessagesController.getInstance(currentAccount).putUsers(r.users, true);
+            MessagesController.getInstance(currentAccount).putChats(r.chats, true);
+            sponsoredPeers.addAll(r.peers);
+            notifyDataSetChanged();
+        }));
+    }
+
     int waitingResponseCount;
 
     public void searchDialogs(String text, int folderId, boolean allowPublicPosts) {
@@ -1125,35 +1162,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
             query = null;
         }
         filterRecent(query);
-        if (!TextUtils.equals(sponsoredQuery, query)) {
-            sponsoredQuery = query;
-            sponsoredPeers.clear();
-            if (sponsoredReqId != 0) {
-                ConnectionsManager.getInstance(currentAccount).cancelRequest(sponsoredReqId, true);
-                sponsoredReqId = 0;
-            }
-            if (query == null || query.length() < 4 || UserConfig.getInstance(currentAccount).isPremium() && MessagesController.getInstance(currentAccount).isSponsoredDisabled()) {
-                sponsoredQuery = null;
-            } else {
-                final TLRPC.TL_contacts_getSponsoredPeers req = new TLRPC.TL_contacts_getSponsoredPeers();
-                req.q = sponsoredQuery = query;
-                sponsoredReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                    sponsoredReqId = 0;
-                    if (res instanceof TLRPC.TL_contacts_sponsoredPeersEmpty) {
-                        if (!sponsoredPeers.isEmpty()) {
-                            sponsoredPeers.clear();
-                            notifyDataSetChanged();
-                        }
-                    } else if (res instanceof TLRPC.TL_contacts_sponsoredPeers) {
-                        final TLRPC.TL_contacts_sponsoredPeers r = (TLRPC.TL_contacts_sponsoredPeers) res;
-                        MessagesController.getInstance(currentAccount).putUsers(r.users, true);
-                        MessagesController.getInstance(currentAccount).putChats(r.chats, true);
-                        sponsoredPeers.addAll(r.peers);
-                        notifyDataSetChanged();
-                    }
-                }));
-            }
-        }
+        searchSponsoredPeers(query);
         if (TextUtils.isEmpty(query)) {
             filteredRecentQuery = null;
             searchAdapterHelper.unloadRecentHashtags();

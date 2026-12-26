@@ -700,6 +700,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(null));
             items.add(UItem.asHeader("Fork"));
             items.add(SettingCell.Factory.of(98, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_fork, getString(R.string.ForkSettingsTitle)));
+            items.add(SettingCell.Factory.of(100, 0xFFE95D8B, 0xFFC73B6B, R.drawable.plus_ghost, getString(R.string.HanakoSettingsTitle)));
             items.add(SettingCell.Factory.of(99, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_check_update, getString(R.string.ForkCheckUpdate)));
         }
 
@@ -710,7 +711,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(null));
         }
 
-        if (!getMessagesController().premiumFeaturesBlocked()) {
+        if (getMessagesController().showPremiumSettingsRow()) {
             items.add(SettingCell.Factory.of(11, 0xFFB659FF, 0xFF617CFF, R.drawable.settings_premium, getString(R.string.TelegramPremium)));
         }
         if (getMessagesController().starsPurchaseAvailable()) {
@@ -855,6 +856,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
             case 98:
                 presentFragment(new ForkSettingsActivity());
+                break;
+            case 100:
+                it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(SettingsActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_HUB);
                 break;
             case 99:
                 ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);

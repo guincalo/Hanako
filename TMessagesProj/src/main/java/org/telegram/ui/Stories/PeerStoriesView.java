@@ -3721,7 +3721,11 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
             AccountFrozenAlert.show(currentAccount);
             return true;
         }
-        if (SharedConfig.stealthModeSendMessageConfirm > 0 && stealthModeIsActive) {
+        final boolean telegramWillConfirm = SharedConfig.stealthModeSendMessageConfirm > 0 && stealthModeIsActive;
+        if (it.belloworld.mercurygram.PlusStoryGuard.confirmInteraction(getContext(), currentAccount, dialogId, resourcesProvider, telegramWillConfirm, () -> applyMessageToChat(runnable))) {
+            return true;
+        }
+        if (telegramWillConfirm) {
             SharedConfig.stealthModeSendMessageConfirm--;
             SharedConfig.updateStealthModeSendMessageConfirm(SharedConfig.stealthModeSendMessageConfirm);
             AlertDialog alertDialog = new AlertDialog(getContext(), 0, resourcesProvider);

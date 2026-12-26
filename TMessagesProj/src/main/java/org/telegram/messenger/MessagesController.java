@@ -51,6 +51,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.util.Consumer;
+import java.util.function.BooleanSupplier;
 
 import org.telegram.utils.wallpaper.WallpaperFiles;
 import org.telegram.SQLite.SQLiteCursor;
@@ -69,7 +70,6 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.SerializedData;
-import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
@@ -582,6 +582,11 @@ public class MessagesController extends BaseController implements NotificationCe
     public boolean starsPurchaseAvailable() {
         return !config.starsLocked.get();
     }
+    /** Hanako: hide the sales link, never an existing subscription. */
+    public boolean showPremiumSettingsRow() {
+        return !premiumFeaturesBlocked() && (getUserConfig().isPremium() || !getUserConfig().mg.hidePremiumPromo);
+    }
+
     public boolean premiumFeaturesBlocked() {
         return premiumPurchaseBlocked() && !getUserConfig().isPremium();
     }
@@ -612,68 +617,84 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean folderTags;
 
-    public void getNextReactionMention(long dialogId, long topicId, int count, Consumer<Integer> callback) {
-        getNextReactionMentionInternal(dialogId, topicId, count, true, callback);
+    /** Positive = jump, zero = confirmed empty, null = inconclusive or all candidates locally seen. */
+    public void getNextReactionMention(long dialogId, long topicId, int count, BooleanSupplier active, Consumer<Integer> callback) {
+        getNextReactionMentionInternal(dialogId, topicId, count, true, active, callback);
     }
 
     public void getNextPollVotesMention(long dialogId, long topicId, int count, Consumer<Integer> callback) {
-        getNextReactionMentionInternal(dialogId, topicId, count, false, callback);
+        getNextReactionMentionInternal(dialogId, topicId, count, false, null, callback);
     }
 
-    private void getNextReactionMentionInternal(long dialogId, long topicId, int count, final boolean isReactions, Consumer<Integer> callback) {
+    private void getNextReactionMentionInternal(long dialogId, long topicId, int count, boolean isReactions,
+                                                BooleanSupplier active, Consumer<Integer> callback) {
         final String tableMentionsForDialogs = isReactions ? "reaction_mentions" : "poll_votes_mentions";
         final String tableMentionsForTopics = isReactions ? "reaction_mentions_topics" : "poll_votes_mentions_topics";
         final boolean isVotes = !isReactions;
+        final boolean hidden = isReactions && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
+        final long owner = isReactions ? it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount) : 0;
+        final String limit = hidden ? " LIMIT 32" : " LIMIT 1";
 
         final MessagesStorage messagesStorage = getMessagesStorage();
         messagesStorage.getStorageQueue().postRunnable(() -> {
+            if (isReactions && !currentReactionJump(owner, dialogId, hidden)) {
+                AndroidUtilities.runOnUIThread(() -> callback.accept(null));
+                return;
+            }
             boolean needRequest = true;
             try {
                 SQLiteCursor cursor;
                 if (topicId != 0) {
-                    cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT message_id FROM %s WHERE state = 1 AND dialog_id = %d AND topic_id = %d LIMIT 1", tableMentionsForTopics ,dialogId, topicId));
+                    cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT message_id FROM %s WHERE state = 1 AND dialog_id = %d AND topic_id = %d" + limit, tableMentionsForTopics ,dialogId, topicId));
                 } else {
-                    cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT message_id FROM %s WHERE state = 1 AND dialog_id = %d LIMIT 1", tableMentionsForDialogs, dialogId));
+                    cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT message_id FROM %s WHERE state = 1 AND dialog_id = %d" + limit, tableMentionsForDialogs, dialogId));
                 }
                 int messageId = 0;
-                if (cursor.next()) {
-                    messageId = cursor.intValue(0);
-                    needRequest = false;
+                try {
+                    while (cursor.next()) {
+                        int id = cursor.intValue(0);
+                        if (hidden) {
+                            if (id <= 0) continue;
+                            TLRPC.Message message = messagesStorage.getMessageInternal(dialogId, id);
+                            if (message == null || message.id != id || !canJumpToReaction(dialogId, topicId, message, true)) continue;
+                        }
+                        messageId = id;
+                        needRequest = false;
+                        break;
+                    }
+                } finally {
+                    cursor.dispose();
                 }
-                cursor.dispose();
                 if (messageId != 0) {
-                    if (isReactions) {
+                    // Ghost records a read when the cell is actually shown, not on a tap.
+                    if (isReactions && !hidden) {
                         getMessagesStorage().markMessageReactionsAsRead(dialogId, topicId, messageId);
                     }
                     if (isVotes) {
                         getMessagesStorage().markMessagePollVotesAsRead(dialogId, topicId, messageId);
                     }
                     int finalMessageId = messageId;
-                    AndroidUtilities.runOnUIThread(() -> callback.accept(finalMessageId));
+                    AndroidUtilities.runOnUIThread(() -> {
+                        callback.accept(isVotes || currentReactionJump(owner, dialogId, hidden) ? finalMessageId : null);
+                    });
                 }
 
             } catch (SQLiteException e) {
                 e.printStackTrace();
             }
             if (needRequest) {
-                final TLMethod<TLRPC.messages_Messages> request;
                 if (isReactions) {
-                    TLRPC.TL_messages_getUnreadReactions req = new TLRPC.TL_messages_getUnreadReactions();
-                    req.peer = getMessagesController().getInputPeer(dialogId);
-                    req.limit = 1;
-                    req.add_offset = count - 1;
-                    if (isMonoForum(dialogId) && topicId != 0) {
-                        req.saved_peer_id = getInputPeer(topicId);
-                        req.flags |= 2;
+                    if (hidden) {
+                        AndroidUtilities.runOnUIThread(() -> requestGhostReactionPage(owner, dialogId, topicId, 0, 0, false, active, callback));
+                    } else {
+                        requestReactionJump(owner, dialogId, topicId, count, active, callback);
                     }
-                    request = req;
-                } else  {
-                    TLRPC.TL_messages_getUnreadPollVotes req = new TLRPC.TL_messages_getUnreadPollVotes();
-                    req.peer = getMessagesController().getInputPeer(dialogId);
-                    req.limit = 1;
-                    req.add_offset = count - 1;
-                    request = req;
+                    return;
                 }
+                TLRPC.TL_messages_getUnreadPollVotes request = new TLRPC.TL_messages_getUnreadPollVotes();
+                request.peer = getMessagesController().getInputPeer(dialogId);
+                request.limit = 1;
+                request.add_offset = count - 1;
                 getConnectionsManager().sendRequestTyped(request, AndroidUtilities::runOnUIThread, (res, error) -> {
                     int messageId = 0;
                     if (error == null && res != null && res.messages != null && !res.messages.isEmpty()) {
@@ -684,6 +705,142 @@ public class MessagesController extends BaseController implements NotificationCe
                 });
             }
         });
+    }
+
+    private boolean currentReactionJump(long owner, long dialogId, boolean hidden) {
+        return it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)
+                && hidden == it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
+    }
+
+    private boolean canJumpToReaction(long dialogId, long topicId, TLRPC.Message message, boolean hidden) {
+        if (message == null || message.id <= 0 || MessageObject.getDialogId(message) != dialogId) return false;
+        long scope = getReactionTopicId(dialogId, message);
+        return (topicId == 0 || topicId == scope)
+                && (!hidden || it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message));
+    }
+
+    private TLRPC.TL_messages_getUnreadReactions unreadReactionRequest(long dialogId, long topicId) {
+        TLRPC.TL_messages_getUnreadReactions req = new TLRPC.TL_messages_getUnreadReactions();
+        req.peer = getInputPeer(dialogId);
+        if (topicId != 0) {
+            if (isMonoForum(dialogId)) {
+                req.saved_peer_id = getInputPeer(topicId);
+                req.flags |= 2;
+            } else {
+                req.top_msg_id = (int) topicId;
+                req.flags |= 1;
+            }
+        }
+        return req;
+    }
+
+    private void requestReactionJump(long owner, long dialogId, long topicId,
+                                     int count, BooleanSupplier active, Consumer<Integer> callback) {
+        TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
+        req.limit = 1;
+        req.add_offset = Math.max(0, count - 1);
+        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, false)
+                    || error != null || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
+                callback.accept(null);
+                return;
+            }
+            if (res.messages.isEmpty() && req.add_offset == 0) {
+                callback.accept(!res.inexact && res.count == 0 ? 0 : null);
+                return;
+            }
+            for (int i = res.messages.size() - 1; i >= 0; i--) {
+                TLRPC.Message message = res.messages.get(i);
+                if (canJumpToReaction(dialogId, topicId, message, false)) {
+                    callback.accept(message.id);
+                    return;
+                }
+            }
+            callback.accept(null);
+        });
+    }
+
+    /** A complete unread page yields a local message count; partial or failed lookups yield null. */
+    public void checkGhostReactionBadge(long dialogId, long topicId, BooleanSupplier active, Consumer<Integer> callback) {
+        long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            boolean known = currentReactionJump(owner, dialogId, true)
+                    && it.belloworld.mercurygram.PlusReadLedger.hasSeenReactionHistory(currentAccount, dialogId, topicId);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (known) requestGhostReactionPage(owner, dialogId, topicId, 0, 0, true, active, callback);
+                else callback.accept(null);
+            });
+        });
+    }
+
+    private void requestGhostReactionPage(long owner, long dialogId, long topicId, int offsetId, int page,
+                                          boolean verifyOnly, BooleanSupplier active, Consumer<Integer> callback) {
+        if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true)) {
+            callback.accept(null);
+            return;
+        }
+        TLRPC.TL_messages_getUnreadReactions req = unreadReactionRequest(dialogId, topicId);
+        req.limit = 32;
+        req.offset_id = offsetId; // Advance by actual message IDs, never by the raw badge total.
+        boolean[] finished = {false};
+        Runnable timeout = () -> {
+            finished[0] = true;
+            callback.accept(null);
+        };
+        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, error) -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            AndroidUtilities.cancelRunOnUIThread(timeout);
+            if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true) || error != null
+                    || res == null || res.messages == null || res instanceof TLRPC.TL_messages_messagesNotModified) {
+                callback.accept(null);
+                return;
+            }
+            int size = res.messages.size(), next = 0, candidate = 0;
+            boolean coversAll = page == 0 && !res.inexact && res.offset_id_offset == 0 && res.next_rate == 0 && res.search_flood == null
+                    && size <= req.limit && (res.count == size || size < req.limit && res instanceof TLRPC.TL_messages_messages);
+            int seen = 0;
+            Utilities.CallbackReturn<Long, TLRPC.Chat> findChat = id -> {
+                if (res.chats != null) {
+                    for (TLRPC.Chat chat : res.chats) if (chat != null && chat.id == id) return chat;
+                }
+                return getChat(id);
+            };
+            TLRPC.User user = null;
+            if (dialogId > 0 && res.users != null) {
+                for (TLRPC.User peer : res.users) if (peer != null && peer.id == dialogId) {
+                    user = peer;
+                    break;
+                }
+            }
+            for (TLRPC.Message message : res.messages) {
+                if (message == null || message.id <= 0 || MessageObject.getDialogId(message) != dialogId
+                        || (next != 0 ? message.id >= next : offsetId != 0 && message.id >= offsetId)) {
+                    callback.accept(null);
+                    return;
+                }
+                next = message.id;
+                long scope = getReactionTopicId(dialogId, message, findChat, user);
+                if (topicId != 0 && topicId != scope) {
+                    coversAll = false;
+                    continue;
+                }
+                if (it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message)) candidate = message.id;
+                if (coversAll && it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message)) seen++;
+            }
+            if (verifyOnly) {
+                callback.accept(coversAll ? size - seen : -1);
+            } else if (coversAll && seen == size) {
+                callback.accept(0);
+            } else if (candidate > 0) {
+                callback.accept(candidate);
+            } else if (!coversAll && next != 0 && page < 3) {
+                requestGhostReactionPage(owner, dialogId, topicId, next, page + 1, false, active, callback);
+            } else {
+                callback.accept(null);
+            }
+        });
+        AndroidUtilities.runOnUIThread(timeout, 5000);
     }
 
     public void updatePremium(boolean premium) {
@@ -714,9 +871,10 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void lockFiltersInternal() {
         boolean changed = false;
-        if (!getUserConfig().isPremium() && dialogFilters.size() - 1 > config.dialogFiltersLimitDefault.get()) {
-            int n = dialogFilters.size() - 1 - config.dialogFiltersLimitDefault.get();
-            ArrayList<DialogFilter> filtersSortedById = new ArrayList<>(dialogFilters);
+        final int remoteCount = it.belloworld.mercurygram.folders.MgFolders.remoteCount(dialogFilters);
+        if (!getUserConfig().isPremium() && remoteCount - 1 > config.dialogFiltersLimitDefault.get()) {
+            int n = remoteCount - 1 - config.dialogFiltersLimitDefault.get();
+            ArrayList<DialogFilter> filtersSortedById = it.belloworld.mercurygram.folders.MgFolders.remote(dialogFilters);
             Collections.reverse(filtersSortedById);
             for (int i = 0; i < filtersSortedById.size(); i++) {
                 if (i < n) {
@@ -895,6 +1053,35 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean isForum(TLRPC.Message msg) {
         return msg != null && isForum(MessageObject.getDialogId(msg));
+    }
+
+    // Keep the Ghost key identical for taps, loaded messages and live updates.
+    long getReactionTopicId(long dialogId, TLRPC.Message message) {
+        return getReactionTopicId(dialogId, message, this::getChat, null);
+    }
+
+    private long getReactionTopicId(long dialogId, TLRPC.Message message,
+                                    Utilities.CallbackReturn<Long, TLRPC.Chat> findChat, TLRPC.User user) {
+        return getReactionTopicId(dialogId, MessageObject.getTopicId(currentAccount, message, 0),
+                message.saved_peer_id, findChat, user);
+    }
+
+    // On cold start the response may contain peers not yet in the controller cache.
+    private long getReactionTopicId(long dialogId, long topicId, TLRPC.Peer savedPeer,
+                                    Utilities.CallbackReturn<Long, TLRPC.Chat> findChat, TLRPC.User user) {
+        if (dialogId > 0) {
+            return topicId == 0 && UserObject.isBotForum(user != null ? user : getUser(dialogId)) ? 1 : topicId;
+        }
+        TLRPC.Chat chat = findChat.run(-dialogId);
+        if (chat == null) chat = getChat(-dialogId);
+        if (ChatObject.isMonoForum(chat) && chat.linked_monoforum_id != 0) {
+            TLRPC.Chat parent = findChat.run(chat.linked_monoforum_id);
+            if (parent == null) parent = getChat(chat.linked_monoforum_id);
+            if (ChatObject.canUserDoAdminAction(parent, ChatObject.ACTION_MANAGE_DIRECT)) {
+                return DialogObject.getPeerDialogId(savedPeer);
+            }
+        }
+        return topicId == 0 && ChatObject.isForum(chat) ? 1 : topicId;
     }
 
     public void markAllTopicsAsRead(long did) {
@@ -4406,6 +4593,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void cleanup() {
+        pendingReactionCounts.clear();
         getContactsController().cleanup();
         MediaController.getInstance().cleanup();
         getNotificationsController().cleanup();
@@ -7589,70 +7777,88 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             });
         } else if (channelId != 0) {
-            TLRPC.TL_channels_deleteMessages req;
             if (taskRequest != null) {
-                req = (TLRPC.TL_channels_deleteMessages) taskRequest;
-                newTaskId = taskId;
+                TLRPC.TL_channels_deleteMessages req = (TLRPC.TL_channels_deleteMessages) taskRequest;
+                final long reqTaskId = taskId;
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    if (error == null) {
+                        TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
+                        processNewChannelDifferenceParams(res.pts, res.pts_count, channelId);
+                    }
+                    if (reqTaskId != 0) {
+                        getMessagesStorage().removePendingTask(reqTaskId);
+                    }
+                });
             } else {
-                req = new TLRPC.TL_channels_deleteMessages();
-                req.id = toSend;
-                req.channel = getInputChannel(channelId);
+                for (int offset = 0; offset < toSend.size(); offset += 100) {
+                    TLRPC.TL_channels_deleteMessages req = new TLRPC.TL_channels_deleteMessages();
+                    req.id = new ArrayList<>(toSend.subList(offset, Math.min(toSend.size(), offset + 100)));
+                    req.channel = getInputChannel(channelId);
 
-                NativeByteBuffer data = null;
-                try {
-                    data = new NativeByteBuffer(12 + req.getObjectSize());
-                    data.writeInt32(24);
-                    data.writeInt64(dialogId);
-                    req.serializeToStream(data);
-                } catch (Exception e) {
-                    FileLog.e(e);
+                    NativeByteBuffer data = null;
+                    try {
+                        data = new NativeByteBuffer(12 + req.getObjectSize());
+                        data.writeInt32(24);
+                        data.writeInt64(dialogId);
+                        req.serializeToStream(data);
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                    final long chunkTaskId = getMessagesStorage().createPendingTask(data);
+                    getConnectionsManager().sendRequest(req, (response, error) -> {
+                        if (error == null) {
+                            TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
+                            processNewChannelDifferenceParams(res.pts, res.pts_count, channelId);
+                        }
+                        if (chunkTaskId != 0) {
+                            getMessagesStorage().removePendingTask(chunkTaskId);
+                        }
+                    });
                 }
-                newTaskId = getMessagesStorage().createPendingTask(data);
             }
-
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-                if (error == null) {
-                    TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
-                    processNewChannelDifferenceParams(res.pts, res.pts_count, channelId);
-                }
-                if (newTaskId != 0) {
-                    getMessagesStorage().removePendingTask(newTaskId);
-                }
-            });
         } else {
             if (randoms != null && encryptedChat != null && !randoms.isEmpty()) {
                 getSecretChatHelper().sendMessagesDeleteMessage(encryptedChat, randoms, null);
             }
-            TLRPC.TL_messages_deleteMessages req;
             if (taskRequest instanceof TLRPC.TL_messages_deleteMessages) {
-                req = (TLRPC.TL_messages_deleteMessages) taskRequest;
-                newTaskId = taskId;
+                TLRPC.TL_messages_deleteMessages req = (TLRPC.TL_messages_deleteMessages) taskRequest;
+                final long reqTaskId = taskId;
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    if (error == null) {
+                        TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
+                        processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
+                    }
+                    if (reqTaskId != 0) {
+                        getMessagesStorage().removePendingTask(reqTaskId);
+                    }
+                });
             } else {
-                req = new TLRPC.TL_messages_deleteMessages();
-                req.id = toSend;
-                req.revoke = forAll;
+                for (int offset = 0; offset < toSend.size(); offset += 100) {
+                    TLRPC.TL_messages_deleteMessages req = new TLRPC.TL_messages_deleteMessages();
+                    req.id = new ArrayList<>(toSend.subList(offset, Math.min(toSend.size(), offset + 100)));
+                    req.revoke = forAll;
 
-                NativeByteBuffer data = null;
-                try {
-                    data = new NativeByteBuffer(12 + req.getObjectSize());
-                    data.writeInt32(24);
-                    data.writeInt64(dialogId);
-                    req.serializeToStream(data);
-                } catch (Exception e) {
-                    FileLog.e(e);
+                    NativeByteBuffer data = null;
+                    try {
+                        data = new NativeByteBuffer(12 + req.getObjectSize());
+                        data.writeInt32(24);
+                        data.writeInt64(dialogId);
+                        req.serializeToStream(data);
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                    final long chunkTaskId = getMessagesStorage().createPendingTask(data);
+                    getConnectionsManager().sendRequest(req, (response, error) -> {
+                        if (error == null) {
+                            TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
+                            processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
+                        }
+                        if (chunkTaskId != 0) {
+                            getMessagesStorage().removePendingTask(chunkTaskId);
+                        }
+                    });
                 }
-                newTaskId = getMessagesStorage().createPendingTask(data);
             }
-
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-                if (error == null) {
-                    TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
-                    processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
-                }
-                if (newTaskId != 0) {
-                    getMessagesStorage().removePendingTask(newTaskId);
-                }
-            });
         }
     }
 
@@ -10237,6 +10443,15 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         int size = messagesRes.messages.size();
+        if (mode == ChatActivity.MODE_DEFAULT) {
+            for (int i = 0; i < size; i++) {
+                TLRPC.Message message = messagesRes.messages.get(i);
+                if (MessageObject.hasUnreadReactions(message.reactions)) {
+                    long topicId = getReactionTopicId(dialogId, message, chatsDict::get, usersDict.get(dialogId));
+                    it.belloworld.mercurygram.PlusReadLedger.clampReactions(currentAccount, dialogId, topicId, message.id, message.reactions);
+                }
+            }
+        }
         if (!isCache) {
             Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
             if (inboxValue == null) {
@@ -10279,6 +10494,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 getSavedMessagesController().update(threadMessageId, messagesRes);
             }
         }
+        it.belloworld.mercurygram.MgMessageHistory.getInstance().mergeIntoLoadedMessages(currentAccount, dialogId, threadMessageId, mode, load_type, offset_date, max_id, count, unread_count, isCache, isEnd, messagesRes, usersDict, chatsDict, getMessagesStorage());
+        final int archivedRows = messagesRes.messages.size() - size;
+        size += archivedRows;
 
         if (!needProcess && DialogObject.isEncryptedDialog(dialogId)) {
             AndroidUtilities.runOnUIThread(() -> {
@@ -10293,6 +10511,12 @@ public class MessagesController extends BaseController implements NotificationCe
             final TLRPC.Message message = messagesRes.messages.get(a);
             message.dialog_id = dialogId;
             final MessageObject messageObject = new MessageObject(currentAccount, message, usersDict, chatsDict, true, false, mode == ChatActivity.MODE_SAVED);
+            long mgGhostWhen = it.belloworld.mercurygram.MgMessageHistory.getInstance().deletedWhenMsIfGhost(currentAccount, dialogId, message.id);
+            if (mgGhostWhen > 0) {
+                messageObject.mgDeletedGhost = true;
+                messageObject.mgDeletedWhenMs = mgGhostWhen;
+                it.belloworld.mercurygram.PlusDeletedReactions.onGhost(messageObject);
+            }
             messageObject.scheduled = mode == 1;
             objects.add(messageObject);
             if (isCache) {
@@ -10413,11 +10637,11 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (!needProcess) {
                         getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoadWithoutProcess, classGuid, resCount, isCache, isEnd, last_message_id);
                     } else {
-                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, isCache, finalFirst_unread_final, last_message_id, unread_count, last_date, load_type, isEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
+                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, isCache, finalFirst_unread_final, last_message_id, unread_count, last_date, load_type, isEnd, classGuid, loadIndex, max_id, mentionsCount, mode, archivedRows);
                     }
                 }, classGuid, loaderLogger);
             } else {
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, isCache, first_unread_final, last_message_id, unread_count, last_date, load_type, isEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, isCache, first_unread_final, last_message_id, unread_count, last_date, load_type, isEnd, classGuid, loadIndex, max_id, mentionsCount, mode, archivedRows);
             }
 
             if (!messagesToReload.isEmpty()) {
@@ -11147,6 +11371,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0; a < resetDialogsAll.dialogs.size(); a++) {
                 TLRPC.Dialog d = resetDialogsAll.dialogs.get(a);
                 DialogObject.initDialog(d);
+                it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d);
                 if (d.id == 0) {
                     continue;
                 }
@@ -11694,6 +11919,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0; a < dialogsRes.dialogs.size(); a++) {
                 TLRPC.Dialog d = dialogsRes.dialogs.get(a);
                 DialogObject.initDialog(d);
+                it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d, isCacheLoad || fromCache);
                 if (d.id == 0) {
                     continue;
                 }
@@ -12265,6 +12491,7 @@ public class MessagesController extends BaseController implements NotificationCe
                                     FileLog.d("checkLastDialogMessage for " + dialog.id + " current dialog top message " + currentDialog.top_message);
                                 }
                                 if (currentDialog.top_message == 0) {
+                                    it.belloworld.mercurygram.PlusDeletedDialogs.onServerRemoved(currentAccount, dialog.id, it.belloworld.mercurygram.PlusDeletedDialogs.SITE_HISTORY_GONE);
                                     deleteDialog(dialog.id, 3);
                                 }
                             }
@@ -12437,6 +12664,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                         }
                         if (currentDialog.unread_reactions_count != value.unread_reactions_count) {
+                            pendingReactionCounts.remove(MessagesStorage.TopicKey.of(currentDialog.id, 0));
                             currentDialog.unread_reactions_count = value.unread_reactions_count;
                             getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, currentDialog.id, 0L, currentDialog.unread_reactions_count, null);
                         }
@@ -12657,6 +12885,7 @@ public class MessagesController extends BaseController implements NotificationCe
             } else {
                 TLRPC.TL_messages_readMessageContents req = new TLRPC.TL_messages_readMessageContents();
                 req.id.add(messageObject.getId());
+                it.belloworld.mercurygram.PlusGhost.noteContentRead(dialogId, req);
                 getConnectionsManager().sendRequest(req, (response, error) -> {
                     if (error == null) {
                         TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
@@ -12682,6 +12911,7 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             TLRPC.TL_messages_readMessageContents req = new TLRPC.TL_messages_readMessageContents();
             req.id.add(mid);
+            it.belloworld.mercurygram.PlusGhost.noteContentRead(did, req);
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (error == null) {
                     TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
@@ -12760,6 +12990,7 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             TLRPC.TL_messages_readMessageContents req = new TLRPC.TL_messages_readMessageContents();
             req.id.add(mid);
+            it.belloworld.mercurygram.PlusGhost.noteContentRead(dialogId, req);
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (error == null) {
                     TLRPC.TL_messages_affectedMessages res = (TLRPC.TL_messages_affectedMessages) response;
@@ -12913,6 +13144,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
         if (threadId != 0) {
             createReadTask = maxPositiveId != Integer.MAX_VALUE;
+            it.belloworld.mercurygram.PlusReadLedger.record(currentAccount, dialogId, threadId, maxPositiveId);
         } else {
             boolean countMessages = getNotificationsController().showBadgeMessages;
             if (!DialogObject.isEncryptedDialog(dialogId)) {
@@ -12926,6 +13158,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, maxPositiveId));
 
                 getMessagesStorage().processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount);
+                it.belloworld.mercurygram.PlusReadLedger.record(currentAccount, dialogId, 0, maxPositiveId);
                 getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
                     TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
                     if (dialog != null) {
@@ -15064,6 +15297,7 @@ public class MessagesController extends BaseController implements NotificationCe
                                 message.dialog_id = -channelId;
                                 message.unread = !(message.action instanceof TLRPC.TL_messageActionChannelCreate || channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id);
                             }
+                            it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, ((TLRPC.TL_updates_channelDifferenceTooLong) res).dialog);
                             getMessagesStorage().overwriteChannel(channelId, (TLRPC.TL_updates_channelDifferenceTooLong) res, newDialogType, () -> AndroidUtilities.runOnUIThread(() -> {
                                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
                             }));
@@ -15109,12 +15343,15 @@ public class MessagesController extends BaseController implements NotificationCe
     private void checkChannelError(String text, long channelId) {
         switch (text) {
             case "CHANNEL_PRIVATE":
+                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 0);
                 break;
             case "CHANNEL_PUBLIC_GROUP_NA":
+                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 1);
                 break;
             case "USER_BANNED_IN_CHANNEL":
+                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_KICKED);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 2);
                 break;
         }
@@ -15472,6 +15709,7 @@ public class MessagesController extends BaseController implements NotificationCe
             int size = 0;
             ArrayList<Long> dids = new ArrayList<>();
             ArrayList<Integer> pinned = new ArrayList<>();
+            final int maxOrder = folderId == 0 ? it.belloworld.mercurygram.MgPins.serverMaxPinned(currentAccount) : Integer.MAX_VALUE;
             for (int a = 0, N = dialogs.size(); a < N; a++) {
                 TLRPC.Dialog dialog = dialogs.get(a);
                 if (dialog instanceof TLRPC.TL_dialogFolder) {
@@ -15485,7 +15723,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 dids.add(dialog.id);
                 pinned.add(dialog.pinnedNum);
-                if (!DialogObject.isEncryptedDialog(dialog.id)) {
+                if (req.order.size() < maxOrder && !DialogObject.isEncryptedDialog(dialog.id)) {
                     TLRPC.InputPeer inputPeer = getInputPeer(dialog.id);
                     TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
                     if (ChatObject.isCommunity(chat)) {
@@ -15555,6 +15793,7 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             dialog.pinnedNum = 0;
         }
+        it.belloworld.mercurygram.MgPins.set(currentAccount, dialog, pin);
         sortDialogs(null);
         if (!pin && !dialogs.isEmpty() && dialogs.get(dialogs.size() - 1) == dialog && !dialogsEndReached.get(folderId)) {
             dialogs.remove(dialogs.size() - 1);
@@ -17101,6 +17340,9 @@ public class MessagesController extends BaseController implements NotificationCe
                     markAsReadMessagesOutbox.put(update.peer.user_id, update.max_id);
                     dialogId = update.peer.user_id;
                     TLRPC.User user = getUser(update.peer.user_id);
+                    if (update.peer.user_id > 0) {
+                        it.belloworld.mercurygram.HnkLastSeen.onUserActive(currentAccount, update.peer.user_id, date, "read");
+                    }
                     if (user != null && user.status != null && user.status.expires <= 0 && Math.abs(getConnectionsManager().getCurrentTime() - date) < 30) {
                         onlinePrivacy.put(update.peer.user_id, date);
                         interfaceUpdateMask |= UPDATE_MASK_STATUS;
@@ -17210,6 +17452,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 long uid = -chatId;
                 if (uid == 0) {
                     uid = userId;
+                }
+                if (userId > 0 && userId != getUserConfig().getClientUserId()) {
+                    it.belloworld.mercurygram.HnkLastSeen.onUserActive(currentAccount, userId, date, "typing");
                 }
                 if (action instanceof TLRPC.TL_sendMessageTextDraftAction) {
                     AndroidUtilities.runOnUIThread(() -> BotForumHelper.getInstance(currentAccount)
@@ -17611,7 +17856,9 @@ public class MessagesController extends BaseController implements NotificationCe
                     stillUnreadMessagesCount = new LongSparseIntArray();
                 }
                 markAsReadMessagesInbox.put(dialogId, update.max_id);
-                stillUnreadMessagesCount.put(dialogId, update.still_unread_count);
+                if (it.belloworld.mercurygram.PlusReadLedger.get(currentAccount, dialogId, 0) <= update.max_id) {
+                    stillUnreadMessagesCount.put(dialogId, update.still_unread_count);
+                }
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, update.max_id));
                 FileLog.d("TL_updateReadChannelInbox " + dialogId + "  new unread = " + update.still_unread_count + " max id = " + update.max_id + " from get diff " + fromGetDifference);
             } else if (
@@ -17879,16 +18126,25 @@ public class MessagesController extends BaseController implements NotificationCe
                 TL_update.TL_updateMessageReactions update = (TL_update.TL_updateMessageReactions) baseUpdate;
                 long dialogId = MessageObject.getPeerId(update.peer);
 
+                final long topicId = isMonoForum(dialogId) && ChatObject.canManageMonoForum(currentAccount, dialogId) ? DialogObject.getPeerDialogId(update.saved_peer_id) : update.top_msg_id;
+                long reactionTopicId = getReactionTopicId(dialogId, update.top_msg_id, update.saved_peer_id, chatsDict::get, usersDict.get(dialogId));
+                // The exact same unread event can be replayed after relaunch. An unknown
+                // reaction never opts out of the usual unread-state reconciliation.
+                boolean locallySeen = update.updateUnreadState
+                        && (it.belloworld.mercurygram.PlusReadLedger.readOnlyReactionUpdate(currentAccount, dialogId, update.reactions)
+                        || it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions));
+                it.belloworld.mercurygram.PlusReadLedger.clampReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions);
                 getMessagesStorage().updateMessageReactions(dialogId, update.msg_id, update.reactions);
 
                 if (update.updateUnreadState) {
                     SparseBooleanArray sparseBooleanArray = new SparseBooleanArray();
-                    sparseBooleanArray.put(update.msg_id, MessageObject.hasUnreadReactions(update.reactions));
-                    final long topicId = isMonoForum(dialogId) && ChatObject.canManageMonoForum(currentAccount, dialogId) ? DialogObject.getPeerDialogId(update.saved_peer_id) : update.top_msg_id;
+                    boolean unread = MessageObject.hasUnreadReactions(update.reactions);
+                    sparseBooleanArray.put(update.msg_id, unread);
                     if (BuildVars.DEBUG_PRIVATE_VERSION) {
                         FileLog.d("check reactions for " + dialogId + " " + topicId);
                     }
-                    checkUnreadReactions(dialogId, topicId, sparseBooleanArray);
+                    long badgeTopicId = reactionBadgeTopicId(dialogId, topicId, reactionTopicId);
+                    checkUnreadReactionsInternal(dialogId, badgeTopicId, sparseBooleanArray, true, locallySeen && !unread);
                 }
                 if (updatesOnMainThread == null) {
                     updatesOnMainThread = new ArrayList<>();
@@ -18153,6 +18409,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 for (int a = 0, size2 = messageObjects.size(); a < size2; a++) {
                     messagesRes.messages.add(messageObjects.get(a).messageOwner);
                 }
+                it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveEditsBefore(currentAccount, editingMessages.keyAt(b), messagesRes.messages);
                 getMessagesStorage().putMessages(messagesRes, editingMessages.keyAt(b), -2, 0, false, 0, 0);
             }
             LongSparseArray<ArrayList<MessageObject>> editingMessagesFinal = editingMessages;
@@ -18247,6 +18504,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         } else if (update.status instanceof TLRPC.TL_userStatusLastMonth) {
                             update.status.expires = -102;
                         }
+                        it.belloworld.mercurygram.HnkLastSeen.onUserStatus(currentAccount, update.user_id, update.status);
                         if (currentUser != null) {
                             currentUser.id = update.user_id;
                             currentUser.status = update.status;
@@ -18257,6 +18515,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         dbUsersStatus.add(toDbUser);
                         if (update.user_id == getUserConfig().getClientUserId()) {
                             getNotificationsController().setLastOnlineFromOtherDevice(update.status.expires);
+                            it.belloworld.mercurygram.PlusGhost.onSelfStatus(currentAccount, update.status);
                         }
                     } else if (baseUpdate instanceof TL_update.TL_updateMonoForumNoPaidException) {
                         TL_update.TL_updateMonoForumNoPaidException update = (TL_update.TL_updateMonoForumNoPaidException) baseUpdate;
@@ -18577,6 +18836,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             if (dialog == null && chat instanceof TLRPC.TL_channel && !chat.left) {
                                 Utilities.stageQueue.postRunnable(() -> getChannelDifference(update.channel_id, 1, 0, null));
                             } else if (ChatObject.isNotInChat(chat) && dialog != null && !isNewsOnlyDialog(dialog.id) && (promoDialog == null || promoDialog.id != dialog.id)) {
+                                it.belloworld.mercurygram.PlusDeletedDialogs.onServerRemoved(currentAccount, dialog.id, it.belloworld.mercurygram.PlusDeletedDialogs.SITE_CHANNEL_UPDATE);
                                 deleteDialog(dialog.id, 0);
                             }
                             if (chat instanceof TLRPC.TL_channelForbidden || chat.kicked) {
@@ -18616,6 +18876,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                             TLRPC.Dialog dialog = dialogs_dict.get(-chat.id);
                             if (dialog != null) {
+                                it.belloworld.mercurygram.PlusDeletedDialogs.onServerRemoved(currentAccount, dialog.id, it.belloworld.mercurygram.PlusDeletedDialogs.SITE_CHAT_UPDATE);
                                 deleteDialog(dialog.id, 0);
                             }
                         }
@@ -18924,7 +19185,9 @@ public class MessagesController extends BaseController implements NotificationCe
                             final StarsController starsController = StarsController.getInstance(currentAccount);
                             MessageObject.addPaidReactions(currentAccount, update.reactions, (int) pendingPaid, starsController.getPaidReactionsDialogId(StarsController.MessageId.from(dialogId, update.msg_id), update.reactions), true);
                         }
-                        getNotificationCenter().postNotificationName(NotificationCenter.didUpdateReactions, dialogId, update.msg_id, update.reactions);
+                        long reactionTopicId = getReactionTopicId(dialogId, update.top_msg_id, update.saved_peer_id, chatsDict::get, usersDict.get(dialogId));
+                        boolean fresh = update.updateUnreadState && MessageObject.hasUnreadReactions(update.reactions);
+                        getNotificationCenter().postNotificationName(NotificationCenter.didUpdateReactions, dialogId, update.msg_id, update.reactions, fresh, reactionTopicId);
                     } else if (baseUpdate instanceof TL_update.TL_updateMessageExtendedMedia) {
                         TL_update.TL_updateMessageExtendedMedia extendedMedia = (TL_update.TL_updateMessageExtendedMedia) baseUpdate;
                         getNotificationCenter().postNotificationName(NotificationCenter.didUpdateExtendedMedia, DialogObject.getPeerDialogId(extendedMedia.peer), extendedMedia.msg_id, extendedMedia.extended_media);
@@ -19580,6 +19843,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0, size = deletedMessages.size(); a < size; a++) {
                 long key = deletedMessages.keyAt(a);
                 ArrayList<Integer> arrayList = deletedMessages.valueAt(a);
+                it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveDeleted(currentAccount, key, arrayList);
                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
                     ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, arrayList, false, true, 0, 0);
                     getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, arrayList, dialogIds);
@@ -19624,20 +19888,28 @@ public class MessagesController extends BaseController implements NotificationCe
         return true;
     }
 
+    // A headerless General event is already keyed as topic 1 in the Ghost ledger.
+    private long reactionBadgeTopicId(long dialogId, long topicId, long reactionTopicId) {
+        return topicId == 0 && reactionTopicId == 1
+                && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId) ? 1 : topicId;
+    }
+
     public void checkUnreadReactions(long dialogId, long topicId, SparseBooleanArray unreadReactions) {
-        checkUnreadReactionsInternal(dialogId, topicId, unreadReactions, true);
+        checkUnreadReactionsInternal(dialogId, topicId, unreadReactions, true, false);
     }
 
     public void checkUnreadPollVotes(long dialogId, long topicId, SparseBooleanArray unreadPollVotes) {
-        checkUnreadReactionsInternal(dialogId, topicId, unreadPollVotes, false);
+        checkUnreadReactionsInternal(dialogId, topicId, unreadPollVotes, false, false);
     }
 
-    private void checkUnreadReactionsInternal(long dialogId, long topicId, SparseBooleanArray unreadReactions, boolean isReactions) {
+    private void checkUnreadReactionsInternal(long dialogId, long topicId, SparseBooleanArray unreadReactions, boolean isReactions, boolean locallySeen) {
         final String tableMentionsForDialogs = isReactions ? "reaction_mentions" : "poll_votes_mentions";
         final String tableMentionsForTopics = isReactions ? "reaction_mentions_topics" : "poll_votes_mentions_topics";
         final boolean isVotes = !isReactions;
+        final long owner = isReactions ? it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount) : 0;
 
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            if (isReactions && !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
             boolean needReload = false;
             boolean changed = false;
             ArrayList<Integer> newUnreadMessages = new ArrayList<>();
@@ -19676,7 +19948,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         newUnreadCount += hasUnreadReaction ? 1 : -1;
                         changed = true;
                     }
-                } else {
+                } else if (!locallySeen) {
                     needReload = true;
                 }
                 if (hasUnreadReaction) {
@@ -19708,7 +19980,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
             if (isReactions) {
-                checkUnreadReactionsInternal2(dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
+                checkUnreadReactionsInternal2(owner, dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
             }
             if (isVotes) {
                 checkUnreadPollVotesInternal2(dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
@@ -19716,63 +19988,75 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
-    private void checkUnreadReactionsInternal2(long dialogId, long topicId, boolean needReload, boolean changed, int newUnreadCount, ArrayList<Integer> newUnreadMessages) {
-        if (needReload) {
+    private final ConcurrentHashMap<MessagesStorage.TopicKey, Object> pendingReactionCounts = new ConcurrentHashMap<>();
+
+    private void checkUnreadReactionsInternal2(long owner, long dialogId, long topicId, boolean needReload, boolean changed, int newUnreadCount, ArrayList<Integer> newUnreadMessages) {
+        MessagesStorage.TopicKey scope = MessagesStorage.TopicKey.of(dialogId, topicId);
+        // If a raw baseline is still outstanding, a delta alone cannot initialize it.
+        if (needReload || changed && pendingReactionCounts.containsKey(scope)) {
+            // A delayed full count must not overwrite a newer count, a local read, or another login.
+            Object ticket = new Object();
+            pendingReactionCounts.put(scope, ticket);
+            Consumer<Integer> finish = count -> AndroidUtilities.runOnUIThread(() -> {
+                if (!pendingReactionCounts.remove(scope, ticket) || count == null || count < 0
+                        || !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
+                if (topicId == 0) {
+                    TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+                    if (dialog == null) {
+                        getMessagesStorage().updateDialogUnreadReactions(dialogId, 0, count, false);
+                        return;
+                    }
+                    dialog.unread_reactions_count = count;
+                } else {
+                    getTopicsController().updateReactionsUnread(dialogId, topicId, count, false);
+                }
+                getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, count);
+                getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged,
+                        dialogId, topicId, count, newUnreadMessages);
+            });
             if (topicId == 0) {
                 TLRPC.TL_messages_getPeerDialogs req = new TLRPC.TL_messages_getPeerDialogs();
                 TLRPC.TL_inputDialogPeer inputDialogPeer = new TLRPC.TL_inputDialogPeer();
                 inputDialogPeer.peer = getInputPeer(dialogId);
                 req.peers.add(inputDialogPeer);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_peerDialogs dialogs = (TLRPC.TL_messages_peerDialogs) response;
-                        int count = dialogs.dialogs.size() == 0 ? 0 : dialogs.dialogs.get(0).unread_reactions_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
-                            if (dialog == null) {
-                                getMessagesStorage().updateDialogUnreadReactions(dialogId, 0, count, false);
-                                return;
-                            }
-                            dialog.unread_reactions_count = count;
-                            getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    Integer count = null;
+                    if (error == null && response instanceof TLRPC.TL_messages_peerDialogs dialogs && dialogs.dialogs.size() == 1) {
+                        TLRPC.Dialog d = dialogs.dialogs.get(0);
+                        if (d != null && DialogObject.getPeerDialogId(d.peer) == dialogId) count = d.unread_reactions_count;
                     }
+                    finish.accept(count);
                 });
             } else if (isMonoForum(dialogId)) {
                 TLRPC.TL_messages_getSavedDialogsByID req = new TLRPC.TL_messages_getSavedDialogsByID();
                 req.ids.add(getInputPeer(topicId));
                 req.parent_peer = getInputPeer(dialogId);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_savedDialogs topics = (TLRPC.TL_messages_savedDialogs) response;
-                        int count = topics.dialogs.size() == 0 ? 0 : topics.dialogs.get(0).unread_reactions_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            getMessagesController().getTopicsController().updateReactionsUnread(dialogId, topicId, count, false);
-                            getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    Integer count = null;
+                    if (error == null && response instanceof TLRPC.TL_messages_savedDialogs dialogs && dialogs.dialogs.size() == 1) {
+                        TLRPC.savedDialog d = dialogs.dialogs.get(0);
+                        if (d != null && DialogObject.getPeerDialogId(d.peer) == topicId) count = d.unread_reactions_count;
                     }
+                    finish.accept(count);
                 });
             } else {
                 TL_forum.TL_messages_getForumTopicsByID req = new TL_forum.TL_messages_getForumTopicsByID();
                 req.topics.add((int) topicId);
-                req.peer = getMessagesController().getInputPeer(dialogId);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_forumTopics topics = (TLRPC.TL_messages_forumTopics) response;
-                        int count = topics.topics.size() == 0 ? 0 : topics.topics.get(0).unread_reactions_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            getMessagesController().getTopicsController().updateReactionsUnread(dialogId, topicId, count, false);
-                            getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
+                req.peer = getInputPeer(dialogId);
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    Integer count = null;
+                    if (error == null && response instanceof TLRPC.TL_messages_forumTopics topics && topics.topics.size() == 1) {
+                        TLRPC.TL_forumTopic t = topics.topics.get(0);
+                        if (t != null && !(t instanceof TLRPC.TL_forumTopicDeleted) && t.id == topicId) count = t.unread_reactions_count;
                     }
+                    finish.accept(count);
                 });
             }
         } else if (changed) {
+            pendingReactionCounts.remove(scope);
             int finalNewUnreadCount = newUnreadCount;
             AndroidUtilities.runOnUIThread(() -> {
+                if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
                 if (topicId == 0) {
                     TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
                     if (dialog == null) {
@@ -19790,13 +20074,32 @@ public class MessagesController extends BaseController implements NotificationCe
                 } else {
                     int totalCount = getMessagesController().getTopicsController().updateReactionsUnread(dialogId, topicId, finalNewUnreadCount, true);
                     if (totalCount >= 0) {
-                        getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, totalCount, true);
+                        getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, totalCount);
                         if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) {
                             getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, topicId, totalCount, newUnreadMessages);
                         }
                     }
                 }
             });
+        }
+    }
+
+    /** A reopened chat reads this model, not the earlier ChatActivity's button count. */
+    void onGhostReactionReadCommitted(long dialogId, long topicId, int previousCount) {
+        if (previousCount <= 0) return;
+        pendingReactionCounts.remove(MessagesStorage.TopicKey.of(dialogId, topicId));
+        // Don't replace a newer snapshot received while the local write was queued.
+        // No notification: the visible chat already applies its own decrement.
+        if (topicId == 0) {
+            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+            if (dialog != null && dialog.unread_reactions_count == previousCount) {
+                dialog.unread_reactions_count--;
+            }
+        } else {
+            TLRPC.TL_forumTopic topic = topicsController.findTopic(-dialogId, topicId);
+            if (topic != null && topic.unread_reactions_count == previousCount) {
+                topic.unread_reactions_count--;
+            }
         }
     }
 
@@ -19874,7 +20177,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 } else {
                     int totalCount = getMessagesController().getTopicsController().updatePollVotesUnread(dialogId, topicId, finalNewUnreadCount, true);
                     if (totalCount >= 0) {
-                        getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, totalCount, true);
+                        getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, totalCount);
                         // if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) {
                             getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, totalCount, newUnreadMessages);
                         // }
@@ -19919,6 +20222,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markReactionsAsRead(long dialogId, long topicId) {
+        pendingReactionCounts.keySet().removeIf(k -> k.dialogId == dialogId && (topicId == 0 || k.topicId == topicId));
         if (topicId == 0) {
             TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
             if (dialog != null) {
@@ -19979,6 +20283,8 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
+        // Hanako's local switch also applies to the five-minute cache, independently of Premium.
+        if (getUserConfig().mg.hideSponsoredAds) return null;
         SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
         if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
             return info;
@@ -20063,7 +20369,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 posts_between = null;
             }
             AndroidUtilities.runOnUIThread(() -> {
-                if (result == null) {
+                if (result == null || getUserConfig().mg.hideSponsoredAds) {
                     sponsoredMessages.remove(dialogId);
                 } else {
                     infoFinal.loadTime = SystemClock.elapsedRealtime();
@@ -20507,6 +20813,7 @@ public class MessagesController extends BaseController implements NotificationCe
         dialogs.clear();
         dialogsForward.clear();
         sortingDialogFilter = filter;
+        it.belloworld.mercurygram.MgPins.apply(currentAccount, allDialogs);
         try {
             Collections.sort(allDialogs, dialogDateComparator);
         } catch (Exception e) {
@@ -21154,6 +21461,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static void showCantOpenAlert(BaseFragment fragment, String reason) {
+        showCantOpenAlert(fragment, reason, 0);
+    }
+
+    public static void showCantOpenAlert(BaseFragment fragment, String reason, long offlineDialogId) {
         if (fragment == null || fragment.getParentActivity() == null) {
             return;
         }
@@ -21165,6 +21476,19 @@ public class MessagesController extends BaseController implements NotificationCe
         builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, fragment.getThemedColor(Theme.key_dialogTopBackground), colorsReplacement);
         builder.setTopAnimationIsNew(true);
         builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
+        if (offlineDialogId != 0) {
+            builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (d, w) -> {
+                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(fragment.getCurrentAccount(), offlineDialogId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
+                Bundle args = new Bundle();
+                if (DialogObject.isUserDialog(offlineDialogId)) {
+                    args.putLong("user_id", offlineDialogId);
+                } else {
+                    args.putLong("chat_id", -offlineDialogId);
+                }
+                args.putBoolean("hanako_offline_archive", true);
+                fragment.presentFragment(new ChatActivity(args));
+            });
+        }
         builder.setMessage(reason);
         fragment.showDialog(builder.create());
     }
@@ -21206,7 +21530,7 @@ public class MessagesController extends BaseController implements NotificationCe
             reason = getRestrictionReason(user.restriction_reason);
         }
         if (reason != null) {
-            showCantOpenAlert(fragment, reason);
+            showCantOpenAlert(fragment, reason, dialogId);
             return false;
         }
         if (messageId != 0 && originalMessage != null && chat != null && chat.access_hash == 0) {
@@ -21314,7 +21638,7 @@ public class MessagesController extends BaseController implements NotificationCe
             doNotCloseLast = true;
         }
         if (reason != null) {
-            showCantOpenAlert(fragment, reason);
+            showCantOpenAlert(fragment, reason, chat != null ? -chat.id : user.id);
         } else {
             Bundle args = new Bundle();
             if (chat != null) {

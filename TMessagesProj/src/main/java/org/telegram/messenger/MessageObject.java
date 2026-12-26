@@ -130,6 +130,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import it.belloworld.mercurygram.PlusReadLedger;
 import me.vkryl.core.BitwiseUtils;
 
 public class MessageObject {
@@ -189,6 +190,8 @@ public class MessageObject {
     public boolean localSupergroup;
     public Boolean cachedIsSupergroup;
     public boolean localEdit;
+    public boolean mgDeletedGhost;
+    public long mgDeletedWhenMs;
     public StoriesController.StoriesList parentStoriesList;
     public TLRPC.Message messageOwner;
     public TL_stories.StoryItem storyItem;
@@ -727,7 +730,7 @@ public class MessageObject {
     }
 
     public TLRPC.MessagePeerReaction getRandomUnreadReaction() {
-        if (messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
+        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
             return null;
         }
         return messageOwner.reactions.recent_reactions.get(0);
@@ -740,9 +743,12 @@ public class MessageObject {
     }
 
     public void markReactionsAsRead() {
-        if (messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
+        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
             return;
         }
+        long dialogId = getDialogId();
+        long topicId = MessagesController.getInstance(currentAccount).getReactionTopicId(dialogId, messageOwner);
+        it.belloworld.mercurygram.PlusReadLedger.recordReactions(currentAccount, dialogId, topicId, messageOwner.id, messageOwner.reactions);
         boolean changed = false;
         for (int i = 0; i < messageOwner.reactions.recent_reactions.size(); i++) {
             if (messageOwner.reactions.recent_reactions.get(i).unread) {
@@ -751,7 +757,9 @@ public class MessageObject {
             }
         }
         if (changed) {
-            MessagesStorage.getInstance(currentAccount).markMessageReactionsAsRead(messageOwner.dialog_id, getTopicId(currentAccount, messageOwner), messageOwner.id);
+            long storageTopicId = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)
+                    ? topicId : getTopicId(currentAccount, messageOwner);
+            MessagesStorage.getInstance(currentAccount).markMessageReactionsAsRead(messageOwner.dialog_id, storageTopicId, messageOwner.id);
         }
     }
 
@@ -11981,6 +11989,23 @@ public class MessageObject {
 
     public static boolean isMediaEmptyWebpage(TLRPC.Message message) {
         return message == null || getMedia(message) == null || getMedia(message) instanceof TLRPC.TL_messageMediaEmpty;
+    }
+
+    public int getCommentsReadMaxId() {
+        return getCommentsReadMaxId(null);
+    }
+
+    private int getCommentsReadMaxId(PlusReadLedger.CommentMarker marker) {
+        TLRPC.MessageReplies replies = messageOwner.replies;
+        if (replies == null) return 0;
+        if (!replies.comments || replies.read_max_id >= replies.max_id) return replies.read_max_id;
+        return PlusReadLedger.commentReadMax(currentAccount, getDialogId(), replies.channel_id, getId(), replies.read_max_id, marker);
+    }
+
+    public boolean hasUnreadComments(PlusReadLedger.CommentMarker marker) {
+        if (!hasReplies()) return false;
+        int readMax = getCommentsReadMaxId(marker);
+        return readMax != 0 && readMax < messageOwner.replies.max_id;
     }
 
     public boolean hasReplies() {

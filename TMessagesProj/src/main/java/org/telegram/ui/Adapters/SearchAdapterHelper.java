@@ -79,6 +79,9 @@ public class SearchAdapterHelper {
     private ArrayList<DialogsSearchAdapter.RecentSearchObject> localRecentResults;
 
     private int currentAccount = UserConfig.selectedAccount;
+    public void setAccount(int account) {
+        currentAccount = account;
+    }
 
     private String lastFoundChannel;
 
