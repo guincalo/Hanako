@@ -9606,6 +9606,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (movingWas) {
             getMessagesController().reorderPinnedDialogs(folderId, null, 0);
+            if (folderId == 0 && !getMessagesController().getDialogs(folderId).isEmpty()) {
+                it.belloworld.mercurygram.MgPins.saveOrder(currentAccount);
+            }
             movingWas = false;
         }
         updateCounters(true);
