@@ -233,6 +233,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private ArrayList<DialogsSearchAdapter.RecentSearchObject> recentSearchObjects = new ArrayList<>();
     private LongSparseArray<DialogsSearchAdapter.RecentSearchObject> recentSearchObjectsById = new LongSparseArray<>();
     private int shareAccountGeneration;
+    private int topicSelectionGeneration;
     TL_stories.StoryItem storyItem;
 
     public void setStoryToShare(TL_stories.StoryItem storyItem) {
@@ -2185,12 +2186,22 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             TLRPC.Chat fChat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
             if (DialogObject.isChatDialog(dialog.id) && (ChatObject.isForum(fChat) || ChatObject.isMonoForum(fChat) && ChatObject.canManageMonoForum(currentAccount, fChat))) {
                 selectedTopicDialog = dialog;
+                final int topicsAccount = currentAccount;
+                final int topicsAccountGeneration = shareAccountGeneration;
+                final int topicsGeneration = ++topicSelectionGeneration;
                 topicsLayoutManager.scrollToPositionWithOffset(0, scrollOffsetY - topicsGridView.getPaddingTop());
                 AtomicReference<Runnable> timeoutRef = new AtomicReference<>();
                 NotificationCenter.NotificationCenterDelegate delegate = new NotificationCenter.NotificationCenterDelegate() {
                     @SuppressLint("NotifyDataSetChanged")
                     @Override
                     public void didReceivedNotification(int id, int account, Object... args) {
+                        if (currentAccount != topicsAccount || shareAccountGeneration != topicsAccountGeneration
+                                || topicSelectionGeneration != topicsGeneration || selectedTopicDialog != dialog) {
+                            NotificationCenter.getInstance(topicsAccount).removeObserver(this, NotificationCenter.topicsDidLoaded);
+                            Runnable timeout = timeoutRef.getAndSet(null);
+                            if (timeout != null) AndroidUtilities.cancelRunOnUIThread(timeout);
+                            return;
+                        }
                         long chatId = (long) args[0];
                         if (chatId == -dialog.id) {
                             boolean animate = shareTopicsAdapter.topics == null && MessagesController.getInstance(currentAccount).getTopicsController().getTopics(-dialog.id) != null || timeoutRef.get() == null;
@@ -2251,9 +2262,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 };
                 timeoutRef.set(() -> {
                     timeoutRef.set(null);
-                    delegate.didReceivedNotification(NotificationCenter.topicsDidLoaded, currentAccount, -dialog.id);
+                    delegate.didReceivedNotification(NotificationCenter.topicsDidLoaded, topicsAccount, -dialog.id);
                 });
-                NotificationCenter.getInstance(currentAccount).addObserver(delegate, NotificationCenter.topicsDidLoaded);
+                NotificationCenter.getInstance(topicsAccount).addObserver(delegate, NotificationCenter.topicsDidLoaded);
                 if (MessagesController.getInstance(currentAccount).getTopicsController().getTopics(-dialog.id) != null) {
                     delegate.didReceivedNotification(NotificationCenter.topicsDidLoaded, currentAccount, -dialog.id);
                 } else {
@@ -2294,6 +2305,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     @SuppressLint("NotifyDataSetChanged")
     private void collapseTopics() {
+        topicSelectionGeneration++;
         if (selectedTopicDialog == null) {
             return;
         }
@@ -2804,6 +2816,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     @Override
     public void dismissInternal() {
+        topicSelectionGeneration++;
         super.dismissInternal();
         if (commentTextView != null) {
             commentTextView.onDestroy();
@@ -3078,6 +3091,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     @Override
     public void dismiss() {
+        topicSelectionGeneration++;
         if (commentTextView != null) {
             AndroidUtilities.hideKeyboard(commentTextView.getEditText());
         }
@@ -4137,7 +4151,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         accountSwitchView.setText(label);
     }
 
+    private boolean hasActiveTopicSelection() {
+        return selectedTopicDialog != null || topicsAnimation != null
+                || topicsGridView != null && topicsGridView.getVisibility() != View.GONE;
+    }
+
     private void showAccountSwitchDialog() {
+        if (hasActiveTopicSelection()) return;
         final ArrayList<Integer> accounts = new ArrayList<>();
         final ArrayList<CharSequence> labels = new ArrayList<>();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -4161,7 +4181,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         b.setTitle(LocaleController.getString(R.string.HnkCrossAccountForward));
         b.setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
             int nextAccount = accounts.get(which);
-            if (nextAccount == currentAccount) {
+            if (nextAccount == currentAccount || hasActiveTopicSelection()) {
                 return;
             }
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.dialogsNeedReload);
