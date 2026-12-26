@@ -13,6 +13,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
@@ -22,6 +23,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.RadioColorCell;
 import org.telegram.ui.Components.LayoutHelper;
@@ -130,6 +132,30 @@ public class HanakoSettingsActivity extends UniversalFragment {
         if (from != null) presentForAccount(from, new HanakoSettingsActivity(page));
     }
 
+    public interface UiSearchSink {
+        void add(int guid, String title, String path, Runnable open, java.util.function.Predicate<String> match);
+    }
+
+    /** Feed native Classic settings search from ordinary appearance and confirmation menu metadata. */
+    public static void appendUiSearchResults(BaseFragment from, UiSearchSink sink) {
+        HanakoSettingsActivity source = new HanakoSettingsActivity(PAGE_APPEARANCE);
+        source.setCurrentAccount(from.getCurrentAccount());
+        ArrayList<Row> rows = new ArrayList<>();
+        source.fillAppearance(source.new Rows(PAGE_APPEARANCE, null, rows));
+        source.fillSendPrompts(source.new Rows(PAGE_PRIVACY, null, rows));
+        for (Row row : rows) {
+            int guid = row.id == ID_HIDE_PREMIUM_PROMO ? 2007 : row.id == ID_HIDE_SPONSORED_ADS ? 2008 : 3000 + row.id;
+            sink.add(guid, row.title, row.path, () -> openRow(from, row),
+                    query -> row.matches(HanakoSettingsSearch.tokens(query)));
+        }
+    }
+
+    private static void openRow(BaseFragment from, Row row) {
+        HanakoSettingsActivity target = new HanakoSettingsActivity(row.page);
+        target.pendingRow = row;
+        presentForAccount(from, target);
+    }
+
     // BaseFragment defaults to the globally selected account, not the presenting screen's.
     static void presentForAccount(BaseFragment from, BaseFragment target) {
         target.setCurrentAccount(from.getCurrentAccount());
@@ -231,9 +257,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             actionBar.closeSearchField();
             highlight(result);
         } else {
-            HanakoSettingsActivity target = new HanakoSettingsActivity(result.page);
-            target.pendingRow = result;
-            presentForAccount(this, target);
+            openRow(this, result);
         }
     }
 
@@ -516,6 +540,10 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.check(ID_SHOW_REG, R.string.PlusF14ShowRegDate, () -> PlusProfileInfo.isShowRegDate());
         rows.sharedFooter(R.string.PlusF14About);
 
+        fillSendPrompts(rows);
+    }
+
+    private void fillSendPrompts(Rows rows) {
         rows.header(R.string.PlusPromptHeader);
         for (int k = 0; k < PlusSendPrompts.KIND_COUNT; k++) {
             final int kind = k;
@@ -655,11 +683,15 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 break;
             case ID_APPLY_RIN:
             case ID_APPLY_HANAKO:
-                boolean night = item.id == ID_APPLY_RIN;
-                Theme.ThemeInfo theme = Theme.getTheme(night ? "Rin" : "Hanako");
+                Theme.ThemeInfo theme = Theme.getTheme(item.id == ID_APPLY_RIN ? "Rin" : "Hanako");
                 if (theme != null) {
-                    NotificationCenter.getGlobalInstance().postNotificationName(
-                            NotificationCenter.needSetDayNightTheme, theme, night, null, -1);
+                    ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Context.MODE_PRIVATE)
+                            .edit().putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).commit();
+                    if (theme == Theme.getCurrentTheme()) return;
+                    // A manual dark palette is not the automatic night-theme slot.
+                    Theme.switchThemeWithReveal(theme, false, -1, view);
+                    EmojiThemes.saveCustomTheme(theme, theme.currentAccentId);
+                    Theme.turnOffAutoNight(this);
                 }
                 break;
             case ID_HIDE_PREMIUM_PROMO:
@@ -675,11 +707,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 refresh();
                 break;
             case ID_PITCH_BLACK:
-                Theme.setPitchBlack(!Theme.isPitchBlackEnabled());
-                refresh();
-                break;
             case ID_PITCH_BLACK_WP:
-                Theme.setPitchBlackWallpaper(!Theme.isPitchBlackWallpaperEnabled());
+                Theme.togglePitchBlack(item.id == ID_PITCH_BLACK_WP);
                 refresh();
                 break;
             case ID_MESSAGE_SHOT:

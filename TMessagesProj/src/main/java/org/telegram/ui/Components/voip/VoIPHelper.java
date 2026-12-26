@@ -75,6 +75,10 @@ public class VoIPHelper {
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+		startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, false);
+	}
+
+	private static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
@@ -104,10 +108,6 @@ public class VoIPHelper {
 		}
 
 		if (Build.VERSION.SDK_INT >= 23) {
-			if (it.belloworld.mercurygram.PlusSendPrompts.interceptCall(activity, user, videoCall, () -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance))) {
-				return;
-			}
-			int code;
 			ArrayList<String> permissions = new ArrayList<>();
 			if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
 				permissions.add(Manifest.permission.RECORD_AUDIO);
@@ -115,17 +115,16 @@ public class VoIPHelper {
 			if (videoCall && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
 				permissions.add(Manifest.permission.CAMERA);
 			}
-			if (permissions.isEmpty()) {
-				initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
-			} else {
+			if (!permissions.isEmpty()) {
 				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
-			}
-		} else {
-			if (it.belloworld.mercurygram.PlusSendPrompts.interceptCall(activity, user, videoCall, () -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance))) {
 				return;
 			}
-			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
 		}
+		initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance, confirmed ? null : () -> {
+			if (accountInstance != null && accountInstance.getCurrentAccount() == UserConfig.selectedAccount && AndroidUtilities.isActivityRunning(activity)) {
+				startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, true);
+			}
+		});
 	}
 
 	public static void startCall(TLRPC.Chat chat, TLRPC.InputPeer peer, String hash, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
@@ -156,10 +155,10 @@ public class VoIPHelper {
 			return;
 		}
 
-		initiateCall(null, chat, hash, false, false, createCall, checkJoiner, activity, fragment, accountInstance);
+		initiateCall(null, chat, hash, false, false, createCall, checkJoiner, activity, fragment, accountInstance, null);
 	}
 
-	private static void initiateCall(TLRPC.User user, TLRPC.Chat chat, String hash, boolean videoCall, boolean canVideoCall, boolean createCall, Boolean checkJoiner, final Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
+	private static void initiateCall(TLRPC.User user, TLRPC.Chat chat, String hash, boolean videoCall, boolean canVideoCall, boolean createCall, Boolean checkJoiner, final Activity activity, BaseFragment fragment, AccountInstance accountInstance, Runnable confirmRetry) {
 		if (activity == null || user == null && chat == null) {
 			return;
 		}
@@ -245,6 +244,11 @@ public class VoIPHelper {
 				}
 			}
 		} else if (VoIPService.callIShouldHavePutIntoIntent == null) {
+			// Only a new private call needs this prompt; resuming or replacing a call uses native UI.
+			if (confirmRetry != null) {
+				if (SystemClock.elapsedRealtime() - lastCallTime < 2000) return;
+				if (it.belloworld.mercurygram.PlusSendPrompts.interceptCall(activity, user, videoCall, confirmRetry)) return;
+			}
 			doInitiateCall(user, chat, hash, null, false, videoCall, canVideoCall, createCall, activity, fragment, accountInstance, checkJoiner != null ? checkJoiner : true, true);
 		}
 	}

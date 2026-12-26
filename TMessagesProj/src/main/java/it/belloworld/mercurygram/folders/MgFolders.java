@@ -28,14 +28,6 @@ public final class MgFolders {
         return filter != null && filter.id < 0;
     }
 
-    public static int maxPinned(MessagesController mc, boolean premium, DialogFilter filter, int pinnedCount) {
-        if (isMercurygram(filter)) {
-            return premium ? mc.maxFolderPinnedDialogsCountPremium : mc.maxFolderPinnedDialogsCountDefault;
-        }
-        final int chatsLimit = premium ? mc.config.dialogFiltersChatsLimitPremium.get() : mc.config.dialogFiltersChatsLimitDefault.get();
-        return chatsLimit - filter.alwaysShow.size() + pinnedCount;
-    }
-
     public static boolean keepOnTrim(DialogFilter filter, List<DialogFilter> all) {
         return isMercurygram(filter) || filter.isDefault() && hasMercurygram(all);
     }

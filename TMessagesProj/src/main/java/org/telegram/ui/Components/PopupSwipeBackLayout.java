@@ -332,13 +332,6 @@ public class PopupSwipeBackLayout extends FrameLayout {
         });
         val.addListener(new AnimatorListenerAdapter() {
             @Override
-            public void onAnimationStart(Animator animation) {
-                if (transitionAnimator == animation) {
-                    toProgress = f;
-                }
-            }
-
-            @Override
             public void onAnimationEnd(Animator animation) {
                 notificationsLocker.unlock();
                 if (transitionAnimator != animation) return;
@@ -355,6 +348,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
             }
         });
         transitionAnimator = val;
+        toProgress = f;
         val.start();
     }
 

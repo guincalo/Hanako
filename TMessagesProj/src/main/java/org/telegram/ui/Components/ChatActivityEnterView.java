@@ -2892,17 +2892,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                     });
                                     return true;
                                 }
-                                if (it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND)) {
-                                    delegate.toggleVideoRecordingPause();
-                                    final long eff = effectId;
-                                    final boolean vo = voiceOnce;
-                                    sendButton.setEffect(effectId = 0);
-                                    it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,
-                                            () -> delegate.needStartRecordVideo(1, true, 0, 0, vo ? 0x7FFFFFFF : 0, eff, 0));
-                                } else {
-                                    delegate.needStartRecordVideo(1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
-                                    sendButton.setEffect(effectId = 0);
-                                }
+                                sendRoundRecordingWithConfirmation();
                             } else {
                                 if (recordingAudioVideo && isInScheduleMode()) {
                                     AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> MediaController.getInstance().stopRecording(1, notify, scheduleDate, false, 0), () -> MediaController.getInstance().stopRecording(0, false, 0, false, 0), resourcesProvider);
@@ -2929,11 +2919,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                     return true;
                                 }
                                 if (!isInScheduleMode() && it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_VOICE)) {
-                                    final boolean vo = voiceOnce;
-                                    MediaController.getInstance().toggleRecordingPause(vo);
-                                    delegate.needStartRecordAudio(0);
-                                    it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_VOICE, resourcesProvider,
-                                            () -> MediaController.getInstance().stopRecording(1, true, 0, vo, 0));
+                                    confirmVoiceRecordingSend();
                                 } else {
                                     MediaController.getInstance().stopRecording(isInScheduleMode() ? 3 : 1, true, 0, voiceOnce, 0);
                                     delegate.needStartRecordAudio(0);
@@ -3032,17 +3018,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                     return true;
                                 }
                                 CameraController.getInstance().cancelOnInitRunnable(onFinishInitCameraRunnable);
-                                if (it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND)) {
-                                    delegate.toggleVideoRecordingPause();
-                                    final long eff = effectId;
-                                    final boolean vo = voiceOnce;
-                                    sendButton.setEffect(effectId = 0);
-                                    it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,
-                                            () -> delegate.needStartRecordVideo(1, true, 0, 0, vo ? 0x7FFFFFFF : 0, eff, 0));
-                                } else {
-                                    delegate.needStartRecordVideo(1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
-                                    sendButton.setEffect(effectId = 0);
-                                }
+                                sendRoundRecordingWithConfirmation();
                             } else if (!sendVoiceEnabled) {
                                 delegate.needShowMediaBanHint();
                             } else {
@@ -3064,11 +3040,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                                     AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> MediaController.getInstance().stopRecording(1, notify, scheduleDate, false, 0), () -> MediaController.getInstance().stopRecording(0, false, 0, false, 0), resourcesProvider);
                                 }
                                 if (!isInScheduleMode() && it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_VOICE)) {
-                                    final boolean vo = voiceOnce;
-                                    MediaController.getInstance().toggleRecordingPause(vo);
-                                    delegate.needStartRecordAudio(0);
-                                    it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_VOICE, resourcesProvider,
-                                            () -> MediaController.getInstance().stopRecording(1, true, 0, vo, 0));
+                                    confirmVoiceRecordingSend();
                                 } else {
                                     delegate.needStartRecordAudio(0);
                                     MediaController.getInstance().stopRecording(isInScheduleMode() ? 3 : 1, true, 0, voiceOnce, 0);
@@ -3482,6 +3454,37 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         captionLimitView.setTypeface(AndroidUtilities.bold());
         captionLimitView.setCenterAlign(true);
         addView(captionLimitView, 3, LayoutHelper.createFrame(48, 20, Gravity.BOTTOM | Gravity.RIGHT, 3, 0, 0, 48));
+    }
+
+    private void updateCaptionCounter(CharSequence editable) {
+        codePointCount = Character.codePointCount(editable, 0, editable.length());
+        final int remaining = currentLimit - codePointCount;
+        final boolean showRemaining = currentLimit > 0 && remaining <= 100;
+        final boolean overLimit = showRemaining && remaining < 0;
+        if (showRemaining || accountInstance.getUserConfig().mg.showCharCounter && codePointCount > 0) {
+            createCaptionLimitView();
+            captionLimitView.setNumber(showRemaining ? Math.max(-9999, remaining) : codePointCount, captionLimitView.getVisibility() == View.VISIBLE);
+            if (captionLimitView.getVisibility() != View.VISIBLE) {
+                captionLimitView.setVisibility(View.VISIBLE);
+                captionLimitView.setAlpha(0);
+                captionLimitView.setScaleX(0.5f);
+                captionLimitView.setScaleY(0.5f);
+            }
+            captionLimitView.animate().setListener(null).cancel();
+            captionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
+            captionLimitView.setTextColor(getThemedColor(overLimit ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteGrayText));
+        } else if (captionLimitView != null) {
+            captionLimitView.animate().alpha(0).scaleX(0.5f).scaleY(0.5f).setDuration(100).setListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    captionLimitView.setVisibility(View.GONE);
+                }
+            });
+        }
+        if (doneButtonEnabled == overLimit && doneButton != null) {
+            doneButtonEnabled = !overLimit;
+            doneButton.invalidate();
+        }
     }
 
     private void createScheduledButton() {
@@ -4217,6 +4220,28 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         createBotCommandsMenuButton();
         botWebViewButton.setBotMenuButton(botCommandsMenuButton);
         messageEditTextContainer.addView(botWebViewButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.BOTTOM));
+    }
+
+    private void sendRoundRecordingWithConfirmation() {
+        if (it.belloworld.mercurygram.PlusSendPrompts.isEnabled(it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND)) {
+            delegate.toggleVideoRecordingPause();
+            final long eff = effectId;
+            final boolean vo = voiceOnce;
+            sendButton.setEffect(effectId = 0);
+            it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,
+                    () -> delegate.needStartRecordVideo(1, true, 0, 0, vo ? 0x7FFFFFFF : 0, eff, 0));
+        } else {
+            delegate.needStartRecordVideo(1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
+            sendButton.setEffect(effectId = 0);
+        }
+    }
+
+    private void confirmVoiceRecordingSend() {
+        final boolean vo = voiceOnce;
+        MediaController.getInstance().toggleRecordingPause(vo);
+        delegate.needStartRecordAudio(0);
+        it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_VOICE, resourcesProvider,
+                () -> MediaController.getInstance().stopRecording(1, true, 0, vo, 0));
     }
 
     private void createRecordCircle() {
@@ -5634,56 +5659,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                     }
                 }
 
-                int beforeLimit;
-                codePointCount = Character.codePointCount(editable, 0, editable.length());
-                boolean doneButtonEnabledLocal = true;
-                if (currentLimit > 0 && (beforeLimit = currentLimit - codePointCount) <= 100) {
-                    if (beforeLimit < -9999) {
-                        beforeLimit = -9999;
-                    }
-                    createCaptionLimitView();
-                    captionLimitView.setNumber(beforeLimit, captionLimitView.getVisibility() == View.VISIBLE);
-                    if (captionLimitView.getVisibility() != View.VISIBLE) {
-                        captionLimitView.setVisibility(View.VISIBLE);
-                        captionLimitView.setAlpha(0);
-                        captionLimitView.setScaleX(0.5f);
-                        captionLimitView.setScaleY(0.5f);
-                    }
-                    captionLimitView.animate().setListener(null).cancel();
-                    captionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
-                    if (beforeLimit < 0) {
-                        doneButtonEnabledLocal = false;
-                        captionLimitView.setTextColor(getThemedColor(Theme.key_text_RedRegular));
-                    } else {
-                        captionLimitView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
-                    }
-                } else if (accountInstance.getUserConfig().mg.showCharCounter && codePointCount > 0) {
-                    createCaptionLimitView();
-                    captionLimitView.setNumber(codePointCount, captionLimitView.getVisibility() == View.VISIBLE);
-                    if (captionLimitView.getVisibility() != View.VISIBLE) {
-                        captionLimitView.setVisibility(View.VISIBLE);
-                        captionLimitView.setAlpha(0);
-                        captionLimitView.setScaleX(0.5f);
-                        captionLimitView.setScaleY(0.5f);
-                    }
-                    captionLimitView.animate().setListener(null).cancel();
-                    captionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
-                    captionLimitView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
-                } else if (captionLimitView != null) {
-                    captionLimitView.animate().alpha(0).scaleX(0.5f).scaleY(0.5f).setDuration(100).setListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            captionLimitView.setVisibility(View.GONE);
-                        }
-                    });
-                }
-
-                if (doneButtonEnabled != doneButtonEnabledLocal && (doneButton != null)) {
-                    doneButtonEnabled = doneButtonEnabledLocal;
-                    if (doneButton != null) {
-                        doneButton.invalidate();
-                    }
-                }
+                updateCaptionCounter(editable);
                 if (botCommandsMenuContainer != null) {
                     botCommandsMenuContainer.dismiss();
                 }
@@ -6408,6 +6384,10 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
             hideKeyboardRunnable = null;
         }
 
+        if (messageEditText != null) {
+            updateCaptionCounter(messageEditText.getText());
+        }
+
         if (hasBotWebView() && botCommandsMenuIsShowing()) {
             return;
         }
@@ -6486,6 +6466,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         updateFieldHint(false);
         if (messageEditText != null) {
             updateSendAsButton(parentFragment != null && parentFragment.getFragmentBeginToShow());
+            updateCaptionCounter(messageEditText.getText());
         }
     }
 
@@ -10285,7 +10266,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         }
 
         if (captionLimitView != null && messageEditText != null) {
-            if (codePointCount - currentLimit < 0) {
+            if (currentLimit > 0 && codePointCount > currentLimit) {
                 captionLimitView.setTextColor(getThemedColor(Theme.key_text_RedRegular));
             } else {
                 captionLimitView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
@@ -11541,6 +11522,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                         }
                         return;
                     }
+                    final boolean nativePaidPrompt = AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id);
                     AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
                         Runnable runnable = () -> {
                             if (stickersExpanded) {
@@ -11591,7 +11573,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                         };
                         if (!showConfirmAlert(runnable)) {
                             final int kind = gif instanceof TLRPC.Document ? it.belloworld.mercurygram.PlusSendPrompts.stickerKind((TLRPC.Document) gif) : it.belloworld.mercurygram.PlusSendPrompts.KIND_GIF;
-                            it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, kind, 0, stars, resourcesProvider, runnable);
+                            it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, kind, scheduleDate, nativePaidPrompt && stars > 0, resourcesProvider, runnable);
                         }
                     });
                 }
@@ -11653,6 +11635,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                         }
                         return;
                     }
+                    final boolean nativePaidPrompt = AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id);
                     AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
                         Runnable runnable = () -> {
                             if (stickersExpanded) {
@@ -11754,7 +11737,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                         };
                         if (!showConfirmAlert(runnable)) {
                             final int kind = gif instanceof TLRPC.Document ? it.belloworld.mercurygram.PlusSendPrompts.stickerKind((TLRPC.Document) gif) : it.belloworld.mercurygram.PlusSendPrompts.KIND_GIF;
-                            it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, kind, scheduleDate, stars, resourcesProvider, runnable);
+                            it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, kind, scheduleDate, nativePaidPrompt && stars > 0, resourcesProvider, runnable);
                         }
                     });
                 }
@@ -11992,6 +11975,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
         if (isInScheduleMode() && scheduleDate == 0) {
             AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, rp) -> onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, n, s, rp), resourcesProvider);
         } else {
+            final boolean nativePaidPrompt = AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id);
             AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
                 final Runnable runnable = () -> {
                     if (slowModeTimer > 0 && !isInScheduleMode()) {
@@ -12025,7 +12009,7 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
                     MediaDataController.getInstance(currentAccount).addRecentSticker(MediaDataController.TYPE_IMAGE, parent, sticker, (int) (System.currentTimeMillis() / 1000), false);
                 };
                 if (!showConfirmAlert(runnable)) {
-                    it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.stickerKind(sticker), scheduleDate, stars, resourcesProvider, runnable);
+                    it.belloworld.mercurygram.PlusSendPrompts.runSend(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.stickerKind(sticker), scheduleDate, nativePaidPrompt && stars > 0, resourcesProvider, runnable);
                 }
             });
         }

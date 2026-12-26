@@ -242,6 +242,10 @@ public class ChatGreetingsView extends LinearLayout implements Theme.Colorable {
         }
     }
 
+    public boolean isGreetingStickerShown() {
+        return !premiumLock && !greetingStickerHidden && stickerContainer.isShown();
+    }
+
     public void setGreetingStickerHidden(boolean hidden) {
         if (greetingStickerHidden == hidden) {
             return;

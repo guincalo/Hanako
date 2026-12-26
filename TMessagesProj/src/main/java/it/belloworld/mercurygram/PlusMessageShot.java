@@ -13,6 +13,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Toast;
@@ -23,6 +27,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FlagSecureReason;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
@@ -43,6 +48,7 @@ import org.telegram.ui.Stories.recorder.StoryEntry;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 
@@ -58,9 +64,6 @@ import java.util.Collections;
  * them does not queue a messages.getMessagesViews (view counter) request. Nothing else is sent.
  */
 public final class PlusMessageShot {
-
-    /** ChatActivity action-mode item id (plus f13 range 1300..1399). */
-    public static final int MENU_ID = 1300;
 
     private static final String PREFS = "plus_f13";
     private static final String KEY_ENABLED = "enabled";
@@ -84,37 +87,45 @@ public final class PlusMessageShot {
         prefs().edit().putBoolean(KEY_ENABLED, enabled).apply();
     }
 
-    /** Whether the chat wallpaper is drawn behind the bubbles (otherwise the plain theme background). */
-    public static boolean isBackgroundEnabled() {
-        return prefs().getBoolean(KEY_BACKGROUND, true);
+    public static boolean isCaptureAllowed(Activity activity) {
+        return activity != null && isWindowCaptureAllowed(activity.getWindow());
     }
 
-    public static void setBackgroundEnabled(boolean enabled) {
-        prefs().edit().putBoolean(KEY_BACKGROUND, enabled).apply();
+    private static boolean isWindowCaptureAllowed(Window window) {
+        WindowManager.LayoutParams attributes = window == null ? null : window.getAttributes();
+        return attributes != null && (attributes.flags & WindowManager.LayoutParams.FLAG_SECURE) == 0
+                && !FlagSecureReason.isSecuredNow(window);
+    }
+
+    /** Match the ordinary chat's forwarding restrictions and existing renderable cell type. */
+    public static boolean isEligibleMessage(MessageObject message) {
+        return message != null && message.messageOwner != null && !message.isDateObject
+                && message.contentType == 0 && !message.deleted && !message.deletedByThanos
+                && !message.isSecretMedia() && !message.isEphemeral()
+                && message.type != MessageObject.TYPE_PAID_MEDIA && message.canForwardMessage();
     }
 
     /**
      * Opens the preview sheet for the given (selected) messages. Call on the UI thread.
-     * Service messages and date separators are skipped; album parts render as separate bubbles.
+     * An ineligible selection is rejected; eligible album parts render as separate bubbles.
      */
-    public static void show(ChatActivity fragment, ArrayList<MessageObject> selected) {
+    public static boolean show(ChatActivity fragment, ArrayList<MessageObject> selected) {
         HanakoTelemetry.count(HanakoTelemetry.MESSAGE_SHOT); // hanako: usage statistics (off by default)
         final Activity activity = fragment != null ? fragment.getParentActivity() : null;
-        if (activity == null || selected == null) {
-            return;
+        if (!isCaptureAllowed(activity) || selected == null || fragment.isSecretChat()
+                || fragment.getMessagesController().isPeerNoForwards(fragment.getDialogId())) {
+            return false;
         }
         final ArrayList<MessageObject> messages = new ArrayList<>();
         for (MessageObject m : selected) {
-            if (m != null && m.messageOwner != null && !m.isDateObject && m.contentType == 0) {
-                messages.add(m);
-            }
+            if (!isEligibleMessage(m) || fragment.getMessagesController().isPeerNoForwards(m.getDialogId())) return false;
+            messages.add(m);
         }
         if (messages.isEmpty()) {
-            return;
+            return false;
         }
         Collections.sort(messages, (a, b) -> {
             int c = Integer.compare(a.messageOwner.date, b.messageOwner.date);
-            // secret chats use negative, decreasing ids; abs() keeps send order for both kinds
             return c != 0 ? c : Integer.compare(Math.abs(a.getId()), Math.abs(b.getId()));
         });
 
@@ -136,7 +147,7 @@ public final class PlusMessageShot {
 
         final Drawable wallpaper = currentWallpaper(fragment);
         final ShotLayout shot = new ShotLayout(activity, wallpaper, resourcesProvider);
-        shot.drawWallpaper = isBackgroundEnabled();
+        shot.drawWallpaper = prefs().getBoolean(KEY_BACKGROUND, true);
         final int listWidth = fragment.getChatListView() != null ? fragment.getChatListView().getMeasuredWidth() : 0;
 
         for (int i = 0; i < messages.size(); i++) {
@@ -158,7 +169,9 @@ public final class PlusMessageShot {
             }
             cell.isPinned = false;
             cell.setFullyDraw(true);
-            cell.setMessageObject(copyOf(account, original), null, pinnedBottom, pinnedTop, false);
+            MessageObject copy = copyOf(account, original);
+            if (copy == null) return false;
+            cell.setMessageObject(copy, null, pinnedBottom, pinnedTop, false);
             shot.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
 
@@ -171,14 +184,24 @@ public final class PlusMessageShot {
         ScrollView scroll = new ScrollView(activity) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int max = (int) (AndroidUtilities.displaySize.y * 0.6f);
-                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST));
+                int mode = View.MeasureSpec.getMode(heightMeasureSpec);
+                if (mode != View.MeasureSpec.EXACTLY) {
+                    int max = (int) (AndroidUtilities.displaySize.y * 0.6f);
+                    if (mode == View.MeasureSpec.AT_MOST) max = Math.min(max, View.MeasureSpec.getSize(heightMeasureSpec));
+                    heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
         };
         scroll.setFillViewport(false);
-        if (listWidth > 0 && listWidth < AndroidUtilities.displaySize.x) {
-            // tablets/side panes: keep the chat column width so bubbles wrap like in the chat
-            scroll.addView(shot, new ScrollView.LayoutParams(listWidth, ScrollView.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL));
+        if (listWidth > 0) {
+            // Keep the chat column width for export; scroll the preview if the sheet is narrower.
+            HorizontalScrollView horizontal = new HorizontalScrollView(activity);
+            horizontal.setFillViewport(true);
+            FrameLayout column = new FrameLayout(activity);
+            column.addView(shot, new FrameLayout.LayoutParams(listWidth, FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL));
+            horizontal.addView(column, new HorizontalScrollView.LayoutParams(HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+            scroll.addView(horizontal, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         } else {
             scroll.addView(shot, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         }
@@ -189,7 +212,7 @@ public final class PlusMessageShot {
         backgroundCheck.setOnClickListener(v -> {
             boolean value = !backgroundCheck.isChecked();
             backgroundCheck.setChecked(value);
-            setBackgroundEnabled(value);
+            prefs().edit().putBoolean(KEY_BACKGROUND, value).apply();
             shot.drawWallpaper = value;
             shot.invalidate();
         });
@@ -207,26 +230,40 @@ public final class PlusMessageShot {
 
         builder.setCustomView(root);
         BottomSheet sheet = builder.create();
+        final int[] generation = {0};
 
         saveButton.setOnClickListener(v -> {
             if (needsStoragePermission(activity)) {
                 return;
             }
-            export(shot, file -> {
-                sheet.dismiss();
+            export(activity, shot, sheet, saveButton, shareButton, generation, file -> {
+                if (!file.exists() || AndroidUtilities.isInternalUri(Uri.fromFile(file))) {
+                    file.delete();
+                    Toast.makeText(activity, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                final int operation = generation[0];
                 MediaController.saveFile(file.getAbsolutePath(), activity, 0, null, null, uri -> {
+                    file.delete();
+                    if (operation == generation[0] && sheet.isShowing() && !sheet.isDismissed()) sheet.dismiss();
                     if (fragment.getParentActivity() != null) {
                         BulletinFactory.createSaveToGalleryBulletin(fragment, false, resourcesProvider).show();
+                    }
+                }, true, () -> {
+                    file.delete();
+                    if (operation == generation[0] && sheet.isShowing() && !sheet.isDismissed()) {
+                        Toast.makeText(activity, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
                     }
                 });
             });
         });
-        shareButton.setOnClickListener(v -> export(shot, file -> {
-            sheet.dismiss();
-            share(activity, file);
+        shareButton.setOnClickListener(v -> export(activity, shot, sheet, saveButton, shareButton, generation, file -> {
+            if (share(activity, file)) sheet.dismiss();
+            else file.delete();
         }));
 
-        fragment.showDialog(sheet);
+        if (!isCaptureAllowed(activity) || !isWindowCaptureAllowed(sheet.getWindow())) return false;
+        return fragment.showDialog(sheet) != null;
     }
 
     /** True (and asks for it) when Android 6-9 still needs the storage permission to save to the gallery. */
@@ -279,22 +316,25 @@ public final class PlusMessageShot {
             copy = new MessageObject(account, original.messageOwner, original.replyMessageObject, true, true);
         } catch (Exception e) {
             FileLog.e(e);
-            copy = original;
+            return null;
         }
         copy.viewsReloaded = true;
-        if (copy != original) {
-            copy.deleted = original.deleted;
-            copy.forceAvatar = original.forceAvatar;
-        }
+        copy.deleted = original.deleted;
+        copy.forceAvatar = original.forceAvatar;
         return copy;
     }
 
-    private static void export(ShotLayout shot, Utilities.Callback<File> onReady) {
-        final Bitmap bitmap = render(shot);
+    private static void export(Activity activity, ShotLayout shot, BottomSheet sheet, ButtonWithCounterView saveButton,
+                               ButtonWithCounterView shareButton, int[] generation, Utilities.Callback<File> onReady) {
+        if (sheet.isDismissed() || !sheet.isShowing() || !saveButton.isEnabled()) return;
+        final Bitmap bitmap = isCaptureAllowed(activity) && isWindowCaptureAllowed(sheet.getWindow()) ? render(shot) : null;
         if (bitmap == null) {
             Toast.makeText(shot.getContext(), LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
             return;
         }
+        generation[0]++;
+        saveButton.setEnabled(false);
+        shareButton.setEnabled(false);
         final Context context = shot.getContext();
         Utilities.globalQueue.postRunnable(() -> {
             File file = null;
@@ -303,19 +343,28 @@ public final class PlusMessageShot {
                 if (!dir.exists()) {
                     dir.mkdirs();
                 }
-                file = new File(dir, "message_shot_" + System.currentTimeMillis() + ".png");
+                file = File.createTempFile("message_shot_", ".png", dir);
                 try (FileOutputStream out = new FileOutputStream(file)) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException("PNG encoding failed");
                 }
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError e) {
                 FileLog.e(e);
+                if (file != null) file.delete();
                 file = null;
             } finally {
                 bitmap.recycle();
             }
             final File result = file;
             AndroidUtilities.runOnUIThread(() -> {
-                if (result == null) {
+                if (sheet.isDismissed() || !sheet.isShowing()) {
+                    if (result != null) result.delete();
+                    return;
+                }
+                // The native gallery callback is success-only; never wait on it to re-enable actions.
+                saveButton.setEnabled(true);
+                shareButton.setEnabled(true);
+                if (result == null || !isCaptureAllowed(activity) || !isWindowCaptureAllowed(sheet.getWindow())) {
+                    if (result != null) result.delete();
                     Toast.makeText(context, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
                 } else {
                     onReady.run(result);
@@ -335,19 +384,21 @@ public final class PlusMessageShot {
         if (pixels > MAX_PIXELS) {
             scale = (float) Math.sqrt((double) MAX_PIXELS / pixels);
         }
+        Bitmap bitmap = null;
         try {
-            Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)), Bitmap.Config.ARGB_8888);
+            bitmap = Bitmap.createBitmap(Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)), Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
             canvas.scale(scale, scale);
             view.draw(canvas);
             return bitmap;
         } catch (Throwable e) {
+            if (bitmap != null) bitmap.recycle();
             FileLog.e(e);
             return null;
         }
     }
 
-    private static void share(Activity activity, File file) {
+    private static boolean share(Activity activity, File file) {
         try {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("image/png");
@@ -355,9 +406,11 @@ public final class PlusMessageShot {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             activity.startActivity(Intent.createChooser(intent, LocaleController.getString(R.string.PlusMessageShotShare)));
+            return true;
         } catch (Exception e) {
             FileLog.e(e);
             Toast.makeText(activity, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
+            return false;
         }
     }
 
@@ -402,13 +455,18 @@ public final class PlusMessageShot {
         }
 
         @Override
-        protected void dispatchDraw(Canvas canvas) {
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
                 if (child instanceof ChatMessageCell) {
                     ((ChatMessageCell) child).setParentViewSize(getMeasuredWidth(), getMeasuredHeight());
                 }
             }
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
             super.dispatchDraw(canvas);
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
