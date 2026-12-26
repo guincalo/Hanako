@@ -573,7 +573,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.check(ID_CHAR_COUNTER, R.string.MercurygramShowCharCounter, () -> getUserConfig().mg.showCharCounter);
         rows.check(ID_HIDE_CHAT_KB, R.string.HideChatKeyboard, () -> getUserConfig().mg.hideChatKeyboard);
         rows.sharedCheck(ID_MESSAGE_SHOT, R.string.PlusMessageShotSetting, PlusMessageShot::isEnabled);
-        rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, () -> SharedConfig.mg_disableProximitySensor);
+        rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, SharedConfig::isMgProximitySensorDisabled);
         rows.footer(0);
     }
 
