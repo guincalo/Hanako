@@ -63,6 +63,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
     public static final int PAGE_DELETED = 2;
     public static final int PAGE_PRIVACY = 3;
     public static final int PAGE_APPEARANCE = 4;
+    private static final int SEARCH_PAGE_FILTERS = 5;
 
     private static final int ID_NAV_BASE = 100;
     private static final int ID_BACKUP = 110;
@@ -136,17 +137,32 @@ public class HanakoSettingsActivity extends UniversalFragment {
         void add(int guid, String title, String path, Runnable open, java.util.function.Predicate<String> match);
     }
 
-    /** Feed native Classic settings search from ordinary appearance and confirmation menu metadata. */
+    /** Feed native Classic settings search from ordinary Hanako menu metadata. */
     public static void appendUiSearchResults(BaseFragment from, UiSearchSink sink) {
         HanakoSettingsActivity source = new HanakoSettingsActivity(PAGE_APPEARANCE);
         source.setCurrentAccount(from.getCurrentAccount());
         ArrayList<Row> rows = new ArrayList<>();
         source.fillAppearance(source.new Rows(PAGE_APPEARANCE, null, rows));
-        source.fillSendPrompts(source.new Rows(PAGE_PRIVACY, null, rows));
+        Rows privacy = source.new Rows(PAGE_PRIVACY, null, rows);
+        privacy.header(R.string.HanakoHubChats);
+        source.fillMessageDetails(privacy);
+        privacy.footer(0);
+        source.fillFiltersLink(privacy);
+        source.fillSendPrompts(privacy);
+        PlusMessageFiltersActivity.appendSearchRows(SEARCH_PAGE_FILTERS, rows);
         for (Row row : rows) {
             int guid = row.id == ID_HIDE_PREMIUM_PROMO ? 2007 : row.id == ID_HIDE_SPONSORED_ADS ? 2008 : 3000 + row.id;
-            sink.add(guid, row.title, row.path, () -> openRow(from, row),
+            sink.add(guid, row.title, row.path, () -> openUiSearchRow(from, row),
                     query -> row.matches(HanakoSettingsSearch.tokens(query)));
+        }
+    }
+
+    private static void openUiSearchRow(BaseFragment from, Row row) {
+        if (row.page == SEARCH_PAGE_FILTERS || (row.page == PAGE_PRIVACY && row.id == ID_FILTERS)) {
+            int highlight = row.page == SEARCH_PAGE_FILTERS ? row.id : 0;
+            from.presentFragment(new PlusMessageFiltersActivity(from.getCurrentAccount(), highlight));
+        } else {
+            openRow(from, row);
         }
     }
 
@@ -523,11 +539,10 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.header(R.string.HanakoHubChats);
         rows.check(ID_PREFER_SECRET, R.string.MercurygramPreferSecretChats, R.string.MercurygramPreferSecretChatsAbout,
                 () -> getUserConfig().mg.preferSecretChats);
-        rows.check(ID_DETAILS_MENU, R.string.MercurygramMessageDetailsMenu, () -> getUserConfig().mg.messageDetailsMenu);
+        fillMessageDetails(rows);
         rows.footer(0);
 
-        rows.button(ID_FILTERS, R.drawable.msg_archive_hide, R.string.PlusF04Title, HanakoSettingsActivity::filtersSummary);
-        rows.sharedFooter(0);
+        fillFiltersLink(rows);
 
         rows.header(R.string.HanakoActivityHints);
         Row hints = rows.check(ID_LAST_SEEN_ON, R.string.HnkLastSeenHintsTitle, () -> HnkLastSeen.isEnabled(acc));
@@ -541,6 +556,15 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.sharedFooter(R.string.PlusF14About);
 
         fillSendPrompts(rows);
+    }
+
+    private void fillMessageDetails(Rows rows) {
+        rows.check(ID_DETAILS_MENU, R.string.MercurygramMessageDetailsMenu, () -> getUserConfig().mg.messageDetailsMenu);
+    }
+
+    private void fillFiltersLink(Rows rows) {
+        rows.button(ID_FILTERS, R.drawable.msg_archive_hide, R.string.PlusF04Title, HanakoSettingsActivity::filtersSummary);
+        rows.sharedFooter(0);
     }
 
     private void fillSendPrompts(Rows rows) {
