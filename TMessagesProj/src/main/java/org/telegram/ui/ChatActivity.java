@@ -469,6 +469,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     public ChatActivityFragmentView contentView;
     private ChatBigEmptyView bigEmptyView;
     private ArrayList<View> actionModeViews = new ArrayList<>();
+    private ActionBarMenuItem shotSelectionMore;
+    private ItemOptions shotSelectionOptions;
+    private final SparseIntArray shotSelectionFocusModes = new SparseIntArray();
     public final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
     private static final int HANAKO_OFFLINE_PAGE_SIZE = 80;
     private boolean hanakoOfflineArchive;
@@ -1817,6 +1820,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private final static int hanako_export_chat = 9104;
     private final static int hanako_deleted_media = 9105;
     private final static int hanako_msg_shot = 9301;
+    private final static int hanako_shot_selection_more = 9302;
+    private static final int[] SHOT_SELECTION_OVERFLOW = {save_to, edit, star, copy, delete};
 
     private final static int attach_photo = 0;
     private final static int attach_gallery = 1;
@@ -3523,6 +3528,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onFragmentDestroy() {
+        closeShotSelectionOptions();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         if (messageMetricsView != null) {
@@ -4850,6 +4856,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
         }
 
+        closeShotSelectionOptions();
+        shotSelectionMore = null;
+        shotSelectionFocusModes.clear();
         actionModeViews.clear();
         selectedMessagesCountTextView = null;
         checkActionBarMenu(false);
@@ -10990,6 +10999,172 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         actionMode.setItemVisibility(share, View.GONE);
         actionMode.setItemVisibility(hanako_msg_shot, canShowHanakoMessageShot() ? View.VISIBLE : View.GONE);
         updateMultipleSelection(actionMode);
+        if (chatMode == MODE_DEFAULT && currentEncryptedChat == null && !isReport()) {
+            final ActionBarMenuItem more = shotSelectionMore = actionMode.addItemWithWidth(hanako_shot_selection_more,
+                    R.drawable.ic_ab_other, dp(48), LocaleController.getString(R.string.AccDescrMoreOptions));
+            more.setVisibility(View.GONE);
+            more.setOnClickListener(v -> showShotSelectionOptions(actionMode, more));
+            actionMode.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (shotSelectionMore == more) {
+                    if (left != oldLeft || right != oldRight || top != oldTop || bottom != oldBottom) {
+                        closeShotSelectionOptions();
+                    }
+                    updateShotSelectionLayout();
+                }
+            });
+        }
+    }
+
+    private void updateShotSelectionLayout() {
+        final ActionBarMenuItem more = shotSelectionMore;
+        if (more == null || !(more.getParent() instanceof ActionBarMenu) || selectedMessagesCountTextView == null) {
+            return;
+        }
+        final ActionBarMenu menu = (ActionBarMenu) more.getParent();
+        if (!isShotSelectionMenu(menu, more) || menu.getWidth() == 0) {
+            return;
+        }
+        final int nativeWidth = dp(54);
+        final int compactWidth = dp(48);
+        int width = nativeWidth;
+        ArrayList<View> overflow = null;
+        final View shot = menu.getItem(hanako_msg_shot);
+        if (actionBar.isActionModeShowed(null) && shot != null && shot.getVisibility() == View.VISIBLE) {
+            int visible = 0;
+            for (View item : actionModeViews) {
+                if (item.getVisibility() != View.GONE) visible++;
+            }
+            final NumberTextView counter = selectedMessagesCountTextView;
+            final LinearLayout.LayoutParams counterParams = (LinearLayout.LayoutParams) counter.getLayoutParams();
+            final int reserve = counterParams.leftMargin + counterParams.rightMargin + counter.getPaddingLeft()
+                    + counter.getPaddingRight() + (int) Math.ceil(counter.getTextWidth()) + dp(2);
+            final int available = menu.getWidth() - menu.getPaddingLeft() - menu.getPaddingRight() - reserve;
+            if (visible * nativeWidth > available && canShowHanakoMessageShot()) {
+                final int slots = available / compactWidth;
+                if (visible <= slots) {
+                    width = compactWidth;
+                } else if (slots >= 2) {
+                    final int needed = visible - slots + 1; // One compact slot is the More button.
+                    final ArrayList<View> movable = new ArrayList<>();
+                    for (int id : SHOT_SELECTION_OVERFLOW) {
+                        final View item = menu.getItem(id);
+                        if (item != null && item.getVisibility() == View.VISIBLE) {
+                            movable.add(item);
+                            if (movable.size() == needed) break;
+                        }
+                    }
+                    if (movable.size() == needed) {
+                        overflow = movable;
+                        width = compactWidth;
+                    }
+                }
+            }
+        }
+        boolean changed = more.getVisibility() != (overflow != null ? View.VISIBLE : View.GONE);
+        more.setVisibility(overflow != null ? View.VISIBLE : View.GONE);
+        boolean focusMore = false;
+        for (View item : actionModeViews) {
+            final boolean moved = overflow != null && overflow.contains(item);
+            final ViewGroup.LayoutParams params = item.getLayoutParams();
+            final int itemWidth = moved ? 0 : width;
+            if (params.width == itemWidth) continue;
+            final int id = (Integer) item.getTag();
+            // The native tagged item still owns visibility, enablement and the action listener.
+            if (moved) {
+                focusMore |= item.hasFocus();
+                shotSelectionFocusModes.put(id, Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? item.getFocusable() : item.isFocusable() ? View.FOCUSABLE : View.NOT_FOCUSABLE);
+                item.setFocusable(false);
+                item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            } else if (params.width == 0) {
+                final int focusMode = shotSelectionFocusModes.get(id, View.NOT_FOCUSABLE);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) item.setFocusable(focusMode);
+                else item.setFocusable(focusMode == View.FOCUSABLE);
+                shotSelectionFocusModes.delete(id);
+                item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            }
+            params.width = itemWidth;
+            item.setLayoutParams(params);
+            changed = true;
+        }
+        if (changed) closeShotSelectionOptions();
+        if (focusMore) more.requestFocus();
+    }
+
+    private boolean isShotSelectionMenu(ActionBarMenu menu, ActionBarMenuItem more) {
+        return actionBar != null && more == shotSelectionMore && more.getParent() == menu && menu.getParent() == actionBar;
+    }
+
+    private boolean ownsShotSelectionOptions(ActionBarMenu menu, ActionBarMenuItem more) {
+        return isShotSelectionMenu(menu, more) && menu.isEnabled()
+                && more.isShown() && more.isEnabled() && more.getWidth() > 0 && actionBar.isActionModeShowed(null)
+                && !isPaused() && !isFinishing() && isLastFragment() && getContext() != null && canShowHanakoMessageShot();
+    }
+
+    private CharSequence shotSelectionActionLabel(View item, int id) {
+        return id == star ? LocaleController.getString(hasUnfavedSelected ? R.string.AddToFavorites : R.string.DeleteFromFavorites)
+                : item.getContentDescription();
+    }
+
+    private void showShotSelectionOptions(ActionBarMenu menu, ActionBarMenuItem more) {
+        if (!ownsShotSelectionOptions(menu, more)) {
+            if (isShotSelectionMenu(menu, more)) updateShotSelectionLayout();
+            return;
+        }
+        closeShotSelectionOptions();
+        final int account = currentAccount, menuWidth = menu.getWidth(), direction = more.getLayoutDirection();
+        final long dialog = getDialogId(), topic = getTopicId();
+        final int[][] selection = new int[selectedMessagesIds.length][];
+        for (int a = 0; a < selection.length; a++) {
+            selection[a] = new int[selectedMessagesIds[a].size()];
+            for (int b = 0; b < selection[a].length; b++) selection[a][b] = selectedMessagesIds[a].keyAt(b);
+        }
+        final ItemOptions options = ItemOptions.makeOptions(this, more)
+                .setDimAlpha(0).setDrawScrim(false).setDismissWithButtons(false)
+                .setGravity(direction == View.LAYOUT_DIRECTION_RTL ? Gravity.LEFT : Gravity.RIGHT);
+        for (View item : actionModeViews) {
+            if (item.getVisibility() != View.VISIBLE || item.getLayoutParams().width != 0) continue;
+            final int id = (Integer) item.getTag();
+            final CharSequence label = shotSelectionActionLabel(item, id);
+            options.add(label, () -> {
+                if (shotSelectionOptions != options) return;
+                closeShotSelectionOptions();
+                if (currentAccount != account || getDialogId() != dialog || getTopicId() != topic
+                        || menu.getWidth() != menuWidth || more.getLayoutDirection() != direction || !ownsShotSelectionOptions(menu, more)
+                        || menu.getItem(id) != item || item.getVisibility() != View.VISIBLE || !item.isEnabled()
+                        || item.getLayoutParams().width != 0 || !TextUtils.equals(label, shotSelectionActionLabel(item, id))
+                        || !isSameShotSelection(selection)) {
+                    if (currentAccount == account && getDialogId() == dialog && getTopicId() == topic
+                            && isShotSelectionMenu(menu, more)) updateShotSelectionLayout();
+                    return;
+                }
+                item.performClick();
+            });
+            final View row = options.getLast();
+            row.setEnabled(item.isEnabled());
+            row.setAlpha(item.isEnabled() ? 1f : .5f);
+        }
+        if (options.getItemsCount() == 0) return;
+        shotSelectionOptions = options;
+        options.setOnDismiss(() -> {
+            if (shotSelectionOptions == options) shotSelectionOptions = null;
+        }).show();
+    }
+
+    private boolean isSameShotSelection(int[][] selection) {
+        for (int a = 0; a < selection.length; a++) {
+            if (selection[a].length != selectedMessagesIds[a].size()) return false;
+            for (int b = 0; b < selection[a].length; b++) {
+                if (selection[a][b] != selectedMessagesIds[a].keyAt(b)) return false;
+            }
+        }
+        return true;
+    }
+
+    private void closeShotSelectionOptions() {
+        final ItemOptions options = shotSelectionOptions;
+        shotSelectionOptions = null;
+        if (options != null) options.dismiss(false);
     }
 
     private void updateMultipleSelection(org.telegram.ui.ActionBar.ActionBarMenu actionMode) {
@@ -20279,6 +20454,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     private void addToSelectedMessages(MessageObject messageObject, boolean outside, boolean last) {
+        closeShotSelectionOptions();
         int prevCantForwardCount = cantForwardMessagesCount;
         if (messageObject != null) {
             if (threadMessageObjects != null && threadMessageObjects.contains(messageObject) && !isThreadChat()) {
@@ -20746,6 +20922,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             if (selectedMessagesCountTextView != null && (selectedMessagesIds[0].size() != 0 || selectedMessagesIds[1].size() != 0)) {
                 selectedMessagesCountTextView.setNumber(selectedMessagesIds[0].size() + selectedMessagesIds[1].size(), true);
+                updateShotSelectionLayout();
             }
         } else {
             int size = selectedMessagesIds[0].size() + selectedMessagesIds[1].size();
@@ -28301,6 +28478,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onBecomeFullyHidden() {
+        closeShotSelectionOptions();
         hideTagSelector();
         if (!getMessagesController().premiumFeaturesBlocked() && getMessagesController().transcribeAudioTrialWeeklyNumber <= 0 && !getMessagesController().didPressTranscribeButtonEnough() && !getUserConfig().isPremium() && messages != null) {
             for (int i = 0; i < messages.size(); ++i) {
@@ -31671,6 +31849,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onPause() {
+        closeShotSelectionOptions();
         super.onPause();
         scrolling = false;
         if (scrimPopupWindow != null) {
@@ -32129,6 +32308,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private boolean fixLayoutInternal() {
         if (selectedMessagesCountTextView != null) {
             selectedMessagesCountTextView.setTextSize(!AndroidUtilities.isTablet() && ApplicationLoader.applicationContext.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE ? 18 : 20);
+            updateShotSelectionLayout();
         }
 
         HashMap<Long, MessageObject.GroupedMessages> newGroups = null;
@@ -32327,6 +32507,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     private void hideActionMode() {
+        closeShotSelectionOptions();
         if (actionBar != null) {
             if (!actionBar.isActionModeShowed()) {
                 return;
@@ -34034,6 +34215,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
         if (selectedMessagesCountTextView != null) {
             selectedMessagesCountTextView.setNumber(selectedMessagesIds[0].size() + selectedMessagesIds[1].size(), false);
+            updateShotSelectionLayout();
         }
         updateVisibleRows();
         if (chatActivityEnterView != null) {
