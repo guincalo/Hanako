@@ -406,6 +406,35 @@ public final class PlusMessageFilters {
         return sb.toString();
     }
 
+    private static int collectTextHash(MessageObject primary, MessageObject.GroupedMessages group) {
+        if (group == null || group.messages == null || group.messages.size() <= 1) {
+            String text = primary.messageOwner.message;
+            return text == null ? 0 : text.hashCode();
+        }
+        int hash = 0;
+        boolean wrote = false;
+        for (int i = 0; i < group.messages.size(); i++) {
+            MessageObject message = group.messages.get(i);
+            String text = message == null || message.messageOwner == null ? null : message.messageOwner.message;
+            if (TextUtils.isEmpty(text)) {
+                continue;
+            }
+            if (wrote) {
+                hash = 31 * hash + '\n';
+            }
+            // Continue String.hashCode over this segment without joining the strings.
+            int scale = 1;
+            for (int n = text.length(), factor = 31; n != 0; n >>>= 1, factor *= factor) {
+                if ((n & 1) != 0) {
+                    scale *= factor;
+                }
+            }
+            hash = hash * scale + text.hashCode();
+            wrote = true;
+        }
+        return hash;
+    }
+
     /** Decides what to do with a message (or an album, judged by its primary message). */
     public static int decide(MessageObject primary, MessageObject.GroupedMessages group) {
         ensureLoaded();
@@ -415,12 +444,12 @@ public final class PlusMessageFilters {
         if (filters.isEmpty() && banned.isEmpty() && !hideBlocked) {
             return RESULT_NONE;
         }
-        String text = collectText(primary, group);
-        int textHash = text.hashCode();
         int[] cached = cache.get(primary);
-        if (cached != null && cached[0] == version && cached[1] == textHash) {
+        if (cached != null && cached[0] == version && cached[1] == collectTextHash(primary, group)) {
             return cached[2];
         }
+        String text = collectText(primary, group);
+        int textHash = text.hashCode();
         int result = RESULT_NONE;
         if (revealed.isEmpty() || !revealed.contains(revealKey(primary))) {
             result = compute(primary, text);
