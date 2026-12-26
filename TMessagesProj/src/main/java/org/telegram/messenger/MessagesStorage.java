@@ -3963,9 +3963,13 @@ public class MessagesStorage extends BaseController {
     }
 
     private void saveDialogFilterInternal(MessagesController.DialogFilter filter, boolean atBegin, boolean peers) {
+        saveDialogFilterInternal(filter, atBegin, peers, filter.id, true);
+    }
+
+    private void saveDialogFilterInternal(MessagesController.DialogFilter filter, boolean atBegin, boolean peers, int id, boolean register) {
         SQLitePreparedStatement state = null;
         try {
-            if (!dialogFilters.contains(filter)) {
+            if (register && !dialogFilters.contains(filter)) {
                 if (atBegin) {
                     if (dialogFilters.get(0).isDefault()) {
                         dialogFilters.add(1, filter);
@@ -3975,15 +3979,15 @@ public class MessagesStorage extends BaseController {
                 } else {
                     dialogFilters.add(filter);
                 }
-                dialogFiltersMap.put(filter.id, filter);
+                dialogFiltersMap.put(id, filter);
             }
 
             state = database.executeFast("REPLACE INTO dialog_filter VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            state.bindInteger(1, filter.id);
+            state.bindInteger(1, id);
             state.bindInteger(2, filter.order);
             state.bindInteger(3, filter.unreadCount);
             state.bindInteger(4, filter.flags);
-            state.bindString(5, filter.id == 0 ? "ALL_CHATS" : filter.name);
+            state.bindString(5, id == 0 ? "ALL_CHATS" : filter.name);
             state.bindInteger(6, filter.color);
             final Vector<TLRPC.MessageEntity> entitiesVector = new Vector<>(TLRPC.MessageEntity::TLdeserialize);
             entitiesVector.objects.addAll(filter.entities);
@@ -3997,14 +4001,14 @@ public class MessagesStorage extends BaseController {
             entitiesBuffer.reuse();
             state = null;
             if (peers) {
-                database.executeFast("DELETE FROM dialog_filter_ep WHERE id = " + filter.id).stepThis().dispose();
-                database.executeFast("DELETE FROM dialog_filter_pin_v2 WHERE id = " + filter.id).stepThis().dispose();
+                database.executeFast("DELETE FROM dialog_filter_ep WHERE id = " + id).stepThis().dispose();
+                database.executeFast("DELETE FROM dialog_filter_pin_v2 WHERE id = " + id).stepThis().dispose();
                 database.beginTransaction();
                 state = database.executeFast("REPLACE INTO dialog_filter_pin_v2 VALUES(?, ?, ?)");
                 for (int a = 0, N = filter.alwaysShow.size(); a < N; a++) {
                     long key = filter.alwaysShow.get(a);
                     state.requery();
-                    state.bindInteger(1, filter.id);
+                    state.bindInteger(1, id);
                     state.bindLong(2, key);
                     state.bindInteger(3, filter.pinnedDialogs.get(key, Integer.MIN_VALUE));
                     state.step();
@@ -4015,7 +4019,7 @@ public class MessagesStorage extends BaseController {
                         continue;
                     }
                     state.requery();
-                    state.bindInteger(1, filter.id);
+                    state.bindInteger(1, id);
                     state.bindLong(2, key);
                     state.bindInteger(3, filter.pinnedDialogs.valueAt(a));
                     state.step();
@@ -4026,7 +4030,7 @@ public class MessagesStorage extends BaseController {
                 state = database.executeFast("REPLACE INTO dialog_filter_ep VALUES(?, ?)");
                 for (int a = 0, N = filter.neverShow.size(); a < N; a++) {
                     state.requery();
-                    state.bindInteger(1, filter.id);
+                    state.bindInteger(1, id);
                     state.bindLong(2, filter.neverShow.get(a));
                     state.step();
                 }
@@ -4432,6 +4436,12 @@ public class MessagesStorage extends BaseController {
 
     public void deleteDialogFilter(MessagesController.DialogFilter filter) {
         storageQueue.postRunnable(() -> deleteDialogFilterInternal(filter));
+    }
+
+    public void saveMovedDialogFilter(MessagesController.DialogFilter filter) {
+        final int id = filter.id;
+        // Preserve the queued destination; the existing order save updates the in-memory list.
+        storageQueue.postRunnable(() -> saveDialogFilterInternal(filter, false, true, id, false));
     }
 
     public void saveDialogFilter(MessagesController.DialogFilter filter, boolean atBegin, boolean peers) {

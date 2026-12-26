@@ -77,6 +77,9 @@ public final class MgFolders {
         filter.id = newId(messagesController, mercurygram);
         messagesController.dialogFiltersById.remove(oldId);
         messagesController.dialogFiltersById.put(filter.id, filter);
+        if (mercurygram) {
+            accountInstance.getMessagesStorage().saveMovedDialogFilter(filter);
+        }
         final DialogFilter stale = new DialogFilter();
         stale.id = oldId;
         accountInstance.getMessagesStorage().deleteDialogFilter(stale);
