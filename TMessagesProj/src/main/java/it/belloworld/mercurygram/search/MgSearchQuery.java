@@ -51,7 +51,7 @@ public class MgSearchQuery {
                 rest.append(token);
             }
         }
-        result.q = rest.toString();
+        result.q = result.hasOperators() || result.fromUsername != null ? rest.toString() : raw;
         if (result.hasOperators()) {
             HanakoTelemetry.count(HanakoTelemetry.SEARCH_OPERATOR);
         }
