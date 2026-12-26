@@ -27,8 +27,10 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 
 import it.belloworld.mercurygram.PlusMessageFilters;
+import it.belloworld.mercurygram.ui.HanakoSettingsSearch.Row;
 
 /** plus f04: settings screen for regex filters and hidden ("shadow-banned") users. */
 public class PlusMessageFiltersActivity extends UniversalFragment {
@@ -41,12 +43,34 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
     private static final int ID_FILTER_BASE = 1000;
     private static final int ID_USER_BASE = 100000;
 
+    private int pendingRow;
     private ArrayList<PlusMessageFilters.Filter> shownFilters = new ArrayList<>();
     private ArrayList<PlusMessageFilters.BannedUser> shownUsers = new ArrayList<>();
 
     // Rules are shared, but contact names belong to the account that opened this screen.
     public PlusMessageFiltersActivity(int account) {
         setCurrentAccount(account);
+    }
+
+    PlusMessageFiltersActivity(int account, int row) {
+        this(account);
+        pendingRow = row;
+    }
+
+    private interface ToggleRowSink {
+        void add(int id, int label, BooleanSupplier checked);
+    }
+
+    private static void forEachToggleRow(ToggleRowSink sink) {
+        sink.add(ID_ENABLED, R.string.PlusF04Enable, PlusMessageFilters::isEnabled);
+        sink.add(ID_HIDE_BLOCKED, R.string.PlusF04HideBlocked, PlusMessageFilters::isHideBlocked);
+        sink.add(ID_USERS_COLLAPSE, R.string.PlusF04UsersCollapse, PlusMessageFilters::isUsersCollapse);
+    }
+
+    static void appendSearchRows(int page, ArrayList<Row> rows) {
+        String path = LocaleController.getString(R.string.PlusF04Title);
+        forEachToggleRow((id, label, checked) -> rows.add(new Row(page, id, path,
+                LocaleController.getString(label), null, LocaleController.getInstance()::getTranslitString)));
     }
 
     @Override
@@ -57,11 +81,8 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         boolean on = PlusMessageFilters.isEnabled();
-        items.add(UItem.asCheck(ID_ENABLED, LocaleController.getString(R.string.PlusF04Enable)).setChecked(on));
-        items.add(UItem.asCheck(ID_HIDE_BLOCKED, LocaleController.getString(R.string.PlusF04HideBlocked))
-                .setChecked(PlusMessageFilters.isHideBlocked()).setEnabled(on));
-        items.add(UItem.asCheck(ID_USERS_COLLAPSE, LocaleController.getString(R.string.PlusF04UsersCollapse))
-                .setChecked(PlusMessageFilters.isUsersCollapse()).setEnabled(on));
+        forEachToggleRow((id, label, checked) -> items.add(UItem.asCheck(id, LocaleController.getString(label))
+                .setChecked(id == ID_ENABLED ? on : checked.getAsBoolean()).setEnabled(id == ID_ENABLED || on)));
         items.add(UItem.asShadow(LocaleController.getString(R.string.PlusF04EnableInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.PlusF04RegexHeader)));
@@ -163,6 +184,19 @@ public class PlusMessageFiltersActivity extends UniversalFragment {
     public void onResume() {
         super.onResume();
         refreshList();
+    }
+
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        if (pendingRow == 0 || listView == null) return;
+        int id = pendingRow;
+        pendingRow = 0;
+        listView.highlightRow(() -> {
+            int position = listView.findPositionByItemId(id);
+            if (position >= 0) listView.layoutManager.scrollToPositionWithOffset(position, AndroidUtilities.dp(60));
+            return position;
+        });
     }
 
     private void refreshList() {
