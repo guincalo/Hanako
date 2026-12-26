@@ -2,6 +2,7 @@ package org.telegram.messenger.forkgram
 
 import android.content.Context
 import android.content.SharedPreferences
+import it.belloworld.mercurygram.PlusMessageFilters
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,6 +11,7 @@ import org.telegram.messenger.BuildVars
 object SettingsBackup {
 
     private const val MARKER = "forkgram_settings_export"
+    private const val FILTER_PREFS = "plus_f04_filters"
 
     private val ALLOWED_PREFS = listOf(
         "mainconfig",
@@ -24,7 +26,8 @@ object SettingsBackup {
     // These files also contain unrelated data or may acquire new keys. Never export
     // or restore a whole additional preference file; only portable UI booleans.
     private val HANAKO_BOOLEAN_PREFS = mapOf(
-        "plus_f13" to mapOf("background" to true),
+        "plus_f13" to mapOf("enabled" to true, "background" to true),
+        FILTER_PREFS to mapOf("enabled" to true, "hideBlocked" to false, "usersCollapse" to false),
         "plus_f16" to mapOf("voice" to false, "round" to false, "sticker" to false, "gif" to false,
             "voice_call" to false, "video_call" to false),
         "userconfing" to mapOf("mg_disableProximitySensor" to false)
@@ -96,6 +99,7 @@ object SettingsBackup {
         }
         val prefsObject = root.optJSONObject("prefs") ?: return false
         val editors = ArrayList<SharedPreferences.Editor>()
+        val filterOptions = HashMap<String, Boolean>()
         val fileNames = prefsObject.keys()
         while (fileNames.hasNext()) {
             val name = fileNames.next()
@@ -112,6 +116,7 @@ object SettingsBackup {
                     if (key !in allowed) continue
                     val candidate = fileObject.optJSONObject(key) ?: continue
                     if (candidate.optString("t") != "b" || candidate.opt("v") !is Boolean) continue
+                    if (name == FILTER_PREFS) filterOptions[key] = candidate.getBoolean("v")
                     candidate
                 }
                 when (typed.getString("t")) {
@@ -134,6 +139,7 @@ object SettingsBackup {
         }
         // Do not apply a valid file before detecting a malformed later file.
         editors.forEach { it.apply() }
+        if (filterOptions.isNotEmpty()) PlusMessageFilters.onOptionsRestored(filterOptions)
         return true
     }
 }
