@@ -502,9 +502,18 @@ public class UserConfig extends BaseController {
         // login (onAuthSuccess -> clearConfig) used to eat the first "Show bottom tabs" toggle that
         // followed it. This account is being reset to that same default below, so there is nothing
         // left to migrate -- carry the guard across the wipe.
-        getPreferences().edit().clear()
-                .putBoolean(CLASSIC_MAIN_TABS_MIGRATED, true)
-                .apply();
+        SharedPreferences preferences = getPreferences();
+        SharedPreferences.Editor editor = preferences.edit().clear()
+                .putBoolean(CLASSIC_MAIN_TABS_MIGRATED, true);
+        // The legacy slot 0 file also holds this installation-wide setting.
+        if (currentAccount == 0 && preferences.contains("mg_disableProximitySensor")) {
+            try {
+                editor.putBoolean("mg_disableProximitySensor", preferences.getBoolean("mg_disableProximitySensor", false));
+            } catch (ClassCastException ignored) {
+                // Let the clear discard a malformed preference.
+            }
+        }
+        editor.apply();
         HiddenAccountHelper.clearAccount(currentAccount);
 
         sharingMyLocationUntil = 0;
