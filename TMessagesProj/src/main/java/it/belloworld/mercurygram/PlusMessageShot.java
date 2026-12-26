@@ -233,31 +233,39 @@ public final class PlusMessageShot {
         final int[] generation = {0};
 
         saveButton.setOnClickListener(v -> {
-            if (needsStoragePermission(activity)) {
+            if (!saveButton.isEnabled() || needsStoragePermission(activity)) {
                 return;
             }
-            export(activity, shot, sheet, saveButton, shareButton, generation, file -> {
+            export(activity, shot, sheet, saveButton, shareButton, generation, true, file -> {
                 if (!file.exists() || AndroidUtilities.isInternalUri(Uri.fromFile(file))) {
                     file.delete();
+                    setExportActionsEnabled(saveButton, shareButton, true);
                     Toast.makeText(activity, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 final int operation = generation[0];
-                MediaController.saveFile(file.getAbsolutePath(), activity, 0, null, null, uri -> {
-                    file.delete();
-                    if (operation == generation[0] && sheet.isShowing() && !sheet.isDismissed()) sheet.dismiss();
-                    if (fragment.getParentActivity() != null) {
-                        BulletinFactory.createSaveToGalleryBulletin(fragment, false, resourcesProvider).show();
-                    }
-                }, true, () -> {
+                final Runnable failed = () -> {
                     file.delete();
                     if (operation == generation[0] && sheet.isShowing() && !sheet.isDismissed()) {
+                        setExportActionsEnabled(saveButton, shareButton, true);
                         Toast.makeText(activity, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
                     }
-                });
+                };
+                try {
+                    MediaController.saveFile(file.getAbsolutePath(), activity, 0, null, null, uri -> {
+                        file.delete();
+                        if (operation == generation[0] && sheet.isShowing() && !sheet.isDismissed()) sheet.dismiss();
+                        if (fragment.getParentActivity() != null) {
+                            BulletinFactory.createSaveToGalleryBulletin(fragment, false, resourcesProvider).show();
+                        }
+                    }, true, failed);
+                } catch (RuntimeException e) {
+                    FileLog.e(e);
+                    failed.run();
+                }
             });
         });
-        shareButton.setOnClickListener(v -> export(activity, shot, sheet, saveButton, shareButton, generation, file -> {
+        shareButton.setOnClickListener(v -> export(activity, shot, sheet, saveButton, shareButton, generation, false, file -> {
             if (share(activity, file)) sheet.dismiss();
             else file.delete();
         }));
@@ -324,8 +332,13 @@ public final class PlusMessageShot {
         return copy;
     }
 
+    private static void setExportActionsEnabled(ButtonWithCounterView saveButton, ButtonWithCounterView shareButton, boolean enabled) {
+        saveButton.setEnabled(enabled);
+        shareButton.setEnabled(enabled);
+    }
+
     private static void export(Activity activity, ShotLayout shot, BottomSheet sheet, ButtonWithCounterView saveButton,
-                               ButtonWithCounterView shareButton, int[] generation, Utilities.Callback<File> onReady) {
+                               ButtonWithCounterView shareButton, int[] generation, boolean waitForGallery, Utilities.Callback<File> onReady) {
         if (sheet.isDismissed() || !sheet.isShowing() || !saveButton.isEnabled()) return;
         final Bitmap bitmap = isCaptureAllowed(activity) && isWindowCaptureAllowed(sheet.getWindow()) ? render(shot) : null;
         if (bitmap == null) {
@@ -333,8 +346,7 @@ public final class PlusMessageShot {
             return;
         }
         generation[0]++;
-        saveButton.setEnabled(false);
-        shareButton.setEnabled(false);
+        setExportActionsEnabled(saveButton, shareButton, false);
         final Context context = shot.getContext();
         Utilities.globalQueue.postRunnable(() -> {
             File file = null;
@@ -360,13 +372,14 @@ public final class PlusMessageShot {
                     if (result != null) result.delete();
                     return;
                 }
-                // The native gallery callback is success-only; never wait on it to re-enable actions.
-                saveButton.setEnabled(true);
-                shareButton.setEnabled(true);
                 if (result == null || !isCaptureAllowed(activity) || !isWindowCaptureAllowed(sheet.getWindow())) {
                     if (result != null) result.delete();
+                    setExportActionsEnabled(saveButton, shareButton, true);
                     Toast.makeText(context, LocaleController.getString(R.string.PlusMessageShotFailed), Toast.LENGTH_SHORT).show();
                 } else {
+                    if (!waitForGallery) {
+                        setExportActionsEnabled(saveButton, shareButton, true);
+                    }
                     onReady.run(result);
                 }
             });
