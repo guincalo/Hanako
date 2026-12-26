@@ -4227,9 +4227,10 @@ public class ChatActivityEnterView extends BlurredFrameLayout implements Notific
             delegate.toggleVideoRecordingPause();
             final long eff = effectId;
             final boolean vo = voiceOnce;
-            sendButton.setEffect(effectId = 0);
-            it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider,
-                    () -> delegate.needStartRecordVideo(1, true, 0, 0, vo ? 0x7FFFFFFF : 0, eff, 0));
+            it.belloworld.mercurygram.PlusSendPrompts.confirm(parentActivity, it.belloworld.mercurygram.PlusSendPrompts.KIND_ROUND, resourcesProvider, () -> {
+                delegate.needStartRecordVideo(1, true, 0, 0, vo ? 0x7FFFFFFF : 0, eff, 0);
+                if (effectId == eff) sendButton.setEffect(effectId = 0);
+            });
         } else {
             delegate.needStartRecordVideo(1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
             sendButton.setEffect(effectId = 0);

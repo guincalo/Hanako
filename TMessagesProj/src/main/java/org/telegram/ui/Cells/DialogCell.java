@@ -133,6 +133,7 @@ import org.telegram.ui.Stories.StoryViewer;
 import org.telegram.ui.community.CommunityArrowDrawable;
 import org.telegram.ui.community.CommunitySheet;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -896,6 +897,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         drawRevealBackground = false;
         currentRevealProgress = 0.0f;
         attachedToWindow = false;
+        if (updateHelper.lastDrawnMessageText != null) {
+            updateHelper.lastDrawnMessageText.clear();
+        }
         reorderIconProgress = getIsPinned() && drawReorder ? 1.0f : 0.0f;
         avatarImage.onDetachedFromWindow();
         for (int i = 0; i < thumbImage.length; ++i) {
@@ -1300,6 +1304,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             message.updateTranslation();
         }
         CharSequence msgText = message != null ? message.messageText : null;
+        updateHelper.rememberMessageText(isDialogCell ? msgText : null);
         if (msgText instanceof Spannable) {
             Spannable sp = new SpannableStringBuilder(msgText);
             for (Object span : sp.getSpans(0, sp.length(), URLSpanNoUnderlineBold.class))
@@ -6120,6 +6125,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         public long lastDrawnDialogId;
         public long lastDrawnMessageId;
+        private int lastDrawnSendState;
+        private WeakReference<CharSequence> lastDrawnMessageText;
         public boolean lastDrawnTranslated;
         public boolean lastDrawnDialogIsFolder;
         private int lastInbox, lastOutbox, lastUnread, lastMentions;
@@ -6145,6 +6152,18 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             return topic != null && topic.unread_count > 0;
         }
 
+        private boolean messageTextChanged(CharSequence text) {
+            // A cleared weak reference still denotes a previously non-null source.
+            return text == null ? lastDrawnMessageText != null :
+                    lastDrawnMessageText == null || lastDrawnMessageText.get() != text;
+        }
+
+        private void rememberMessageText(CharSequence text) {
+            if (messageTextChanged(text)) {
+                lastDrawnMessageText = text == null ? null : new WeakReference<>(text);
+            }
+        }
+
         public boolean topUnreadChanged() {
             return lastTopUnread != topUnread();
         }
@@ -6159,6 +6178,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 return false;
             }
             int messageHash = message == null ? 0 : message.getId() + message.hashCode();
+            int sendState = message == null ? 0 : message.messageOwner.send_state;
             Integer printingType = null;
             // The row already resolved forum totals and visibility. Do not rescan all topics
             // or pack overlapping count and badge bits into the parent dialog's read hash.
@@ -6211,7 +6231,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     lastDrawnPinned == drawPin &&
                     lastDrawnHasCall == hasCall &&
                     DialogCell.this.draftVoice == draftVoice) {
-                return false;
+                if (lastDrawnSendState != sendState) {
+                    lastDrawnSendState = sendState;
+                    return true;
+                }
+                return messageTextChanged(message == null ? null : message.messageText);
             }
 
             if (lastDrawnDialogId != currentDialogId) {
@@ -6242,6 +6266,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
             lastDrawnDialogId = currentDialogId;
             lastDrawnMessageId = messageHash;
+            lastDrawnSendState = sendState;
             lastDrawnDialogIsFolder = dialog.isFolder;
             lastInbox = dialog.read_inbox_max_id;
             lastOutbox = dialog.read_outbox_max_id;
