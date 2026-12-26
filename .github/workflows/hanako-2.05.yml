@@ -209,9 +209,12 @@ jobs:
         id: out
         env:
           EXPECTED_CERT: ${{ vars.HANAKO_CERT_SHA256 }}
+          CANDIDATE_LABEL: ${{ steps.prep.outputs.label }}
+          CANDIDATE_SUFFIX: ${{ steps.prep.outputs.suffix }}
+          RELEASE_SIGNED: ${{ steps.prep.outputs.private }}
         run: |
           set -euo pipefail
-          NAME="Hanako-${{ steps.prep.outputs.label }}-arm64-v8a${{ steps.prep.outputs.suffix }}.apk"
+          NAME="Hanako-${CANDIDATE_LABEL}-arm64-v8a${CANDIDATE_SUFFIX}.apk"
           mkdir -p dist
           cp "${APK}" "dist/${NAME}"
           (cd dist && sha256sum "${NAME}" > "${NAME}.sha256")
@@ -219,10 +222,16 @@ jobs:
           if [ -n "${APKSIGNER}" ]; then
             CERT=$("${APKSIGNER}" verify --print-certs "dist/${NAME}" | grep -m1 'SHA-256 digest' | awk '{print $NF}' || true)
             echo "Signing cert SHA-256: ${CERT}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "${{ steps.prep.outputs.private }}" = "true" ] && [ -n "${EXPECTED_CERT}" ] && [ "${CERT,,}" != "${EXPECTED_CERT,,}" ]; then
+            if [ "${RELEASE_SIGNED}" = "true" ] && [ -n "${EXPECTED_CERT}" ] && [ "${CERT,,}" != "${EXPECTED_CERT,,}" ]; then
               echo "::error::Signing certificate ${CERT} is not the expected Hanako certificate."; exit 1
             fi
           fi
+          SIGNED=()
+          if [ "${RELEASE_SIGNED}" = "true" ]; then SIGNED=(--release-signed); fi
+          python3 scripts/release_gate.py record \
+            --apk "dist/${NAME}" --commit "$(git rev-parse HEAD)" --tag "${CANDIDATE_LABEL}" \
+            --build-run "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}" \
+            --output dist/release-candidate.json "${SIGNED[@]}"
           echo "apk_name=${NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK
