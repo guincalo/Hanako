@@ -20,6 +20,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -381,7 +382,9 @@ public final class PlusMessageFilters {
     }
 
     private static String revealKey(MessageObject primary) {
-        return primary.getDialogId() + "_" + primary.getId();
+        int account = primary.currentAccount;
+        long userId = UserConfig.getInstance(account).getClientUserId();
+        return userId == 0 ? null : account + "_" + userId + "_" + primary.getDialogId() + "_" + primary.getId();
     }
 
     private static String collectText(MessageObject primary, MessageObject.GroupedMessages group) {
@@ -419,7 +422,7 @@ public final class PlusMessageFilters {
             return cached[2];
         }
         int result = RESULT_NONE;
-        if (!revealed.contains(revealKey(primary))) {
+        if (revealed.isEmpty() || !revealed.contains(revealKey(primary))) {
             result = compute(primary, text);
         }
         cache.put(primary, new int[]{version, textHash, result});
@@ -494,8 +497,11 @@ public final class PlusMessageFilters {
         if (primary == null) {
             return;
         }
-        revealed.add(revealKey(primary));
-        invalidate();
+        String key = revealKey(primary);
+        if (key != null) {
+            revealed.add(key);
+            invalidate();
+        }
     }
 
     // ---- views ----
