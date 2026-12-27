@@ -463,13 +463,18 @@ public final class PlusMessageFilters {
         return hash;
     }
 
+    private static boolean hasFilteringWork() {
+        ensureLoaded(false);
+        return enabled && (!filters.isEmpty() || !banned.isEmpty() || hideBlocked);
+    }
+
     /** Decides what to do with a message (or an album, judged by its primary message). */
     public static int decide(MessageObject primary, MessageObject.GroupedMessages group) {
-        ensureLoaded(false);
-        if (!enabled || !isFilterable(primary)) {
-            return RESULT_NONE;
-        }
-        if (filters.isEmpty() && banned.isEmpty() && !hideBlocked) {
+        return hasFilteringWork() ? decideActive(primary, group) : RESULT_NONE;
+    }
+
+    private static int decideActive(MessageObject primary, MessageObject.GroupedMessages group) {
+        if (!isFilterable(primary)) {
             return RESULT_NONE;
         }
         int[] cached = cache.get(primary);
@@ -537,11 +542,11 @@ public final class PlusMessageFilters {
      * Albums are judged as a whole; when collapsed only the primary row shows the pill.
      */
     public static int getViewType(MessageObject msg, MessageObject.GroupedMessages group) {
-        if (msg == null) {
+        if (msg == null || !hasFilteringWork()) {
             return 0;
         }
         MessageObject primary = primaryOf(msg, group);
-        int r = decide(primary, group);
+        int r = decideActive(primary, group);
         if (r == RESULT_HIDE) {
             return VIEW_TYPE_HIDDEN;
         } else if (r == RESULT_COLLAPSE) {
