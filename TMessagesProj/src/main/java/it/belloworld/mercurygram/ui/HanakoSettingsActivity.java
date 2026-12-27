@@ -142,6 +142,12 @@ public class HanakoSettingsActivity extends UniversalFragment {
         HanakoSettingsActivity source = new HanakoSettingsActivity(PAGE_APPEARANCE);
         source.setCurrentAccount(from.getCurrentAccount());
         ArrayList<Row> rows = new ArrayList<>();
+        ArrayList<Row> hub = new ArrayList<>();
+        source.fillDiagnostics(source.new Rows(PAGE_HUB, null, hub));
+        source.fillAdvanced(source.new Rows(PAGE_HUB, null, hub));
+        for (Row row : hub) {
+            if (row.id == ID_FEEDBACK || row.id == ID_FLOOD_LOG) rows.add(row);
+        }
         source.fillAppearance(source.new Rows(PAGE_APPEARANCE, null, rows));
         Rows privacy = source.new Rows(PAGE_PRIVACY, null, rows);
         privacy.header(R.string.HanakoHubChats);
@@ -432,11 +438,18 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.button(ID_LEGACY_ARCHIVE, R.drawable.msg_archive, R.string.HanakoLegacyTitle, null);
         rows.footer(0);
 
+        fillDiagnostics(rows);
+        fillAdvanced(rows);
+    }
+
+    private void fillDiagnostics(Rows rows) {
         rows.header(R.string.HanakoDiagnostics);
         rows.button(ID_FEEDBACK, R.drawable.msg_edit, R.string.HanakoTelemetryFeedbackBtn, () -> BuildConfig.HANAKO_VERSION);
         rows.button(ID_TELEMETRY, R.drawable.msg_stats, R.string.HanakoTelemetryTitle, () -> onOff(HanakoTelemetry.isEnabled()));
         rows.footer(0);
+    }
 
+    private void fillAdvanced(Rows rows) {
         rows.header(R.string.HanakoHubAdvanced);
         rows.button(ID_API, R.drawable.msg_link, R.string.HanakoApiTitle, () -> it.belloworld.mercurygram.HanakoApiConfig.summary());
         rows.button(ID_FLOOD_LOG, R.drawable.msg_retry, R.string.HnkFloodWaitLogTitle, () -> {

@@ -27,7 +27,6 @@ object SettingsBackup {
     private val ALLOWED_PREFS = listOf(
         "mainconfig",
         "themeconfig",
-        "lastfm",
         "langconfig",
         "playback_speed",
         "camera",
@@ -38,6 +37,7 @@ object SettingsBackup {
     // or restore a whole additional preference file; only portable UI booleans.
     private val HANAKO_BOOLEAN_PREFS = mapOf(
         "plus_f13" to mapOf("enabled" to true, "background" to true),
+        "plus_f14" to mapOf("show_dc" to true, "show_reg_date" to true),
         FILTER_PREFS to mapOf("enabled" to true, "hideBlocked" to false, "usersCollapse" to false),
         "plus_f16" to mapOf("voice" to false, "round" to false, "sticker" to false, "gif" to false,
             "voice_call" to false, "video_call" to false),
