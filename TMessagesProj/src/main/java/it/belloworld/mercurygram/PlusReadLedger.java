@@ -82,6 +82,8 @@ public final class PlusReadLedger {
 
     public static int commentReadMax(int account, long broadcastId, long discussionChannelId,
                                      int postId, int serverMax, CommentMarker marker) {
+        // The persisted mark is local-only; normal reading must reflect the server.
+        if (discussionChannelId <= 0 || !PlusGhost.readsHidden(account, -discussionChannelId)) return serverMax;
         long owner = PlusUtil.archiveOwner(account);
         if (owner == PlusUtil.NO_OWNER) return serverMax;
         long revision = commentRevision;
