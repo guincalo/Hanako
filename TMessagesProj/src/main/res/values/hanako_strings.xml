@@ -235,6 +235,7 @@
     <string name="HanakoBackupPasswordMismatch">The passwords don\'t match</string>
     <string name="HanakoBackupWrongPassword">Wrong password, or the file is damaged</string>
     <string name="HanakoBackupRestartNow">Restart now</string>
+    <string name="HanakoRestartFailed">Could not restart Hanako. Close and reopen the app.</string>
     <string name="HanakoBackupRestoreTitle">Restore accounts</string>
     <string name="HanakoBackupRestoreOldDevice">Don\'t log out on the old phone: uninstall Hanako there or clear its data instead (logging out there ends this session too). The cache is rebuilt here, and secret chats don\'t move.</string>
     <string name="HanakoBackupRestoreAction">Restore selected</string>

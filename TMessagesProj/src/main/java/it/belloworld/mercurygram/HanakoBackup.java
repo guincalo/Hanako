@@ -760,22 +760,22 @@ public final class HanakoBackup {
     // Restart / login entry
     // =====================================================================================
 
-    /** Same restart as the debug "tablet mode" toggle: relaunch the launcher activity and exit. */
+    /** Request a new launcher task before exiting the old process. */
     public static void restartApp(Activity activity) {
+        Context ctx = activity != null ? activity : ApplicationLoader.applicationContext;
         try {
-            Context ctx = activity != null ? activity : ApplicationLoader.applicationContext;
             Intent intent = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-            if (activity != null) {
-                activity.finishAffinity();
-                if (intent != null) activity.startActivity(intent);
-            } else if (intent != null) {
+            if (intent != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                 ctx.startActivity(intent);
+                System.exit(0);
+                return;
             }
         } catch (Throwable t) {
             FileLog.e(t);
         }
-        System.exit(0);
+        android.widget.Toast.makeText(ctx, LocaleController.getString(R.string.HanakoRestartFailed),
+                android.widget.Toast.LENGTH_LONG).show();
     }
 
     /** Adds "Restore from Hanako backup" under the phone input of the login screen. Returns the height used (dp). */

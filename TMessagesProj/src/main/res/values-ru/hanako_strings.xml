@@ -57,6 +57,7 @@
     <string name="HanakoBackupPasswordMismatch">Пароли не совпадают</string>
     <string name="HanakoBackupWrongPassword">Неверный пароль или файл повреждён</string>
     <string name="HanakoBackupRestartNow">Перезапустить</string>
+    <string name="HanakoRestartFailed">Не удалось перезапустить Hanako. Закройте и снова откройте приложение.</string>
     <string name="HanakoBackupRestoreTitle">Восстановление аккаунтов</string>
     <string name="HanakoBackupRestoreOldDevice">Не выходите из аккаунта на старом телефоне: удалите там Hanako или очистите данные (выход там завершит и этот сеанс). Кэш здесь создаётся заново, секретные чаты не переносятся.</string>
     <string name="HanakoBackupRestoreAction">Восстановить выбранное</string>
