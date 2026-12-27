@@ -4441,10 +4441,91 @@ public class MessagesStorage extends BaseController {
         storageQueue.postRunnable(() -> deleteDialogFilterInternal(filter));
     }
 
-    public void saveMovedDialogFilter(MessagesController.DialogFilter filter) {
-        final int id = filter.id;
-        // Preserve the queued destination; the existing order save updates the in-memory list.
-        storageQueue.postRunnable(() -> saveDialogFilterInternal(filter, false, true, id, false));
+    /** Refuse a stale/incomplete saved definition rather than moving different data. */
+    private boolean matchesMovedDialogFilter(MessagesController.DialogFilter expected, int oldId) throws Exception {
+        SQLiteCursor cursor = null;
+        NativeByteBuffer entitiesBuffer = null;
+        try {
+            cursor = database.queryFinalized("SELECT flags, title, color, entities, noanimate, emoticon FROM dialog_filter WHERE id = ?", oldId);
+            if (!cursor.next() || cursor.intValue(0) != expected.flags
+                    || !Objects.equals(cursor.stringValue(1), expected.name)
+                    || cursor.intValue(2) != expected.color || (cursor.intValue(4) != 0) != expected.title_noanimate
+                    || !Objects.equals(cursor.stringValue(5), expected.emoticon == null ? "" : expected.emoticon)) return false;
+            Vector<TLRPC.MessageEntity> vector = new Vector<>(TLRPC.MessageEntity::TLdeserialize);
+            vector.objects.addAll(expected.entities);
+            entitiesBuffer = new NativeByteBuffer(vector.getObjectSize());
+            vector.serializeToStream(entitiesBuffer);
+            byte[] expectedEntities = new byte[entitiesBuffer.position()];
+            java.nio.ByteBuffer bytes = entitiesBuffer.buffer.duplicate();
+            bytes.flip();
+            bytes.get(expectedEntities);
+            if (!java.util.Arrays.equals(cursor.byteArrayValue(3), expectedEntities)) return false;
+            cursor.dispose();
+            cursor = null;
+
+            HashMap<Long, Integer> pins = new HashMap<>();
+            for (Long did : expected.alwaysShow) pins.put(did, expected.pinnedDialogs.get(did, Integer.MIN_VALUE));
+            for (int i = 0; i < expected.pinnedDialogs.size(); i++) {
+                long did = expected.pinnedDialogs.keyAt(i);
+                if (DialogObject.isEncryptedDialog(did)) pins.put(did, expected.pinnedDialogs.valueAt(i));
+            }
+            cursor = database.queryFinalized("SELECT peer, pin FROM dialog_filter_pin_v2 WHERE id = ?", oldId);
+            while (cursor.next()) {
+                Integer pin = pins.remove(cursor.longValue(0));
+                if (pin == null || pin != cursor.intValue(1)) return false;
+            }
+            if (!pins.isEmpty()) return false;
+            cursor.dispose();
+            cursor = null;
+            HashSet<Long> excluded = new HashSet<>(expected.neverShow);
+            cursor = database.queryFinalized("SELECT peer FROM dialog_filter_ep WHERE id = ?", oldId);
+            while (cursor.next()) if (!excluded.remove(cursor.longValue(0))) return false;
+            return excluded.isEmpty();
+        } finally {
+            if (cursor != null) cursor.dispose();
+            if (entitiesBuffer != null) entitiesBuffer.reuse();
+        }
+    }
+
+    /** Moves an existing complete folder without exposing a partial destination. */
+    public void moveDialogFilter(int oldId, MessagesController.DialogFilter expected, long owner, Consumer<Boolean> onDone) {
+        final int newId = expected.id;
+        storageQueue.postRunnable(() -> {
+            boolean saved = false;
+            boolean savepoint = false;
+            try {
+                if (getUserConfig().getClientUserId() != owner || oldId == 0 || newId == 0
+                        || oldId == newId || database.tryTransactionState() != 0) {
+                    AndroidUtilities.runOnUIThread(() -> onDone.accept(false));
+                    return;
+                }
+                database.executeFast("SAVEPOINT hanako_folder_move").stepThis().dispose();
+                savepoint = true;
+                if (database.executeInt("SELECT id FROM dialog_filter WHERE id = ?", newId) == null
+                        && matchesMovedDialogFilter(expected, oldId)) {
+                    database.executeFast("UPDATE dialog_filter SET id = " + newId + " WHERE id = " + oldId).stepThis().dispose();
+                    database.executeFast("UPDATE dialog_filter_ep SET id = " + newId + " WHERE id = " + oldId).stepThis().dispose();
+                    database.executeFast("UPDATE dialog_filter_pin_v2 SET id = " + newId + " WHERE id = " + oldId).stepThis().dispose();
+                    database.executeFast("UPDATE dialog_filter_cache SET filter_id = " + newId + " WHERE filter_id = " + oldId).stepThis().dispose();
+                    database.executeFast("RELEASE hanako_folder_move").stepThis().dispose();
+                    savepoint = false;
+                    saved = true;
+                }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (savepoint) {
+                    try {
+                        database.executeFast("ROLLBACK TO hanako_folder_move").stepThis().dispose();
+                        database.executeFast("RELEASE hanako_folder_move").stepThis().dispose();
+                    } catch (Exception e) {
+                        checkSQLException(e);
+                    }
+                }
+            }
+            final boolean result = saved;
+            AndroidUtilities.runOnUIThread(() -> onDone.accept(result));
+        });
     }
 
     public void saveDialogFilter(MessagesController.DialogFilter filter, boolean atBegin, boolean peers) {

@@ -518,6 +518,8 @@
     <string name="HnkLastSeenHintsClear">Clear saved hints</string>
     <string name="HnkLocalFolderCreatedToast">Saved as local-only folder</string>
     <string name="HnkLocalFolderPromotedToast">Moved \"%1$s\" to synced server folders</string>
+    <string name="HnkFolderMoveFailed">Could not finish moving the folder. Check both folder lists.</string>
+    <string name="HnkFolderLocalCopyKept">The local folder was saved. The server copy may still exist.</string>
     <string name="HnkLocalPinOverflowToast">Pinned locally (past server limit)</string>
     <string name="HnkLocalPinPromotedToast">Server pin slot opened; local pin synced</string>
     <!-- api_id switcher -->

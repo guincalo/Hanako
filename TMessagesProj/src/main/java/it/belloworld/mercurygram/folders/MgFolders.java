@@ -16,6 +16,9 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.List;
 
 import it.belloworld.mercurygram.HanakoTelemetry;
@@ -23,6 +26,9 @@ import it.belloworld.mercurygram.HanakoTelemetry;
 public final class MgFolders {
 
     private MgFolders() {}
+
+    // Accessed only from the UI thread; reserve both IDs until the operation completes.
+    private static final HashMap<Integer, HashSet<Integer>> moving = new HashMap<>();
 
     public static boolean isMercurygram(DialogFilter filter) {
         return filter != null && filter.id < 0;
@@ -71,59 +77,119 @@ public final class MgFolders {
         return id;
     }
 
-    public static void move(AccountInstance accountInstance, DialogFilter filter, boolean mercurygram) {
-        final MessagesController messagesController = accountInstance.getMessagesController();
-        final int oldId = filter.id;
-        filter.id = newId(messagesController, mercurygram);
-        messagesController.dialogFiltersById.remove(oldId);
-        messagesController.dialogFiltersById.put(filter.id, filter);
-        if (mercurygram) {
-            accountInstance.getMessagesStorage().saveMovedDialogFilter(filter);
-        }
-        final DialogFilter stale = new DialogFilter();
-        stale.id = oldId;
-        accountInstance.getMessagesStorage().deleteDialogFilter(stale);
-        if (oldId > 0) {
-            final TLRPC.TL_messages_updateDialogFilter req = new TLRPC.TL_messages_updateDialogFilter();
-            req.id = oldId;
-            accountInstance.getConnectionsManager().sendRequest(req, null);
-        }
-        if (mercurygram) {
-            ensureDefaultFilter(accountInstance);
-            HanakoTelemetry.count(HanakoTelemetry.LOCAL_FOLDER);
-            AndroidUtilities.runOnUIThread(() -> Toast.makeText(
-                    ApplicationLoader.applicationContext,
-                    LocaleController.getString(R.string.HnkLocalFolderCreatedToast),
-                    Toast.LENGTH_SHORT).show());
-        }
-        accountInstance.getMessagesStorage().saveDialogFiltersOrder();
-        messagesController.lockFiltersInternal();
+    public static boolean isMoving(AccountInstance account, DialogFilter filter) {
+        HashSet<Integer> ids = moving.get(account.getCurrentAccount());
+        return ids != null && ids.contains(filter.id);
     }
 
-    /** Promotes the oldest local folder to the server when a server folder slot opens up. */
-    public static void maybePromoteOldestLocal(AccountInstance accountInstance) {
-        if (accountInstance == null || serverFull(accountInstance)) {
+    private static DialogFilter copyDefinition(DialogFilter source, int id) {
+        DialogFilter copy = new DialogFilter();
+        copy.id = id;
+        copy.name = source.name;
+        copy.flags = source.flags;
+        copy.order = source.order;
+        copy.unreadCount = source.unreadCount;
+        copy.pendingUnreadCount = source.pendingUnreadCount;
+        copy.color = source.color;
+        copy.emoticon = source.emoticon;
+        copy.title_noanimate = source.title_noanimate;
+        copy.entities = new ArrayList<>(source.entities);
+        copy.alwaysShow = new ArrayList<>(source.alwaysShow);
+        copy.neverShow = new ArrayList<>(source.neverShow);
+        for (int i = 0; i < source.pinnedDialogs.size(); i++) {
+            copy.pinnedDialogs.put(source.pinnedDialogs.keyAt(i), source.pinnedDialogs.valueAt(i));
+        }
+        return copy;
+    }
+
+    private static boolean sameDefinition(DialogFilter a, DialogFilter b) {
+        if (!Objects.equals(a.name, b.name) || a.flags != b.flags || a.color != b.color
+                || !Objects.equals(a.emoticon, b.emoticon) || a.title_noanimate != b.title_noanimate
+                || !a.entities.equals(b.entities) || !a.alwaysShow.equals(b.alwaysShow)
+                || !a.neverShow.equals(b.neverShow) || a.pinnedDialogs.size() != b.pinnedDialogs.size()) return false;
+        for (int i = 0; i < a.pinnedDialogs.size(); i++) {
+            long key = a.pinnedDialogs.keyAt(i);
+            if (b.pinnedDialogs.indexOfKey(key) < 0 || a.pinnedDialogs.valueAt(i) != b.pinnedDialogs.get(key)) return false;
+        }
+        return true;
+    }
+
+    public static void move(AccountInstance account, DialogFilter filter, boolean local, Consumer<Boolean> done) {
+        MessagesController controller = account.getMessagesController();
+        if (filter == null || filter.isChatlist() || local == isMercurygram(filter)
+                || controller.dialogFiltersById.get(filter.id) != filter
+                || (!local && serverFull(account)) || isMoving(account, filter)) {
+            if (done != null) done.accept(false);
             return;
         }
-        MessagesController mc = accountInstance.getMessagesController();
-        boolean premium = accountInstance.getUserConfig().isPremium();
-        int chatsLimit = premium ? mc.config.dialogFiltersChatsLimitPremium.get() : mc.config.dialogFiltersChatsLimitDefault.get();
-        ArrayList<DialogFilter> local = mercurygram(mc.getDialogFilters());
-        for (int i = 0; i < local.size(); i++) {
-            DialogFilter candidate = local.get(i);
-            if (candidate.alwaysShow.size() <= chatsLimit) {
-                move(accountInstance, candidate, false);
-                org.telegram.ui.FilterCreateActivity.saveFilterToServer(
-                        candidate, candidate.flags, candidate.name, candidate.entities,
-                        candidate.title_noanimate, candidate.color, candidate.alwaysShow, candidate.neverShow,
-                        candidate.pinnedDialogs, false, false, false, true, false,
-                        accountInstance, null, null);
-                AndroidUtilities.runOnUIThread(() -> Toast.makeText(
-                        ApplicationLoader.applicationContext,
-                        LocaleController.formatString(R.string.HnkLocalFolderPromotedToast, candidate.name),
-                        Toast.LENGTH_SHORT).show());
-                break;
+        int accountId = account.getCurrentAccount();
+        long owner = account.getUserConfig().getClientUserId();
+        if (owner == 0) {
+            if (done != null) done.accept(false);
+            return;
+        }
+        int oldId = filter.id;
+        HashSet<Integer> ids = moving.computeIfAbsent(accountId, ignored -> new HashSet<>());
+        int destination = newId(controller, local);
+        while (ids.contains(destination) || controller.dialogFiltersById.get(destination) != null) destination = local ? newId(controller, true) : destination + 1;
+        final int newId = destination;
+        DialogFilter snapshot = copyDefinition(filter, newId);
+        ids.add(oldId);
+        ids.add(newId);
+        Consumer<Boolean> finish = success -> {
+            ids.remove(oldId);
+            ids.remove(newId);
+            if (ids.isEmpty()) moving.remove(accountId);
+            if (!success) {
+                Toast.makeText(ApplicationLoader.applicationContext,
+                        LocaleController.getString(R.string.HnkFolderMoveFailed), Toast.LENGTH_LONG).show();
             }
+            if (done != null) done.accept(success);
+        };
+        Runnable persist = () -> {
+            if (account.getUserConfig().getClientUserId() != owner || filter.id != oldId
+                    || controller.dialogFiltersById.get(oldId) != filter || !sameDefinition(filter, snapshot)) {
+                finish.accept(false);
+                return;
+            }
+            account.getMessagesStorage().moveDialogFilter(oldId, snapshot, owner, saved -> {
+                if (!saved || account.getUserConfig().getClientUserId() != owner
+                        || filter.id != oldId || controller.dialogFiltersById.get(oldId) != filter) {
+                    finish.accept(false);
+                    return;
+                }
+                // The destination is complete on disk before publishing its new UI identity.
+                controller.dialogFiltersById.remove(oldId);
+                filter.id = newId;
+                controller.dialogFiltersById.put(newId, filter);
+                if (local) ensureDefaultFilter(account);
+                account.getMessagesStorage().saveDialogFiltersOrder();
+                controller.lockFiltersInternal();
+                account.getNotificationCenter().postNotificationName(org.telegram.messenger.NotificationCenter.dialogFiltersUpdated);
+                if (!local) {
+                    finish.accept(true);
+                    return;
+                }
+                TLRPC.TL_messages_updateDialogFilter remove = new TLRPC.TL_messages_updateDialogFilter();
+                remove.id = oldId;
+                account.getConnectionsManager().sendRequest(remove, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                    boolean accepted = error == null && response instanceof TLRPC.TL_boolTrue;
+                    if (!accepted) {
+                        // The complete local folder remains; an unconfirmed remote copy is not deleted again.
+                        Toast.makeText(ApplicationLoader.applicationContext,
+                                LocaleController.getString(R.string.HnkFolderLocalCopyKept), Toast.LENGTH_LONG).show();
+                    }
+                    finish.accept(true);
+                }));
+            });
+        };
+        if (local) {
+            persist.run();
+        } else {
+            org.telegram.ui.FilterCreateActivity.saveMovedFilterToServer(snapshot, account, accepted -> {
+                if (accepted) persist.run();
+                else finish.accept(false);
+            });
         }
     }
 

@@ -519,6 +519,8 @@
     <string name="HnkLastSeenHintsClear">Очистить подсказки</string>
     <string name="HnkLocalFolderCreatedToast">Сохранено как локальная папка</string>
     <string name="HnkLocalFolderPromotedToast">Папка «%1$s» перенесена на сервер</string>
+    <string name="HnkFolderMoveFailed">Не удалось завершить перемещение папки. Проверьте оба списка папок.</string>
+    <string name="HnkFolderLocalCopyKept">Локальная папка сохранена. Копия на сервере может остаться.</string>
     <string name="HnkLocalPinOverflowToast">Закреплено локально (сверх лимита сервера)</string>
     <string name="HnkLocalPinPromotedToast">Слот на сервере освободился, закреп синхронизирован</string>
     <!-- api_id switcher -->

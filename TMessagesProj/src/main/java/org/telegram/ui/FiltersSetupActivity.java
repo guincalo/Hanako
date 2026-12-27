@@ -1031,20 +1031,13 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                             final boolean isLocal = it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter);
                             if (!isLocal || !it.belloworld.mercurygram.folders.MgFolders.serverFull(getAccountInstance())) {
                                 options.add(R.drawable.msg_folders, LocaleController.getString(isLocal ? R.string.HnkFolderMoveToServer : R.string.HnkFolderMoveToLocal), () -> {
-                                    it.belloworld.mercurygram.folders.MgFolders.move(getAccountInstance(), filter, !isLocal);
-                                    if (isLocal) {
-                                        FilterCreateActivity.saveFilterToServer(
-                                                filter, filter.flags, filter.name, filter.entities,
-                                                filter.title_noanimate, filter.color, filter.alwaysShow, filter.neverShow,
-                                                filter.pinnedDialogs, false, false, false, true, false,
-                                                getAccountInstance(), null, () -> updateRows(true));
-                                    } else {
-                                        updateRows(true);
-                                    }
+                                    it.belloworld.mercurygram.folders.MgFolders.move(
+                                            getAccountInstance(), filter, !isLocal, moved -> updateRows(true));
                                 });
                             }
                         }
                         options.add(R.drawable.msg_delete, LocaleController.getString(R.string.FilterDeleteItem), true, () -> {
+                            if (it.belloworld.mercurygram.folders.MgFolders.isMoving(getAccountInstance(), filter)) return;
                             if (filter.isChatlist()) {
                                 FolderBottomSheet.showForDeletion(FiltersSetupActivity.this, filter.id, success -> {
                                     updateRows(true);
@@ -1076,9 +1069,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                                     }
                                     getMessagesController().removeFilter(filter);
                                     getMessagesStorage().deleteDialogFilter(filter);
-                                    if (!it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
-                                        it.belloworld.mercurygram.folders.MgFolders.maybePromoteOldestLocal(getAccountInstance());
-                                    }
                                     updateRows(true);
                                 }));
                             });
