@@ -41,10 +41,16 @@
 
 The project can be built with Android Studio or from the command line with gradle:
 
-[Hanako APK build](.github/workflows/hanako-2.05.yml) builds the `afatFd_v8aRelease` flavor:
+[Hanako APK build](.github/workflows/hanako-2.05.yml) runs manually or on version tags and builds the `afatFd_v8aRelease` flavor:
 
 ```sh
 ./gradlew --no-daemon -Parm64-v8a -PunsignedCiRelease=true :TMessagesProj_App:assembleAfatFd_v8aRelease
 ```
 
 For CI-specific Google Play/ABI configuration and release signing, see [the build workflow](.github/workflows/hanako-2.05.yml). A locally built APK is not interchangeable with the published, release-signed APK. See [RELEASING.md](RELEASING.md) before publishing.
+
+## Test APK in CI
+
+The repository owner can run [Hanako debug APK](.github/workflows/hanako-debug.yml) manually from `master`, selecting the full source commit SHA. The workflow checks out that exact commit and records it in the artifact.
+
+The APK uses the separate package `moe.hanako.chan.test` and a disposable signing key. It installs alongside stable Hanako, but test APKs from different runs cannot update each other. The workflow does not publish a release.

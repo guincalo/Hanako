@@ -2,12 +2,12 @@ name: Hanako compile check
 
 on:
   push:
-    branches: [master, main, 'hanako-*-repair-*']
+    branches: [master, 'hanako-*-repair-*']
     paths-ignore:
       - '**.md'
       - 'LICENSE'
   pull_request:
-    branches: [master, main]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:

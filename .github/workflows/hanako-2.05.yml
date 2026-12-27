@@ -2,11 +2,7 @@ name: Hanako APK build
 
 on:
   push:
-    branches: [hanako-2.05]
     tags: ['v*']
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
@@ -14,30 +10,8 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  gate:
-    name: Skip commits a tag build covers
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      skip: ${{ steps.g.outputs.skip }}
-    steps:
-      - id: g
-        run: |
-          set -euo pipefail
-          SKIP=false
-          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}" 'v*' \
-                | awk '{print $1, $2}' | grep -E "^${GITHUB_SHA} refs/tags/v[^ ]*(\^\{\})?$" >/dev/null; then
-              SKIP=true
-            fi
-          fi
-          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
-
   build:
     name: Build APK
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -112,7 +86,7 @@ jobs:
         id: prep
         env:
           HAS_KEY: ${{ secrets.HANAKO_KEYSTORE_B64 != '' }}
-          SIGN_REFS: 'refs/heads/hanako-2.05 refs/heads/hanako-classic'
+          TRUSTED_ACTOR: ${{ github.repository == 'guincalo/Hanako' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner }}
         run: |
           set -euo pipefail
           APP_VN=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)
@@ -122,13 +96,11 @@ jobs:
           fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then LABEL="${GITHUB_REF_NAME}"; else LABEL="v${HV}-${APP_VN}-r${GITHUB_RUN_NUMBER}"; fi
           echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
-          ALLOWED=false
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then ALLOWED=true; fi
-          for r in ${SIGN_REFS}; do [ "${GITHUB_REF}" = "$r" ] && ALLOWED=true; done
-          if [ "${HAS_KEY}" = "true" ] && [ "${ALLOWED}" = "true" ]; then
+          if [[ "$TRUSTED_ACTOR" == true && "$HAS_KEY" == true &&
+                ( "$GITHUB_REF_TYPE" == tag || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/master ) ) ]]; then
             echo "private=true" >> "$GITHUB_OUTPUT"; echo "suffix=" >> "$GITHUB_OUTPUT"
           else
-            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::no release key for a tag build"; exit 1; fi
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::tag signing requires the repository owner and a configured release key"; exit 1; fi
             echo "private=false" >> "$GITHUB_OUTPUT"; echo "suffix=-UNOFFICIAL-debugkey" >> "$GITHUB_OUTPUT"
           fi
 
