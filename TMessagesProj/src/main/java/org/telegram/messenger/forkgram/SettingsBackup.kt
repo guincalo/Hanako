@@ -7,11 +7,22 @@ import it.belloworld.mercurygram.PlusMessageFilters
 import org.json.JSONArray
 import org.json.JSONObject
 import org.telegram.messenger.BuildVars
+import org.telegram.messenger.UserConfig
 
 object SettingsBackup {
 
     private const val MARKER = "forkgram_settings_export"
     private const val FILTER_PREFS = "plus_f04_filters"
+    private const val ACCOUNT_DISPLAY = "hanakoDisplay"
+    private val DISPLAY_KEYS = setOf("showCharCounter", "hideChatKeyboard", "messageDetailsMenu")
+
+    @JvmStatic
+    fun hasAccountDisplay(json: String): Boolean = JSONObject(json).has(ACCOUNT_DISPLAY)
+
+    private fun activeAccount(account: Int): UserConfig? {
+        if (account !in 0 until UserConfig.MAX_ACCOUNT_COUNT) return null
+        return UserConfig.getInstance(account).takeIf { it.isClientActivated }
+    }
 
     private val ALLOWED_PREFS = listOf(
         "mainconfig",
@@ -35,7 +46,9 @@ object SettingsBackup {
 
     @JvmStatic
     @Throws(Exception::class)
-    fun export(context: Context): String {
+    @JvmOverloads
+    fun export(context: Context, sourceAccount: Int = UserConfig.selectedAccount): String {
+        val source = activeAccount(sourceAccount) ?: throw IllegalStateException("No source account")
         val root = JSONObject()
         root.put(MARKER, 1)
         root.put("appVersion", BuildVars.BUILD_VERSION_STRING)
@@ -87,17 +100,30 @@ object SettingsBackup {
             if (fileObject.length() > 0) prefsObject.put(name, fileObject)
         }
         root.put("prefs", prefsObject)
+        // Portable display values only. Account identifiers and other account state never enter this object.
+        root.put(ACCOUNT_DISPLAY, JSONObject()
+            .put("showCharCounter", source.mg.showCharCounter)
+            .put("hideChatKeyboard", source.mg.hideChatKeyboard)
+            .put("messageDetailsMenu", source.mg.messageDetailsMenu))
         return root.toString(2)
     }
 
     @JvmStatic
     @Throws(Exception::class)
-    fun restore(context: Context, json: String): Boolean {
+    @JvmOverloads
+    fun restore(context: Context, json: String, destinationAccount: Int = -1): Boolean {
         val root = JSONObject(json)
         if (root.opt(MARKER) != 1) {
             return false
         }
         val prefsObject = root.optJSONObject("prefs") ?: return false
+        val display = if (root.has(ACCOUNT_DISPLAY)) {
+            val values = root.optJSONObject(ACCOUNT_DISPLAY) ?: return false
+            if (values.length() != DISPLAY_KEYS.size || DISPLAY_KEYS.any { values.opt(it) !is Boolean }) return false
+            values
+        } else null
+        val destination = if (display != null) activeAccount(destinationAccount) ?: return false else null
+        val destinationOwner = destination?.clientUserId
         val editors = ArrayList<SharedPreferences.Editor>()
         val filterOptions = HashMap<String, Boolean>()
         val fileNames = prefsObject.keys()
@@ -138,6 +164,21 @@ object SettingsBackup {
             editors.add(editor)
         }
         // Do not apply a valid file before detecting a malformed later file.
+        if (display != null && destination != null) {
+            // Recheck the selected slot immediately before touching its three display keys.
+            if (!destination.isClientActivated || destination.clientUserId != destinationOwner) return false
+            val saved = destination.preferences.edit()
+                .putBoolean("showCharCounter", display.getBoolean("showCharCounter"))
+                .putBoolean("hideChatKeyboard", display.getBoolean("hideChatKeyboard"))
+                .putBoolean("messageDetailsMenu", display.getBoolean("messageDetailsMenu"))
+                .commit()
+            // Android updates SharedPreferences memory even when a disk commit fails.
+            // Keep the live UI consistent, but report failure rather than claiming persistence.
+            destination.mg.showCharCounter = display.getBoolean("showCharCounter")
+            destination.mg.hideChatKeyboard = display.getBoolean("hideChatKeyboard")
+            destination.mg.messageDetailsMenu = display.getBoolean("messageDetailsMenu")
+            if (!saved) return false
+        }
         editors.forEach { it.apply() }
         if (filterOptions.isNotEmpty()) PlusMessageFilters.onOptionsRestored(filterOptions)
         return true

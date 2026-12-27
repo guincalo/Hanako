@@ -205,6 +205,8 @@ public class ForkSettingsActivity extends BaseFragment {
 
     private static final int REQUEST_EXPORT_SETTINGS = 7311;
     private static final int REQUEST_IMPORT_SETTINGS = 7312;
+    private int settingsExportAccount = -1;
+    private long settingsExportOwner;
 
     private UniversalRecyclerView listView;
     private ActionBarMenuItem searchItem;
@@ -1867,7 +1869,11 @@ public class ForkSettingsActivity extends BaseFragment {
             Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_GET_CONTENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType(export ? "application/json" : "*/*");
-            if (export) intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
+            if (export) {
+                settingsExportAccount = currentAccount;
+                settingsExportOwner = UserConfig.getInstance(currentAccount).getClientUserId();
+                intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
+            }
             startActivityForResult(intent, export ? REQUEST_EXPORT_SETTINGS : REQUEST_IMPORT_SETTINGS);
         } catch (Exception e) {
             FileLog.e(e);
@@ -1896,11 +1902,15 @@ public class ForkSettingsActivity extends BaseFragment {
         Uri uri = data.getData();
         Context context = ApplicationLoader.applicationContext;
         if (requestCode == REQUEST_EXPORT_SETTINGS) {
+            if (!sameSettingsAccount(settingsExportAccount, settingsExportOwner)) {
+                showSettingsBackupInfo(LocaleController.getString(R.string.ErrorOccurred));
+                return;
+            }
             try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
                 if (out == null) {
                     throw new java.io.IOException("No settings export output stream");
                 }
-                out.write(SettingsBackup.export(context).getBytes(StandardCharsets.UTF_8));
+                out.write(SettingsBackup.export(context, settingsExportAccount).getBytes(StandardCharsets.UTF_8));
                 out.flush();
             } catch (Exception e) {
                 FileLog.e(e);
@@ -1921,12 +1931,62 @@ public class ForkSettingsActivity extends BaseFragment {
                         baos.write(buffer, 0, read);
                     }
                 }
-                boolean ok = SettingsBackup.restore(context, new String(baos.toByteArray(), StandardCharsets.UTF_8));
-                showSettingsBackupInfo(LocaleController.getString(ok ? R.string.ImportSettingsRestart : R.string.ImportSettingsError));
+                String json = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                if (SettingsBackup.hasAccountDisplay(json)) {
+                    chooseSettingsImportAccount(json);
+                } else {
+                    restoreSettings(json, -1, 0);
+                }
             } catch (Exception e) {
                 FileLog.e(e);
                 showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
             }
+        }
+    }
+
+    private boolean sameSettingsAccount(int account, long owner) {
+        return account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT && owner != 0
+                && UserConfig.getInstance(account).isClientActivated()
+                && UserConfig.getInstance(account).getClientUserId() == owner;
+    }
+
+    private void chooseSettingsImportAccount(String json) {
+        Activity activity = getParentActivity();
+        if (activity == null || isFinished) return;
+        ArrayList<Integer> accounts = new ArrayList<>();
+        HiddenAccountHelper.collectVisibleAccountNumbers(accounts);
+        accounts.removeIf(account -> !UserConfig.getInstance(account).isClientActivated());
+        if (accounts.isEmpty()) {
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+            return;
+        }
+        CharSequence[] names = new CharSequence[accounts.size()];
+        long[] owners = new long[accounts.size()];
+        for (int i = 0; i < accounts.size(); i++) {
+            UserConfig config = UserConfig.getInstance(accounts.get(i));
+            names[i] = LocaleController.formatString(R.string.HanakoSettingsImportAccountLabel,
+                    accounts.get(i) + 1, org.telegram.messenger.UserObject.getUserName(config.getCurrentUser()));
+            owners[i] = config.getClientUserId();
+        }
+        showDialog(new AlertDialog.Builder(activity, getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.HanakoSettingsImportAccount))
+                .setMessage(LocaleController.getString(R.string.HanakoSettingsImportAccountInfo))
+                .setItems(names, (dialog, which) -> restoreSettings(json, accounts.get(which), owners[which]))
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null).create());
+    }
+
+    private void restoreSettings(String json, int account, long owner) {
+        if (getParentActivity() == null || isFinished) return;
+        if (account >= 0 && !sameSettingsAccount(account, owner)) {
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+            return;
+        }
+        try {
+            boolean ok = SettingsBackup.restore(ApplicationLoader.applicationContext, json, account);
+            showSettingsBackupInfo(LocaleController.getString(ok ? R.string.ImportSettingsRestart : R.string.ImportSettingsError));
+        } catch (Exception e) {
+            FileLog.e(e);
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
         }
     }
 

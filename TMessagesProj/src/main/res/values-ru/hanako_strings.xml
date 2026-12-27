@@ -578,4 +578,7 @@
     <string name="HanakoLegacyCopyDone">Копия медиа сохранена.</string>
     <string name="HanakoLegacyCopyFailed">Не удалось сохранить копию. Файл в выбранной папке может быть неполным.</string>
     <string name="HanakoLegacySavedAt">Локальное время сохранения: %1$s</string>
+    <string name="HanakoSettingsImportAccount">Куда импортировать настройки отображения?</string>
+    <string name="HanakoSettingsImportAccountInfo">Выберите аккаунт для настроек отображения. Остальные настройки применяются ко всем аккаунтам.</string>
+    <string name="HanakoSettingsImportAccountLabel">Аккаунт %1$d: %2$s</string>
 </resources>
