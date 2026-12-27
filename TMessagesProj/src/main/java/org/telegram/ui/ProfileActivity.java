@@ -5632,7 +5632,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         avatarContainer2.addView(storyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         giftsView = new ProfileGiftsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
-        avatarContainer2.addView(giftsView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        // [classic] #130: flat gifts overlap the avatar, not the surrounding name or controls.
+        giftsView.setBubbles(false);
+        avatarContainer2.addView(giftsView, avatarContainer2.indexOfChild(avatarContainer) + 1,
+            LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         updateProfileData(true);
 
         writeButton = new RLottieImageView(context);
@@ -14612,6 +14615,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             private String searchTitle;
             private Runnable openRunnable;
+            private java.util.function.Predicate<String> additionalMatch;
             private String rowName;
             // forkgram-classic: SettingsSearchCell reads these fields from
             // outside the inner class; relax to public.
@@ -14759,7 +14763,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private SearchResult[] onCreateSearchArray() {
-            return new SearchResult[]{
+            SearchResult[] builtin = new SearchResult[]{
                     new SearchResult(500, getString(R.string.EditName), 0, () -> presentFragment(new ChangeNameActivity(resourcesProvider))),
                     new SearchResult(501, getString(R.string.ChangePhoneNumber), 0, () -> presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER))),
                     new SearchResult(502, getString(R.string.AddAnotherAccount), 0, () -> {
@@ -15082,7 +15086,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     // the distributor/gateway screen (ID_UNIFIED_PUSH), the on/off switch moved to
                     // NotificationsSettingsActivity#disableUnifiedPushRow. This pinned file is the reader of both.
                     new SearchResult(1051, getString(R.string.UnifiedPush), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_UNIFIED_PUSH))),
-                    new SearchResult(1057, getString(R.string.DisableUnifiedPush), "disableUnifiedPushRow", getString(R.string.NotificationsAndSounds), R.drawable.msg_notifications, () -> presentFragment(new NotificationsSettingsActivity().highlightUnifiedPush())),
+                    new SearchResult(1062 /* 1057 restores ShowBottomTabs in existing recents */, getString(R.string.DisableUnifiedPush), "disableUnifiedPushRow", getString(R.string.NotificationsAndSounds), R.drawable.msg_notifications, () -> presentFragment(new NotificationsSettingsActivity().highlightUnifiedPush())),
                     new SearchResult(1053, getString(R.string.DisableTabletMode), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_DISABLE_TABLET_MODE))),
                     new SearchResult(1054, getString(R.string.LockPremium), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_LOCK_PREMIUM))),
                     new SearchResult(1055, getString(R.string.ExportSettings), getString(R.string.ForkSettingsTitle), R.drawable.menu_fork, () -> presentFragment(new ForkSettingsActivity().highlight(ForkSettingsActivity.ID_EXPORT_SETTINGS))),
@@ -15095,9 +15099,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(2004, getString(R.string.HanakoPageAppearance), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
                     new SearchResult(2005, getString(R.string.HanakoBackupTitle), getString(R.string.HanakoSettingsTitle), R.drawable.msg_download, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoBackupActivity(ProfileActivity.this.getCurrentAccount()))),
                     new SearchResult(2006, getString(R.string.HanakoTelemetryTitle), getString(R.string.HanakoSettingsTitle), R.drawable.msg_stats, () -> presentFragment(new it.belloworld.mercurygram.ui.HanakoTelemetryActivity())),
-                    new SearchResult(2007, getString(R.string.HanakoHidePremium), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
-                    new SearchResult(2008, getString(R.string.HanakoHideSponsoredAds), getString(R.string.HanakoSettingsTitle), R.drawable.msg_theme, () -> it.belloworld.mercurygram.ui.HanakoSettingsActivity.open(ProfileActivity.this, it.belloworld.mercurygram.ui.HanakoSettingsActivity.PAGE_APPEARANCE)),
             };
+            ArrayList<SearchResult> results = new ArrayList<>(java.util.Arrays.asList(builtin));
+            it.belloworld.mercurygram.ui.HanakoSettingsActivity.appendUiSearchResults(ProfileActivity.this,
+                    (guid, title, path, open, match) -> {
+                        SearchResult result = new SearchResult(guid, title, path, R.drawable.msg_theme, open);
+                        result.additionalMatch = match;
+                        results.add(result);
+                    });
+            return results.toArray(new SearchResult[0]);
         }
 
         private boolean isPremiumFeatureAvailable(int feature) {
@@ -15363,11 +15373,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
 
+                ArrayList<SearchResult> additionalResults = new ArrayList<>();
                 for (int a = 0; a < searchArray.length; a++) {
                     SearchResult result = searchArray[a];
                     if (result == null) {
                         continue;
                     }
+                    int before = results.size();
                     String title = " " + result.searchTitle.toLowerCase();
                     SpannableStringBuilder stringBuilder = null;
                     for (int i = 0; i < searchArgs.length; i++) {
@@ -15404,6 +15416,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             names.add(stringBuilder);
                         }
                     }
+                    if (results.size() == before && result.additionalMatch != null && result.additionalMatch.test(text)) {
+                        additionalResults.add(result);
+                    }
+                }
+                // Preserve native title hits and their highlights before metadata-only hits.
+                for (SearchResult result : additionalResults) {
+                    results.add(result);
+                    names.add(result.searchTitle);
                 }
                 if (faqWebPage != null) {
                     for (int a = 0, N = faqSearchArray.size(); a < N; a++) {

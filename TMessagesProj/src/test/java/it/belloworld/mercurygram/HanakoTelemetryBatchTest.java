@@ -155,4 +155,39 @@ public class HanakoTelemetryBatchTest {
         HanakoTelemetryBatch passive = new HanakoTelemetryBatch(root, true, true, false, TODAY, 30);
         assertEquals(0, passive.data.getJSONArray("feedback").length());
     }
+
+    @Test
+    public void onlyExplicitlyRequestedNoteIsSentAndAcknowledged() throws Exception {
+        JSONObject root = queue();
+        JSONObject first = new JSONObject().put("note", "older");
+        JSONObject second = new JSONObject().put("note", "new");
+        root.getJSONObject("days").put(YESTERDAY, new JSONObject().put("open", 2));
+        root.getJSONArray("feedback").put(first).put(second);
+        HanakoTelemetryBatch sent = new HanakoTelemetryBatch(root, false, true, true, second, TODAY, 30);
+
+        assertEquals(0, sent.data.getJSONArray("days").length());
+        assertEquals(1, sent.data.getJSONArray("feedback").length());
+        assertEquals("new", sent.data.getJSONArray("feedback").getJSONObject(0).getString("note"));
+        sent.acknowledge(root, true);
+        assertEquals(1, root.getJSONArray("feedback").length());
+        assertSame(first, root.getJSONArray("feedback").getJSONObject(0));
+        assertEquals(2, root.getJSONObject("days").getJSONObject(YESTERDAY).getInt("open"));
+    }
+
+    @Test
+    public void legacyErrorProseIsNotSentButLocationsRemain() throws Exception {
+        JSONObject root = queue();
+        JSONObject legacy = new JSONObject().put("message", "private synthetic data")
+                .put("stack", new JSONArray().put("org.telegram.Example.open(Example.java:7)")
+                        .put("Caused by: java.io.IOException: private synthetic cause")
+                        .put("private synthetic stack entry"))
+                .put("kind", "caught").put("class", "java.io.IOException");
+        root.getJSONArray("errors").put(legacy);
+        JSONObject sent = batch(root, true, true).data.getJSONArray("errors").getJSONObject(0);
+        assertEquals("", sent.getString("message"));
+        assertEquals("org.telegram.Example.open(?:7)", sent.getJSONArray("stack").getString(0));
+        assertEquals("Caused by: java.io.IOException", sent.getJSONArray("stack").getString(1));
+        assertEquals(2, sent.getJSONArray("stack").length());
+        assertFalse(sent.toString().contains("private synthetic"));
+    }
 }

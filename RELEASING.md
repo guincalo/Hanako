@@ -2,10 +2,14 @@
 
 A successful build makes a **candidate**, not a stable release. Use the same signed APK for testing and publication. Don’t promote a debug build or rebuild an APK after it passes the checks.
 
-1. Download the CI candidate artifact: APK, checksum and `release-candidate.json`. Check the package, version, tag and source commit. Verify the checksum against the candidate artifact.
+Before creating a new release tag, set `HANAKO_VERSION` in `gradle.properties` to an unused release version and commit it on `master`. The owner creates a matching annotated `v<version>` tag with release notes. Do not move or reuse published tags: `v2.06` identifies the earlier Classic 13.3.13 APK, not the repaired 13.3.22 tree.
+
+Hanako APK build runs on manual dispatch or a version-tag push. The owner's manual build from `master` or the owner's build of a matching version tag can use the configured release key. Other branch builds use the unofficial key; a tag build without the owner and release key fails. Only an eligible owner-pushed annotated tag can produce the bot release draft.
+
+1. Download the APK, checksum and `release-candidate.json` together from the successful GitHub Actions run for the intended tag and checkout commit. Verify the package, version, checkout commit and checksum. The record identifies the run attempt and the final APK bytes; verify the run independently. It is not a signed build attestation. The commit identifies the checkout before CI build preparation. If the record is missing or does not match, stable promotion remains blocked. Do not synthesize a record by hand. On an owner-pushed annotated version tag, Hanako APK build also creates a GitHub Actions bot draft with the signed APK, checksum, candidate record, source commit and signing certificate fingerprint. A draft is not a published release.
 2. Test the final candidate on a fresh install at the minimum supported Android API and the current Android release. Use at least one actual arm64 phone. Also upgrade a throwaway install of the previous stable release without uninstalling. Check that the account and local settings survive; never use someone’s real chats or session backups as test fixtures.
 3. Use a disposable test account or fixtures for the checks below. Keep the report with the release, without personal identifiers or content. Pass each check, record Android API levels and device type, and explain any limitation. A failed or skipped required check means **prerelease**, not stable.
-4. Run the verifier before marking the GitHub release stable or latest. Upload **the APK you verified** and the accompanying checksum. Publish only after a maintainer reviews the result. The build workflow and verifier do not publish or edit releases.
+4. Run the verifier before marking the GitHub release stable or latest. If a bot draft exists, verify its files against the candidate and keep those exact bytes. For a manual release, upload **the APK you verified**, its checksum and candidate record. Publish only after a maintainer reviews the result. Keep the device verification receipt with the release. The build workflow can create a draft but never publishes it; the verifier does not edit releases.
 
 ## What to verify on the device
 
@@ -19,7 +23,7 @@ A successful build makes a **candidate**, not a stable release. Use the same sig
 | Hide sponsored ads | Pass the account-isolation and ad-surface checks below. Premium offer visibility and the server ad preference are separate checks. |
 | Telemetry and feedback | Without opting in, verify there is no passive upload. Verify opting in, opting out, sending a deliberate note, and the behavior when offline or no endpoint is configured. Use an isolated test endpoint and synthetic notes. |
 
-**2.06 stable blocker: Ghost reaction badges and device verification.** The local jump fix skips reactions identified as already seen. The server’s total can still include old reactions and cannot tell us which are new. No APK has been assembled or tested on a device for this fix. Keep `ghost_mode_receipts` unpassed until old badges stay off and the exact APK passes these checks on a device.
+**Ghost reaction badges: device verification required.** The local jump fix skips reactions identified as already seen. The server’s total can still include old reactions and cannot tell us which are new. Keep `ghost_mode_receipts` unpassed until old badges stay off and the exact APK passes these checks on a device.
 
 1. With read receipts hidden, view a reaction on message A. Force-stop, relaunch and refresh. Reproduce with a cached unread row and again with only the server badge. Tapping the badge must not jump back to an event already seen.
 2. Add a new reaction to A, then repeat with a fresh reaction on B behind the seen one. Include an older, already-read reaction from before Ghost was enabled. Jump to the fresh reaction, including across page boundaries. Cancel before display: it must stay unread. Repeat in General and another topic.

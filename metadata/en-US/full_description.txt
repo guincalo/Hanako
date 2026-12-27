@@ -1,3 +1,3 @@
-Forkgram Classic is a fork of Telegram for Android with a single purpose: to preserve the classic interface — the era before "Liquid Glass".
+Hanako is an unofficial Telegram client for Android based on Forkgram Classic. It preserves the classic interface and adds Ghost Mode, local message history, local folders, message filters and custom themes.
 
-It is based on Forkgram and inherits its quality-of-life tweaks, with no telemetry, no analytics and no third-party endpoints — all traffic goes only to Telegram's official servers.
+Usage statistics are off by default. If enabled and a reporting endpoint is configured, Hanako can send feature counts, selected settings, crash and error reports, app and device details, and a random installation ID. Feedback is separate and can be sent with usage statistics off. The map may request tiles directly from OpenStreetMap.

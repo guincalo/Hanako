@@ -12289,6 +12289,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         // the player's glass where the glass of the tabs is without it
         setTopMargin(topPanelLayout, tabsTop + dp(TABS_GLASS_INSET_DP) - TOP_PANEL_GLASS_TOP);
         setTopMargin(scrollSlidingTextTabStrip, tabsTop + shift);
+        if (pagesFullscreen) {
+            setTopMargin(shadowLine, tabsTop + shift + (customTabs() ? 0 : dp(48) - 1));
+        }
         setTopMargin(actionModeLayout, tabsTop + shift);
         setTopMargin(floatingDateView, tabsTop + dp(48 + 4) + shift);
         setTopMargin(searchTagsList, tabsTop + dp(4) + shift);
@@ -12331,11 +12334,14 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
     }
 
     private int getPagePaddingTop(int type) {
-        // [classic] #35: list content sits flush under the 48dp tab strip — dropped the redesign's extra dp(6) gap and the floating-bubble topLayoutPadding term. (Stories/archived offsets kept.)
+        // [classic] #35: flat tabs keep the 48dp strip without the redesign's extra gap.
+        // In a fullscreen host the list is moved up by pagesOverscanTop. Reserve both that
+        // offset and the host header above the tabs so the first rows start below the strip.
         // [classic] #97: but a top panel (the audio player bar) still needs its room, or it covers the
         // first row outright. The flat panel sits at 48-14dp with 21dp of top padding, so its content
         // ends at 48 + height + 7 — pass dp(7), and the list lands flush under the bar (cf. #117).
         return (
+            (pagesFullscreen ? pagesTabsTop + pagesOverscanTop : 0) +
             dp(48) +
             topLayoutPadding +
             getStoriesTabsPadding(type) +

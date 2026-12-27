@@ -1028,7 +1028,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         // swipe switches folders instead of opening the drawer (the drawer stays reachable from the
         // far-left edge / on the first tab). Without this the call hit BaseFragment's "return true"
         // and the drawer always won — which is exactly what issue #1 reports.
-        if (dialogsActivity != null) {
+        if (dialogsActivity != null && getCurrentVisibleFragment() == dialogsActivity) {
             return dialogsActivity.isDrawerOpenSwipeEnabled(event);
         }
         return true;

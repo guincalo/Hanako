@@ -1,12 +1,8 @@
-name: Hanako 2.05 build
+name: Hanako APK build
 
 on:
   push:
-    branches: [hanako-2.05]
     tags: ['v*']
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
@@ -14,30 +10,8 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  gate:
-    name: Skip commits a tag build covers
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      skip: ${{ steps.g.outputs.skip }}
-    steps:
-      - id: g
-        run: |
-          set -euo pipefail
-          SKIP=false
-          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}" 'v*' \
-                | awk '{print $1, $2}' | grep -E "^${GITHUB_SHA} refs/tags/v[^ ]*(\^\{\})?$" >/dev/null; then
-              SKIP=true
-            fi
-          fi
-          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
-
   build:
     name: Build APK
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -112,7 +86,7 @@ jobs:
         id: prep
         env:
           HAS_KEY: ${{ secrets.HANAKO_KEYSTORE_B64 != '' }}
-          SIGN_REFS: 'refs/heads/hanako-2.05 refs/heads/hanako-classic'
+          TRUSTED_ACTOR: ${{ github.repository == 'guincalo/Hanako' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner }}
         run: |
           set -euo pipefail
           APP_VN=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)
@@ -122,13 +96,11 @@ jobs:
           fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then LABEL="${GITHUB_REF_NAME}"; else LABEL="v${HV}-${APP_VN}-r${GITHUB_RUN_NUMBER}"; fi
           echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
-          ALLOWED=false
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then ALLOWED=true; fi
-          for r in ${SIGN_REFS}; do [ "${GITHUB_REF}" = "$r" ] && ALLOWED=true; done
-          if [ "${HAS_KEY}" = "true" ] && [ "${ALLOWED}" = "true" ]; then
+          if [[ "$TRUSTED_ACTOR" == true && "$HAS_KEY" == true &&
+                ( "$GITHUB_REF_TYPE" == tag || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/master ) ) ]]; then
             echo "private=true" >> "$GITHUB_OUTPUT"; echo "suffix=" >> "$GITHUB_OUTPUT"
           else
-            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::no release key for a tag build"; exit 1; fi
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::tag signing requires the repository owner and a configured release key"; exit 1; fi
             echo "private=false" >> "$GITHUB_OUTPUT"; echo "suffix=-UNOFFICIAL-debugkey" >> "$GITHUB_OUTPUT"
           fi
 
@@ -209,9 +181,12 @@ jobs:
         id: out
         env:
           EXPECTED_CERT: ${{ vars.HANAKO_CERT_SHA256 }}
+          CANDIDATE_LABEL: ${{ steps.prep.outputs.label }}
+          CANDIDATE_SUFFIX: ${{ steps.prep.outputs.suffix }}
+          RELEASE_SIGNED: ${{ steps.prep.outputs.private }}
         run: |
           set -euo pipefail
-          NAME="Hanako-${{ steps.prep.outputs.label }}-arm64-v8a${{ steps.prep.outputs.suffix }}.apk"
+          NAME="Hanako-${CANDIDATE_LABEL}-arm64-v8a${CANDIDATE_SUFFIX}.apk"
           mkdir -p dist
           cp "${APK}" "dist/${NAME}"
           (cd dist && sha256sum "${NAME}" > "${NAME}.sha256")
@@ -219,10 +194,26 @@ jobs:
           if [ -n "${APKSIGNER}" ]; then
             CERT=$("${APKSIGNER}" verify --print-certs "dist/${NAME}" | grep -m1 'SHA-256 digest' | awk '{print $NF}' || true)
             echo "Signing cert SHA-256: ${CERT}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "${{ steps.prep.outputs.private }}" = "true" ] && [ -n "${EXPECTED_CERT}" ] && [ "${CERT,,}" != "${EXPECTED_CERT,,}" ]; then
+            if [ "${RELEASE_SIGNED}" = "true" ] && [ -n "${EXPECTED_CERT}" ] && [ "${CERT,,}" != "${EXPECTED_CERT,,}" ]; then
               echo "::error::Signing certificate ${CERT} is not the expected Hanako certificate."; exit 1
             fi
           fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$RELEASE_SIGNED" == true ]]
+            [[ "$EXPECTED_CERT" =~ ^[0-9a-fA-F]{64}$ ]]
+            test -x "$APKSIGNER"
+            CERTS=$("$APKSIGNER" verify --print-certs "dist/$NAME" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+            [[ "$CERTS" == "${EXPECTED_CERT,,}" ]]
+            [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+            printf '%s\n' "$GITHUB_SHA" > dist/source-commit.txt
+            printf '%s\n' "$CERTS" > dist/signing-cert.sha256
+          fi
+          SIGNED=()
+          if [ "${RELEASE_SIGNED}" = "true" ]; then SIGNED=(--release-signed); fi
+          python3 scripts/release_gate.py record \
+            --apk "dist/${NAME}" --commit "$(git rev-parse HEAD)" --tag "${CANDIDATE_LABEL}" \
+            --build-run "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}" \
+            --output dist/release-candidate.json "${SIGNED[@]}"
           echo "apk_name=${NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK
@@ -232,3 +223,81 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  draft-release:
+    name: Create a verified release draft
+    needs: build
+    if: >-
+      github.repository == 'guincalo/Hanako' &&
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download this run's signed APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hanako-2.05-arm64
+          path: dist
+
+      - name: Create draft for owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT: ${{ vars.HANAKO_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-fA-F]{64}$ ]]
+
+          # The owner creates an annotated tag with the release notes.
+          repo="repos/$GITHUB_REPOSITORY"
+          tag_ref() { gh api "$repo/git/ref/tags/$tag"; }
+          tag_obj=$(tag_ref | jq -er '.object | select(.type == "tag") | .sha')
+          tag_data=$(gh api "$repo/git/tags/$tag_obj")
+          jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha' <<< "$tag_data" >/dev/null
+
+          cd dist
+          apk="Hanako-$tag-arm64-v8a.apk"
+          files=("$apk" "$apk.sha256" source-commit.txt signing-cert.sha256 release-candidate.json)
+          for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
+          [[ "$(cat source-commit.txt)" == "$GITHUB_SHA" ]]
+          [[ "$(cat signing-cert.sha256)" == "${EXPECTED_CERT,,}" ]]
+          digest=$(sha256sum -- "$apk" | cut -d ' ' -f1)
+          printf '%s  %s\n' "$digest" "$apk" | cmp - "$apk.sha256"
+          build_run="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          jq -e --arg apk "$apk" --arg digest "$digest" --arg commit "$GITHUB_SHA" \
+            --arg tag "$tag" --arg run "$build_run" \
+            '.apk == $apk and .sha256 == $digest and .commit == $commit and
+             .tag == $tag and .release_signed == true and .build_run == $run' release-candidate.json >/dev/null
+
+          # Draft creation has no overwrite path. Failed drafts need owner review.
+          releases=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$tag" <<< "$releases"; then
+            echo "::error::Release or draft already exists for $tag"; exit 1
+          fi
+          notes="$RUNNER_TEMP/hanako-release-notes.md"
+          jq -er '.message | select(length > 0)' <<< "$tag_data" |
+            sed '/^-----BEGIN .* SIGNATURE-----$/,$d' > "$notes"
+          grep -q '[^[:space:]]' "$notes"
+          printf '\n\nSource commit: `%s`\nAPK signing certificate SHA-256: `%s`\n' \
+            "$GITHUB_SHA" "${EXPECTED_CERT,,}" >> "$notes"
+          gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "Hanako ${tag#v}" --notes-file "$notes"
+
+          draft=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[] | @json' |
+            jq -se --arg tag "$tag" 'map(select(.tag_name == $tag)) | select(length == 1) | .[0]')
+          jq -e '.draft == true and .author.login == "github-actions[bot]" and (.assets | length) == 5' <<< "$draft" >/dev/null
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum -- "$file" | cut -d ' ' -f1)"
+            size=$(wc -c < "$file")
+            jq -e --arg name "$file" --arg digest "$digest" --argjson size "$size" \
+              'any(.assets[]; .name == $name and .digest == $digest and .size == $size and .state == "uploaded")' <<< "$draft" >/dev/null
+          done
+          [[ "$(tag_ref | jq -er '.object.sha')" == "$tag_obj" ]]
+          echo "Verified release draft, waiting for owner publication: $(jq -er .html_url <<< "$draft")" >> "$GITHUB_STEP_SUMMARY"

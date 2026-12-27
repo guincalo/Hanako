@@ -6,8 +6,8 @@
       - `sudo apt install google-android-platform-36-installer google-android-build-tools-36.0.0-installer google-android-ndk-r27c-installer openjdk-21-jdk-headless`
 
 2. Don't forget to include the submodules when you clone:
-      - For the exact version published as Hanako 2.05: `git clone --branch v2.05 --recursive https://github.com/guincalo/Hanako.git`.
-      - To build the current 2.05 branch instead, substitute `hanako-2.05` for `v2.05`.
+      - For a published release, clone its exact tag (for example 2.06): `git clone --branch v2.06 --recursive https://github.com/guincalo/Hanako.git`.
+      - To build another revision, check it out and run `git submodule update --init --recursive`.
 
 3. Build the native dependencies (BoringSSL, OpenH264, Opus, libvpx, dav1d, FFmpeg, tlottie and TDLib):
       - Go to the `TMessagesProj/jni` folder and execute the following (define the paths to your NDK and SDK):
@@ -25,7 +25,8 @@
       Gradle runs the same steps automatically through `TMessagesProj/jni/prepare.py`.
 
       Keep both NDKs installed: Hanako native dependencies use r27c (27.2.12479018); Media3 Gradle configuration also needs r28c (28.2.13676358).
-      The compile-check workflow skips native builds and runs release JVM tests with `-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false :TMessagesProj:testReleaseUnitTest`.
+      [Hanako compile check](.github/workflows/hanako-2.05-check.yml) is available for pull requests, development pushes and manual runs. It skips native dependency builds and runs `:TMessagesProj:compileReleaseJavaWithJavac` and `:TMessagesProj_App:compileAfatFd_v8aReleaseJavaWithJavac`; it does not run JVM tests or produce an APK.
+      Even for this compile-only check, the pinned `TMessagesProj_Modules/media` and `TMessagesProj_Modules/jlatexmath` submodules must be present. The Media3 settings build also needs Gradle plugin `org.gradle.kotlin.kotlin-dsl` 6.7.13 resolvable from the configured repository or cache.
 
 4. If you want to publish a modified version of Telegram:
       - You should get **your own API key** here: https://core.telegram.org/api/obtaining_api_id and edit a file called `gradle.properties` in the source root directory.
@@ -40,10 +41,16 @@
 
 The project can be built with Android Studio or from the command line with gradle:
 
-For the Hanako 2.05 branch, the APK workflow builds the `afatFd_v8aRelease` flavor:
+[Hanako APK build](.github/workflows/hanako-2.05.yml) runs manually or on version tags and builds the `afatFd_v8aRelease` flavor:
 
 ```sh
 ./gradlew --no-daemon -Parm64-v8a -PunsignedCiRelease=true :TMessagesProj_App:assembleAfatFd_v8aRelease
 ```
 
 For CI-specific Google Play/ABI configuration and release signing, see [the build workflow](.github/workflows/hanako-2.05.yml). A locally built APK is not interchangeable with the published, release-signed APK. See [RELEASING.md](RELEASING.md) before publishing.
+
+## Test APK in CI
+
+The repository owner can run [Hanako debug APK](.github/workflows/hanako-debug.yml) manually from `master`, selecting the full source commit SHA. The workflow checks out that exact commit and records it in the artifact.
+
+The APK uses the separate package `moe.hanako.chan.test` and a disposable signing key. It installs alongside stable Hanako, but test APKs from different runs cannot update each other. The workflow does not publish a release.

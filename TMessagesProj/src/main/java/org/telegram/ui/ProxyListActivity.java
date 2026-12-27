@@ -388,9 +388,12 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
 
     @Override
     public View createView(Context context) {
+        useClassicSimpleActionBar(true);
         setHasOwnBackground(true);
         simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
         simpleActionBar.setTitle(getString(R.string.ProxySettings));
+        simpleActionBar.getTitleTextView().setGravity(
+                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
         if (parentLayout != null && parentLayout.isLayersLayout()) {
             simpleActionBar.setOccupyStatusBar(false);
         }
@@ -407,6 +410,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray, getResourceProvider());
 
         listView = new RecyclerListView(context);
         // [classic] #5: flat full-width rows — zero the modern card inset+radius (see ThemeActivity).

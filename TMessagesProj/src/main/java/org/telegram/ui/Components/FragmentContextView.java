@@ -32,6 +32,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -1034,6 +1035,14 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
     private int playButtonFilterColor, closeButtonFilterColor, lastSpeedButtonColor;
 
     public void updateColors() {
+        if (frameLayout != null && Integer.valueOf(Theme.key_inappPlayerBackground).equals(frameLayout.getTag())
+                && frameLayout.getBackground() instanceof ColorDrawable) {
+            final ColorDrawable background = (ColorDrawable) frameLayout.getBackground();
+            final int backgroundColor = getThemedColor(Theme.key_inappPlayerBackground);
+            if (background.getColor() != backgroundColor) {
+                background.setColor(backgroundColor);
+            }
+        }
         capsuleBlobDrawable.updateColors();  // final field, initialized before the constructor body
         float currentPlaybackSpeed = MediaController.getInstance().getPlaybackSpeed(isMusic);
         final int color = getThemedColor(!equals(currentPlaybackSpeed, 1.0f) ? Theme.key_featuredStickers_addButtonPressed : Theme.key_inappPlayerClose);

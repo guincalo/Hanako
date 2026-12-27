@@ -13,6 +13,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
@@ -22,6 +23,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.RadioColorCell;
 import org.telegram.ui.Components.LayoutHelper;
@@ -61,6 +63,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
     public static final int PAGE_DELETED = 2;
     public static final int PAGE_PRIVACY = 3;
     public static final int PAGE_APPEARANCE = 4;
+    private static final int SEARCH_PAGE_FILTERS = 5;
 
     private static final int ID_NAV_BASE = 100;
     private static final int ID_BACKUP = 110;
@@ -128,6 +131,45 @@ public class HanakoSettingsActivity extends UniversalFragment {
 
     public static void open(BaseFragment from, int page) {
         if (from != null) presentForAccount(from, new HanakoSettingsActivity(page));
+    }
+
+    public interface UiSearchSink {
+        void add(int guid, String title, String path, Runnable open, java.util.function.Predicate<String> match);
+    }
+
+    /** Feed native Classic settings search from ordinary Hanako menu metadata. */
+    public static void appendUiSearchResults(BaseFragment from, UiSearchSink sink) {
+        HanakoSettingsActivity source = new HanakoSettingsActivity(PAGE_APPEARANCE);
+        source.setCurrentAccount(from.getCurrentAccount());
+        ArrayList<Row> rows = new ArrayList<>();
+        source.fillAppearance(source.new Rows(PAGE_APPEARANCE, null, rows));
+        Rows privacy = source.new Rows(PAGE_PRIVACY, null, rows);
+        privacy.header(R.string.HanakoHubChats);
+        source.fillMessageDetails(privacy);
+        privacy.footer(0);
+        source.fillFiltersLink(privacy);
+        source.fillSendPrompts(privacy);
+        PlusMessageFiltersActivity.appendSearchRows(SEARCH_PAGE_FILTERS, rows);
+        for (Row row : rows) {
+            int guid = row.id == ID_HIDE_PREMIUM_PROMO ? 2007 : row.id == ID_HIDE_SPONSORED_ADS ? 2008 : 3000 + row.id;
+            sink.add(guid, row.title, row.path, () -> openUiSearchRow(from, row),
+                    query -> row.matches(HanakoSettingsSearch.tokens(query)));
+        }
+    }
+
+    private static void openUiSearchRow(BaseFragment from, Row row) {
+        if (row.page == SEARCH_PAGE_FILTERS || (row.page == PAGE_PRIVACY && row.id == ID_FILTERS)) {
+            int highlight = row.page == SEARCH_PAGE_FILTERS ? row.id : 0;
+            from.presentFragment(new PlusMessageFiltersActivity(from.getCurrentAccount(), highlight));
+        } else {
+            openRow(from, row);
+        }
+    }
+
+    private static void openRow(BaseFragment from, Row row) {
+        HanakoSettingsActivity target = new HanakoSettingsActivity(row.page);
+        target.pendingRow = row;
+        presentForAccount(from, target);
     }
 
     // BaseFragment defaults to the globally selected account, not the presenting screen's.
@@ -231,9 +273,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             actionBar.closeSearchField();
             highlight(result);
         } else {
-            HanakoSettingsActivity target = new HanakoSettingsActivity(result.page);
-            target.pendingRow = result;
-            presentForAccount(this, target);
+            openRow(this, result);
         }
     }
 
@@ -499,11 +539,10 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.header(R.string.HanakoHubChats);
         rows.check(ID_PREFER_SECRET, R.string.MercurygramPreferSecretChats, R.string.MercurygramPreferSecretChatsAbout,
                 () -> getUserConfig().mg.preferSecretChats);
-        rows.check(ID_DETAILS_MENU, R.string.MercurygramMessageDetailsMenu, () -> getUserConfig().mg.messageDetailsMenu);
+        fillMessageDetails(rows);
         rows.footer(0);
 
-        rows.button(ID_FILTERS, R.drawable.msg_archive_hide, R.string.PlusF04Title, HanakoSettingsActivity::filtersSummary);
-        rows.sharedFooter(0);
+        fillFiltersLink(rows);
 
         rows.header(R.string.HanakoActivityHints);
         Row hints = rows.check(ID_LAST_SEEN_ON, R.string.HnkLastSeenHintsTitle, () -> HnkLastSeen.isEnabled(acc));
@@ -516,6 +555,19 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.check(ID_SHOW_REG, R.string.PlusF14ShowRegDate, () -> PlusProfileInfo.isShowRegDate());
         rows.sharedFooter(R.string.PlusF14About);
 
+        fillSendPrompts(rows);
+    }
+
+    private void fillMessageDetails(Rows rows) {
+        rows.check(ID_DETAILS_MENU, R.string.MercurygramMessageDetailsMenu, () -> getUserConfig().mg.messageDetailsMenu);
+    }
+
+    private void fillFiltersLink(Rows rows) {
+        rows.button(ID_FILTERS, R.drawable.msg_archive_hide, R.string.PlusF04Title, HanakoSettingsActivity::filtersSummary);
+        rows.sharedFooter(0);
+    }
+
+    private void fillSendPrompts(Rows rows) {
         rows.header(R.string.PlusPromptHeader);
         for (int k = 0; k < PlusSendPrompts.KIND_COUNT; k++) {
             final int kind = k;
@@ -545,7 +597,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.check(ID_CHAR_COUNTER, R.string.MercurygramShowCharCounter, () -> getUserConfig().mg.showCharCounter);
         rows.check(ID_HIDE_CHAT_KB, R.string.HideChatKeyboard, () -> getUserConfig().mg.hideChatKeyboard);
         rows.sharedCheck(ID_MESSAGE_SHOT, R.string.PlusMessageShotSetting, PlusMessageShot::isEnabled);
-        rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, () -> SharedConfig.mg_disableProximitySensor);
+        rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, SharedConfig::isMgProximitySensorDisabled);
         rows.footer(0);
     }
 
@@ -655,11 +707,15 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 break;
             case ID_APPLY_RIN:
             case ID_APPLY_HANAKO:
-                boolean night = item.id == ID_APPLY_RIN;
-                Theme.ThemeInfo theme = Theme.getTheme(night ? "Rin" : "Hanako");
+                Theme.ThemeInfo theme = Theme.getTheme(item.id == ID_APPLY_RIN ? "Rin" : "Hanako");
                 if (theme != null) {
-                    NotificationCenter.getGlobalInstance().postNotificationName(
-                            NotificationCenter.needSetDayNightTheme, theme, night, null, -1);
+                    ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Context.MODE_PRIVATE)
+                            .edit().putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).commit();
+                    if (theme == Theme.getCurrentTheme()) return;
+                    // A manual dark palette is not the automatic night-theme slot.
+                    Theme.switchThemeWithReveal(theme, false, -1, view);
+                    EmojiThemes.saveCustomTheme(theme, theme.currentAccentId);
+                    Theme.turnOffAutoNight(this);
                 }
                 break;
             case ID_HIDE_PREMIUM_PROMO:
@@ -675,11 +731,8 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 refresh();
                 break;
             case ID_PITCH_BLACK:
-                Theme.setPitchBlack(!Theme.isPitchBlackEnabled());
-                refresh();
-                break;
             case ID_PITCH_BLACK_WP:
-                Theme.setPitchBlackWallpaper(!Theme.isPitchBlackWallpaperEnabled());
+                Theme.togglePitchBlack(item.id == ID_PITCH_BLACK_WP);
                 refresh();
                 break;
             case ID_MESSAGE_SHOT:

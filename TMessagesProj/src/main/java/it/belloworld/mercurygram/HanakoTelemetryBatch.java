@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Snapshot/ack operations run under the telemetry lock; no batch bookkeeping goes on the wire. */
 final class HanakoTelemetryBatch {
@@ -23,6 +25,11 @@ final class HanakoTelemetryBatch {
     HanakoTelemetryBatch(JSONObject queue, boolean passive, boolean includeToday, boolean includeFeedback,
                          String today, int maxDays)
             throws JSONException {
+        this(queue, passive, includeToday, includeFeedback, null, today, maxDays);
+    }
+
+    HanakoTelemetryBatch(JSONObject queue, boolean passive, boolean includeToday, boolean includeFeedback,
+                         JSONObject onlyNote, String today, int maxDays) throws JSONException {
         this.queue = queue;
         this.passive = passive;
         JSONArray outDays = new JSONArray();
@@ -48,7 +55,7 @@ final class HanakoTelemetryBatch {
             JSONArray liveErrors = queue.getJSONArray("errors");
             for (int i = 0; i < liveErrors.length(); i++) {
                 JSONObject error = liveErrors.getJSONObject(i);
-                outErrors.put(copy(error));
+                outErrors.put(errorWithoutProse(error));
                 errors.put(error, error.optInt("count", 1));
                 errorOrder.add(error);
             }
@@ -57,10 +64,34 @@ final class HanakoTelemetryBatch {
             JSONArray liveFeedback = queue.getJSONArray("feedback");
             for (int i = 0; i < liveFeedback.length(); i++) {
                 JSONObject note = liveFeedback.getJSONObject(i);
+                if (onlyNote != null && note != onlyNote) continue;
                 outFeedback.put(copy(note));
                 feedback.put(note, true);
             }
         }
+    }
+
+    private static final Pattern FRAME = Pattern.compile("([A-Za-z0-9_.$<>-]{1,250})\\([^()]{0,255}:(-?\\d{1,10})\\)");
+    private static final Pattern CAUSE = Pattern.compile("Caused by: ([A-Za-z0-9_.$]{1,250})(?::.*)?");
+
+    /** Keep only structured locations and types, even for reports queued by older builds. */
+    static JSONObject errorWithoutProse(JSONObject error) throws JSONException {
+        JSONObject clean = copy(error).put("message", "");
+        JSONArray old = error.optJSONArray("stack");
+        JSONArray stack = new JSONArray();
+        if (old != null) {
+            for (int i = 0; i < old.length() && stack.length() < 25; ++i) {
+                String value = old.optString(i);
+                Matcher frame = FRAME.matcher(value);
+                if (frame.matches()) {
+                    stack.put(frame.group(1) + "(?:" + frame.group(2) + ")");
+                } else {
+                    Matcher cause = CAUSE.matcher(value);
+                    if (cause.matches()) stack.put("Caused by: " + cause.group(1));
+                }
+            }
+        }
+        return clean.put("stack", stack);
     }
 
     private static JSONObject copy(JSONObject value) throws JSONException {

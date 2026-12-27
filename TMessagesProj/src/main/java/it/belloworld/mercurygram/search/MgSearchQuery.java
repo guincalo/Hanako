@@ -51,7 +51,7 @@ public class MgSearchQuery {
                 rest.append(token);
             }
         }
-        result.q = rest.toString();
+        result.q = result.hasOperators() || result.fromUsername != null ? rest.toString() : raw;
         if (result.hasOperators()) {
             HanakoTelemetry.count(HanakoTelemetry.SEARCH_OPERATOR);
         }
@@ -89,7 +89,7 @@ public class MgSearchQuery {
                     return false;
                 }
                 int start = startOfDay(day);
-                int end = startOfDay(day.plusDays(1));
+                int end = start > 0 ? startOfDay(day.plusDays(1)) : 0;
                 if (start <= 0 || end <= 0) {
                     return false;
                 }

@@ -24,7 +24,7 @@ public class AnimationNotificationsLocker {
         }
         int currentAccount = UserConfig.selectedAccount;
         if (this.currentAccount != currentAccount) {
-            NotificationCenter.getInstance(currentAccount).onAnimationFinish(notificationsIndex);
+            NotificationCenter.getInstance(this.currentAccount).onAnimationFinish(notificationsIndex);
             notificationsIndex = -1;
             this.currentAccount = currentAccount;
         }

@@ -93,6 +93,7 @@ public class AutoDeleteMessagesActivity extends BaseFragment implements Notifica
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray);
 
         // [classic] #43: revert the redesign SectionsScrollView (rounded inset cards) to the classic flat ScrollView list.
         ScrollView scrollView = new ScrollView(getContext());

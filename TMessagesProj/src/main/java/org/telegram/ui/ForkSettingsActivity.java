@@ -26,6 +26,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.forkgram.FolderIcons;
@@ -45,6 +46,7 @@ import org.telegram.messenger.forkgram.ForkOfflineTranscribe;
 import org.telegram.messenger.forkgram.ForkOfflineTranslate;
 import org.telegram.messenger.forkgram.ForkSettings;
 import org.telegram.messenger.forkgram.ImportedVoiceWaveform;
+import org.telegram.messenger.forkgram.KeywordFilter;
 import org.telegram.messenger.forkgram.DrawerItemsHelper;
 import org.telegram.messenger.forkgram.ForkSettingsLock;
 import org.telegram.messenger.forkgram.HiddenAccountHelper;
@@ -133,6 +135,10 @@ public class ForkSettingsActivity extends BaseFragment {
     public static final int ID_SHOW_AI_SUMMARY = 900; // [classic] #118
     public static final int ID_HIDE_GIFT_BUTTON = 901; // [classic] #104
     public static final int ID_CLASSIC_BLUE_HEADER = 902; // [classic] #112
+    public static final int ID_KEYWORD_FILTER_WORDS = 903; // [classic] #126
+    public static final int ID_KEYWORD_FILTER_GROUPS = 904;
+    public static final int ID_KEYWORD_FILTER_CHANNELS = 905;
+    public static final int ID_KEYWORD_FILTER_PRIVATE = 906;
 
     public static final int ID_DISABLE_QUICK_REACTION = 40;
     public static final int ID_HIDE_MESSAGE_REACTIONS = 41;
@@ -199,6 +205,8 @@ public class ForkSettingsActivity extends BaseFragment {
 
     private static final int REQUEST_EXPORT_SETTINGS = 7311;
     private static final int REQUEST_IMPORT_SETTINGS = 7312;
+    private int settingsExportAccount = -1;
+    private long settingsExportOwner;
 
     private UniversalRecyclerView listView;
     private ActionBarMenuItem searchItem;
@@ -674,6 +682,13 @@ public class ForkSettingsActivity extends BaseFragment {
         items.add(UItem.asShadow(LocaleController.getString(R.string.FolderTabsStyleInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.FilterChats)));
+        items.add(UItem.asSettingsCell(ID_KEYWORD_FILTER_WORDS, LocaleController.getString(R.string.ClassicKeywordFilter), null));
+        items.add(UItem.asButtonCheck(ID_KEYWORD_FILTER_GROUPS, LocaleController.getString(R.string.ClassicKeywordFilterGroups), null)
+            .setChecked(pref(KeywordFilter.GROUPS, false)));
+        items.add(UItem.asButtonCheck(ID_KEYWORD_FILTER_CHANNELS, LocaleController.getString(R.string.ClassicKeywordFilterChannels), null)
+            .setChecked(pref(KeywordFilter.CHANNELS, false)));
+        items.add(UItem.asButtonCheck(ID_KEYWORD_FILTER_PRIVATE, LocaleController.getString(R.string.ClassicKeywordFilterPrivate), null)
+            .setChecked(pref(KeywordFilter.PRIVATE, false)));
         items.add(UItem.asButtonCheck(ID_REPLACE_FORWARD, LocaleController.getString(R.string.ReplaceForward), LocaleController.getString(R.string.ReplaceForwardInfo))
             .setChecked(pref("replaceForward", true)).setMultiline(true));
         items.add(UItem.asButtonCheck(ID_MENTION_BY_NAME, LocaleController.getString(R.string.MentionByName), LocaleController.getString(R.string.MentionByNameInfo))
@@ -951,6 +966,17 @@ public class ForkSettingsActivity extends BaseFragment {
         } else if (id == ID_DEFAULT_FOLDER) {
             showDefaultFolderDialog();
 
+        } else if (id == ID_KEYWORD_FILTER_WORDS) {
+            showKeywordFilterDialog();
+        } else if (id == ID_KEYWORD_FILTER_GROUPS) {
+            toggle(KeywordFilter.GROUPS, item, view);
+            refreshKeywordNotifications();
+        } else if (id == ID_KEYWORD_FILTER_CHANNELS) {
+            toggle(KeywordFilter.CHANNELS, item, view);
+            refreshKeywordNotifications();
+        } else if (id == ID_KEYWORD_FILTER_PRIVATE) {
+            toggle(KeywordFilter.PRIVATE, item, view);
+            refreshKeywordNotifications();
         } else if (id == ID_REPLACE_FORWARD) {
             toggle("replaceForward", item, view);
         } else if (id == ID_MENTION_BY_NAME) {
@@ -1092,10 +1118,8 @@ public class ForkSettingsActivity extends BaseFragment {
         } else if (id == ID_VOICE_TIMECODES) {
             presentFragment(new VoiceTimecodesSettingsActivity());
 
-        } else if (id == ID_EXPORT_SETTINGS) {
-            exportSettings();
-        } else if (id == ID_IMPORT_SETTINGS) {
-            importSettings();
+        } else if (id == ID_EXPORT_SETTINGS || id == ID_IMPORT_SETTINGS) {
+            openSettingsPicker(id == ID_EXPORT_SETTINGS);
         } else if (id == ID_RESET_LAUNCHER_SHORTCUTS) {
             showResetLauncherShortcutsDialog();
         }
@@ -1345,6 +1369,46 @@ public class ForkSettingsActivity extends BaseFragment {
         if (button != null) {
             button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
         }
+    }
+
+    private void refreshKeywordNotifications() {
+        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; ++account) {
+            if (UserConfig.getInstance(account).isClientActivated()
+                    && !HiddenAccountHelper.isAccountHidden(account)
+                    && (org.telegram.messenger.SharedConfig.showNotificationsForAllAccounts
+                        || account == UserConfig.selectedAccount)) {
+                org.telegram.messenger.NotificationsController.getInstance(account).showNotifications();
+            }
+        }
+    }
+
+    private void showKeywordFilterDialog() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        EditTextBoldCursor input = new EditTextBoldCursor(context);
+        input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        input.setSingleLine(false);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4096)});
+        input.setText(prefs().getString(KeywordFilter.WORDS, ""));
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(AndroidUtilities.dp(24), 0, AndroidUtilities.dp(24), 0);
+        layout.addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        showDialog(new AlertDialog.Builder(context)
+                .setTitle(LocaleController.getString(R.string.ClassicKeywordFilter))
+                .setMessage(LocaleController.getString(R.string.ClassicKeywordFilterInfo))
+                .setView(layout)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.Save), (dialog, which) -> {
+                    prefs().edit().putString(KeywordFilter.WORDS, input.getText().toString()).apply();
+                    listView.adapter.update(false);
+                    refreshKeywordNotifications();
+                }).create());
     }
 
     private void showCustomTitleDialog(View view) {
@@ -1792,26 +1856,30 @@ public class ForkSettingsActivity extends BaseFragment {
         }
     }
 
-    private void exportSettings() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("application/json");
-            intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
-            startActivityForResult(intent, REQUEST_EXPORT_SETTINGS);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
+    private boolean canOpenSettingsPicker(Activity activity) {
+        return activity != null && getParentLayout() != null && !isFinished && !isPaused()
+                && !activity.isFinishing() && !activity.isDestroyed();
     }
 
-    private void importSettings() {
+    private void openSettingsPicker(boolean export) {
+        Activity activity = null;
         try {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            activity = getParentActivity();
+            if (!canOpenSettingsPicker(activity)) return;
+            Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_GET_CONTENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("*/*");
-            startActivityForResult(intent, REQUEST_IMPORT_SETTINGS);
+            intent.setType(export ? "application/json" : "*/*");
+            if (export) {
+                settingsExportAccount = currentAccount;
+                settingsExportOwner = UserConfig.getInstance(currentAccount).getClientUserId();
+                intent.putExtra(Intent.EXTRA_TITLE, "forkgram_settings.json");
+            }
+            startActivityForResult(intent, export ? REQUEST_EXPORT_SETTINGS : REQUEST_IMPORT_SETTINGS);
         } catch (Exception e) {
             FileLog.e(e);
+            if (canOpenSettingsPicker(activity)) {
+                Toast.makeText(activity, LocaleController.getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -1834,30 +1902,91 @@ public class ForkSettingsActivity extends BaseFragment {
         Uri uri = data.getData();
         Context context = ApplicationLoader.applicationContext;
         if (requestCode == REQUEST_EXPORT_SETTINGS) {
+            if (!sameSettingsAccount(settingsExportAccount, settingsExportOwner)) {
+                showSettingsBackupInfo(LocaleController.getString(R.string.ErrorOccurred));
+                return;
+            }
             try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
-                if (out != null) {
-                    out.write(SettingsBackup.export(context).getBytes(StandardCharsets.UTF_8));
-                    out.flush();
+                if (out == null) {
+                    throw new java.io.IOException("No settings export output stream");
                 }
-                showSettingsBackupInfo(LocaleController.getString(R.string.ExportSettingsDone));
+                out.write(SettingsBackup.export(context, settingsExportAccount).getBytes(StandardCharsets.UTF_8));
+                out.flush();
             } catch (Exception e) {
                 FileLog.e(e);
-                showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+                showSettingsBackupInfo(LocaleController.getString(R.string.ErrorOccurred));
+                return;
             }
+            showSettingsBackupInfo(LocaleController.getString(R.string.ExportSettingsDone));
         } else if (requestCode == REQUEST_IMPORT_SETTINGS) {
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            try {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int read;
-                while (in != null && (read = in.read(buffer)) != -1) {
-                    baos.write(buffer, 0, read);
+                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new java.io.IOException("No settings import input stream");
+                    }
+                    byte[] buffer = new byte[4096];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        baos.write(buffer, 0, read);
+                    }
                 }
-                boolean ok = SettingsBackup.restore(context, new String(baos.toByteArray(), StandardCharsets.UTF_8));
-                showSettingsBackupInfo(LocaleController.getString(ok ? R.string.ImportSettingsRestart : R.string.ImportSettingsError));
+                String json = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                if (SettingsBackup.hasAccountDisplay(json)) {
+                    chooseSettingsImportAccount(json);
+                } else {
+                    restoreSettings(json, -1, 0);
+                }
             } catch (Exception e) {
                 FileLog.e(e);
                 showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
             }
+        }
+    }
+
+    private boolean sameSettingsAccount(int account, long owner) {
+        return account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT && owner != 0
+                && UserConfig.getInstance(account).isClientActivated()
+                && UserConfig.getInstance(account).getClientUserId() == owner;
+    }
+
+    private void chooseSettingsImportAccount(String json) {
+        Activity activity = getParentActivity();
+        if (activity == null || isFinished) return;
+        ArrayList<Integer> accounts = new ArrayList<>();
+        HiddenAccountHelper.collectVisibleAccountNumbers(accounts);
+        accounts.removeIf(account -> !UserConfig.getInstance(account).isClientActivated());
+        if (accounts.isEmpty()) {
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+            return;
+        }
+        CharSequence[] names = new CharSequence[accounts.size()];
+        long[] owners = new long[accounts.size()];
+        for (int i = 0; i < accounts.size(); i++) {
+            UserConfig config = UserConfig.getInstance(accounts.get(i));
+            names[i] = LocaleController.formatString(R.string.HanakoSettingsImportAccountLabel,
+                    accounts.get(i) + 1, org.telegram.messenger.UserObject.getUserName(config.getCurrentUser()));
+            owners[i] = config.getClientUserId();
+        }
+        showDialog(new AlertDialog.Builder(activity, getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.HanakoSettingsImportAccount))
+                .setMessage(LocaleController.getString(R.string.HanakoSettingsImportAccountInfo))
+                .setItems(names, (dialog, which) -> restoreSettings(json, accounts.get(which), owners[which]))
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null).create());
+    }
+
+    private void restoreSettings(String json, int account, long owner) {
+        if (getParentActivity() == null || isFinished) return;
+        if (account >= 0 && !sameSettingsAccount(account, owner)) {
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
+            return;
+        }
+        try {
+            boolean ok = SettingsBackup.restore(ApplicationLoader.applicationContext, json, account);
+            showSettingsBackupInfo(LocaleController.getString(ok ? R.string.ImportSettingsRestart : R.string.ImportSettingsError));
+        } catch (Exception e) {
+            FileLog.e(e);
+            showSettingsBackupInfo(LocaleController.getString(R.string.ImportSettingsError));
         }
     }
 

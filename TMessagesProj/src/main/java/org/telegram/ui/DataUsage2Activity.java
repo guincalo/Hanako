@@ -128,9 +128,9 @@ public class DataUsage2Activity extends BaseFragment {
         listTopOverlay = new View(context);
         frameLayout.addView(listTopOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
         ViewGroup.LayoutParams layoutParams = listTopOverlay.getLayoutParams();
-        layoutParams.height = insetTop + ActionBar.getCurrentActionBarHeight() + dp(44);
+        layoutParams.height = simpleActionBar.getClassicHeaderBottom() + dp(56);
 
-        tabsContainer.setTranslationY(BaseFragmentSimpleGlass.getPillGlassTop(insetTop) - dp(9.66f));
+        tabsContainer.setTranslationY(simpleActionBar.getClassicHeaderBottom());
         tabsContainer.addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36 + 6 + 6));
         tabsContainer.setPadding(dp(4), dp(4), dp(4), dp(4));
         tabsContainer.setBackground(getBaseSimpleGlass().factory
@@ -380,7 +380,8 @@ public class DataUsage2Activity extends BaseFragment {
         private CacheChart chart;
 
         public void checkInsets() {
-            BaseFragmentSimpleGlass.setListViewParams(this, insetTop, insetBottom, ActionBar.getCurrentActionBarHeight() + dp(42), 0);
+            BaseFragmentSimpleGlass.setListViewParams(this, insetTop, insetBottom,
+                    simpleActionBar.getClassicHeaderBottom() - insetTop + dp(56), 0);
         }
 
         private String formatPercent(int percent) {
@@ -1190,9 +1191,9 @@ public class DataUsage2Activity extends BaseFragment {
         this.insetTop = top;
         this.insetBottom = bottom;
 
-        tabsContainer.setTranslationY(BaseFragmentSimpleGlass.getPillGlassTop(insetTop) - dp(9.66f));
+        tabsContainer.setTranslationY(simpleActionBar.getClassicHeaderBottom());
         ViewGroup.LayoutParams layoutParams = listTopOverlay.getLayoutParams();
-        layoutParams.height = insetTop + ActionBar.getCurrentActionBarHeight() + dp(44);
+        layoutParams.height = simpleActionBar.getClassicHeaderBottom() + dp(56);
 
         for (ListView listView : listViews) {
             listView.checkInsets();

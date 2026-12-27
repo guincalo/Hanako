@@ -180,7 +180,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         return classicSolidHeader;
     }
 
-    int getClassicHeaderBottom() {
+    public int getClassicHeaderBottom() {
         return getRowTop() + getRowHeight();
     }
 

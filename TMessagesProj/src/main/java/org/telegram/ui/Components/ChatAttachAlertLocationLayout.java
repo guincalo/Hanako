@@ -1150,7 +1150,8 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
     }
 
     private int getDefaultBottomInset() {
-        return hasTabs() ? listPaddingBottom + AndroidUtilities.dp(8) : getMinBottomInset();
+        // [classic] #156: reserve the actual attach-type strip above the location cards.
+        return hasTabs() ? Math.max(listPaddingBottom, parentAlert.getTypeButtonsHeight()) + AndroidUtilities.dp(8) : getMinBottomInset();
     }
 
     private int getMinBottomInset() {

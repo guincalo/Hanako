@@ -1,8 +1,12 @@
 name: Hanako debug APK
 
 "on":
-  push:
-    branches: [hanako-debug]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA to build
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,7 +17,12 @@ concurrency:
 
 jobs:
   apk:
-    if: github.repository == 'guincalo/Hanako' && github.ref == 'refs/heads/hanako-debug'
+    if: >-
+      github.repository == 'guincalo/Hanako' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -21,13 +30,32 @@ jobs:
       CARGO_BUILD_JOBS: "2"
 
     steps:
+      - name: Select source commit
+        id: source
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Enter a full lowercase commit SHA."; exit 1; }
+          printf 'sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
       - name: Check runner disk space
         run: df -h .
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.source.outputs.sha }}
           submodules: recursive
           persist-credentials: false
+
+      - name: Verify source commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]] || { echo "::error::Checkout does not match the selected commit."; exit 1; }
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -67,9 +95,8 @@ jobs:
           shopt -s inherit_errexit
           key=$(
             {
-              printf '%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageVersion:-unknown}" arm64-v8a
+              printf '%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageVersion:-unknown}" arm64-v8a "$GITHUB_WORKFLOW_SHA"
               git rev-parse HEAD:TMessagesProj/jni
-              sed -n '/name: Build the ARM64 test package/,/^      - name:/p' .github/workflows/hanako-debug.yml
               git ls-files -s -- '*.gradle' '*.gradle.kts' '*gradle.properties' \
                 '*.versions.toml' '*gradle.lockfile' gradle/wrapper buildSrc
               awk '{print $1, $2}' "$RUNNER_TEMP/submodule-pins"
@@ -282,7 +309,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hanako-debug-arm64-${{ github.sha }}
+          name: hanako-debug-arm64-${{ steps.source.outputs.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 3

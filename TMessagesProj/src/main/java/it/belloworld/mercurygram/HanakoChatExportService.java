@@ -356,18 +356,20 @@ public class HanakoChatExportService extends Service {
     }
 
     /** Deletes a partial export folder (after Cancel → Delete). Off the UI thread. */
-    public static void deleteExport(Uri exportDir, Runnable done) {
+    public static void deleteExport(Uri exportDir, java.util.function.Consumer<Boolean> done) {
         if (exportDir == null) {
-            if (done != null) AndroidUtilities.runOnUIThread(done);
+            if (done != null) AndroidUtilities.runOnUIThread(() -> done.accept(false));
             return;
         }
         org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+            boolean deleted = false;
             try {
-                DocumentsContract.deleteDocument(ApplicationLoader.applicationContext.getContentResolver(), exportDir);
+                deleted = DocumentsContract.deleteDocument(ApplicationLoader.applicationContext.getContentResolver(), exportDir);
             } catch (Throwable t) {
                 FileLog.e(t);
             }
-            if (done != null) AndroidUtilities.runOnUIThread(done);
+            final boolean result = deleted;
+            if (done != null) AndroidUtilities.runOnUIThread(() -> done.accept(result));
         });
     }
 }

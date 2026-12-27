@@ -38,7 +38,7 @@
     <string name="ReplaceForwardInfo">Forward opens the share sheet instead of the chat picker.</string>
     <string name="MentionByNameInfo">Autocomplete inserts the person name instead of the username.</string>
     <string name="HideSendAsInfo">Hide the send-as avatar button in the message field.</string>
-    <string name="HideGiftButtonInfo">Hide the gift button in the message field.</string>
+    <string name="HideGiftButtonInfo">Hide gift buttons in chats and channels.</string>
     <string name="DisableLinkPreviewByDefaultInfo">Send messages containing links without a preview attached.</string>
     <string name="ExternalShareSilentByDefault">Share without sound by default</string>
     <string name="ExternalShareSilentByDefaultInfo">Send content shared from other apps without a notification sound by default.</string>
@@ -12571,4 +12571,10 @@
     <string name="PodcastOpenEpisode">Show episode in podcasts</string>
     <string name="ImportedVoiceWaveform">Send OGG as voice</string>
     <string name="ImportedVoiceWaveformInfo">Send Ogg Opus files as voice messages with a new random waveform each time.</string>
+    <string name="ClassicKeywordFilter">Keyword filter</string>
+    <string name="ClassicKeywordFilterInfo">Enter words, tags or links separated by commas or new lines. Matching messages and their albums are hidden only on this device, and their notifications are muted.</string>
+    <string name="ClassicKeywordFilterGroups">Filter messages in groups</string>
+    <string name="ClassicKeywordFilterChannels">Filter messages in channels</string>
+    <string name="ClassicKeywordFilterPrivate">Filter messages in private chats</string>
+    <string name="ClassicKeywordHiddenMessage">Message hidden by keyword filter</string>
 </resources>

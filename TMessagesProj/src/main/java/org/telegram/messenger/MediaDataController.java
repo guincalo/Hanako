@@ -3860,6 +3860,18 @@ public class MediaDataController extends BaseController {
     }
 
     public void clearFoundMessageObjects() {
+        ++lastReqId;
+        if (reqId != 0) {
+            getConnectionsManager().cancelRequest(reqId, true);
+            reqId = 0;
+        }
+        if (mergeReqId != 0) {
+            getConnectionsManager().cancelRequest(mergeReqId, true);
+            mergeReqId = 0;
+        }
+        loadingMoreSearchMessages = false;
+        loadingSearchLocal = false;
+        loadedPredirectedSearchLocal = false;
         searchResultMessages.clear();
         searchServerResultMessages.clear();
         searchLocalResultMessages.clear();
@@ -3924,14 +3936,17 @@ public class MediaDataController extends BaseController {
         long queryWithDialog = dialogId;
         boolean firstQuery = !internal;
         if (query != null && !internal) {
+            ++lastReqId;
             query = (mgChatSearchQuery = it.belloworld.mercurygram.search.MgSearchQuery.parse(query, getMessagesController())).q;
         }
         if (reqId != 0) {
+            ++lastReqId;
             loadingMoreSearchMessages = false;
             getConnectionsManager().cancelRequest(reqId, true);
             reqId = 0;
         }
         if (mergeReqId != 0) {
+            ++lastReqId;
             getConnectionsManager().cancelRequest(mergeReqId, true);
             mergeReqId = 0;
         }
@@ -4030,8 +4045,9 @@ public class MediaDataController extends BaseController {
                 }
                 req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
                 mgChatSearchQuery.applyTo(req);
+                final int currentMergeReqId = ++lastReqId;
                 mergeReqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (lastMergeDialogId == mergeDialogId) {
+                    if (currentMergeReqId == lastReqId && lastMergeDialogId == mergeDialogId) {
                         mergeReqId = 0;
                         if (response != null) {
                             TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
@@ -4154,6 +4170,9 @@ public class MediaDataController extends BaseController {
                         getMessagesController().putUsers(res.users, false);
                         getMessagesController().putChats(res.chats, false);
                         Runnable done = () -> {
+                            if (currentReqId != lastReqId) {
+                                return;
+                            }
                             if (req.offset_id == 0 && queryWithDialogFinal == dialogId) {
                                 lastReturnedNum = 0;
                                 searchServerResultMessages.clear();

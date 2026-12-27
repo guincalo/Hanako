@@ -58,7 +58,7 @@ public class EarListener implements SensorEventListener {
 
     private boolean attached;
     public void attach() {
-        if (!attached && !org.telegram.messenger.SharedConfig.mg_disableProximitySensor) {
+        if (!attached && !org.telegram.messenger.SharedConfig.isMgProximitySensorDisabled()) {
             if (gravitySensor != null) {
                 sensorManager.registerListener(this, gravitySensor, 30000);
             }

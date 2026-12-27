@@ -3,6 +3,7 @@ package it.belloworld.mercurygram;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -11,6 +12,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -30,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.regex.Pattern;
@@ -60,6 +63,7 @@ public final class HanakoTelemetry {
     private static final int MAX_BODY = 256 * 1024;
     private static final int MAX_SAVED_BODY = 1024 * 1024;
     private static final long SAVE_DELAY_MS = 5000;
+    private static final long AUTO_UPLOAD_INTERVAL_MS = 15 * 60 * 1000;
 
     // ---- feature names ----
     public static final String GHOST_TOGGLE = "ghost_toggle";
@@ -100,10 +104,16 @@ public final class HanakoTelemetry {
 
     private static final Object lock = new Object();
     private static JSONObject pending;
-    private static long queueVersion;
+    private static long diagnosticsVersion;
+    private static long feedbackVersion;
+    private static long nextAutomaticUploadAt;
+    private static boolean automaticUploadQueued;
     private static boolean saveQueued;
-    private static boolean uploading;
     public static volatile String lastResult = "";
+
+    private static final class Transport {
+        static final DispatchQueue queue = new DispatchQueue("hanako-diagnostics");
+    }
 
     private HanakoTelemetry() {
     }
@@ -120,10 +130,11 @@ public final class HanakoTelemetry {
         }
     }
 
-    public static void setEnabled(boolean value) {
+    public static boolean setEnabled(boolean value) {
         synchronized (lock) {
+            if (value && !isEnabled() && !clearPending()) return false;
             prefs().edit().putBoolean(KEY_ENABLED, value).apply();
-            if (!value) clearPending();
+            return value || clearPending();
         }
     }
 
@@ -136,9 +147,14 @@ public final class HanakoTelemetry {
 
     public static boolean setEndpoint(String url) {
         String u = url == null ? "" : url.trim();
-        boolean ok = u.isEmpty() || (u.startsWith("https://") && u.length() <= 300);
-        prefs().edit().putString(KEY_ENDPOINT, ok ? u : "").apply();
-        return ok;
+        if (!u.isEmpty() && (!u.startsWith("https://") || u.length() > 300)) return false;
+        synchronized (lock) {
+            if (!u.equals(getEndpoint())) {
+                // A credential entered for one receiver must never follow a URL change.
+                prefs().edit().putString(KEY_ENDPOINT, u).putString(KEY_SECRET, "").apply();
+            }
+            return true;
+        }
     }
 
     public static boolean hasUploadKey() {
@@ -153,7 +169,9 @@ public final class HanakoTelemetry {
     }
 
     public static void setUploadKey(String key) {
-        prefs().edit().putString(KEY_SECRET, key == null ? "" : key.trim()).apply();
+        synchronized (lock) {
+            prefs().edit().putString(KEY_SECRET, key == null ? "" : key.trim()).apply();
+        }
     }
 
     public static String installId() {
@@ -179,12 +197,14 @@ public final class HanakoTelemetry {
         synchronized (lock) {
             if (!isEnabled()) return;
             try {
-                JSONObject days = load().getJSONObject("days");
+                JSONObject root = load();
+                JSONObject days = root.getJSONObject("days");
                 String day = today();
                 JSONObject counts = days.optJSONObject(day);
                 if (counts == null) {
                     counts = new JSONObject();
                     days.put(day, counts);
+                    limitDays(root);
                 }
                 counts.put(feature, counts.optInt(feature, 0) + 1);
             } catch (Throwable t) {
@@ -204,7 +224,7 @@ public final class HanakoTelemetry {
         }
     }
 
-    public enum FeedbackStatus { STORED, QUEUED, UNCONFIRMED, NOT_SAVED, QUEUE_FULL, CLEARED }
+    public enum FeedbackStatus { STORED, QUEUED, UNCONFIRMED, NOT_SAVED, QUEUE_FULL, CLEARED, NOTHING_PENDING }
 
     public interface FeedbackResult {
         void onResult(FeedbackStatus status);
@@ -214,51 +234,89 @@ public final class HanakoTelemetry {
         return note == null ? "" : note.toString().trim();
     }
 
-    /** A manually submitted note is separate from consent to passive diagnostics. */
+    /** A note is saved before attempting delivery, independently of diagnostics consent. */
     public static void addFeedback(String screen, String note, FeedbackResult result) {
         String cleanNote = feedbackDraft(note);
         if (cleanNote.isEmpty() || cleanNote.length() > MAX_FEEDBACK_NOTE_LENGTH) {
-            if (result != null) AndroidUtilities.runOnUIThread(() -> result.onResult(FeedbackStatus.NOT_SAVED));
+            deliverFeedbackResult(result, FeedbackStatus.NOT_SAVED);
             return;
         }
         String cleanScreen = !TextUtils.isEmpty(screen) && isSafeEnum(screen) ? screen : "telemetry";
         long version;
         synchronized (lock) {
-            version = queueVersion;
+            version = feedbackVersion;
         }
+        // Persist on the disk queue, without waiting behind a slow network request.
         Utilities.globalQueue.postRunnable(() -> {
-            FeedbackStatus status = sendFeedback(cleanScreen, cleanNote, version);
-            if (result != null) AndroidUtilities.runOnUIThread(() -> result.onResult(status));
+            JSONObject entry;
+            synchronized (lock) {
+                if (version != feedbackVersion) {
+                    deliverFeedbackResult(result, FeedbackStatus.CLEARED);
+                    return;
+                }
+                try {
+                    JSONArray notes = load().getJSONArray("feedback");
+                    if (notes.length() >= MAX_FEEDBACK) {
+                        deliverFeedbackResult(result, FeedbackStatus.QUEUE_FULL);
+                        return;
+                    }
+                    entry = new JSONObject().put("date", today()).put("screen", cleanScreen).put("note", cleanNote);
+                    notes.put(entry);
+                    if (!save()) {
+                        notes.remove(notes.length() - 1);
+                        deliverFeedbackResult(result, FeedbackStatus.NOT_SAVED);
+                        return;
+                    }
+                } catch (Exception e) {
+                    deliverFeedbackResult(result, FeedbackStatus.NOT_SAVED);
+                    return;
+                }
+            }
+            sendFeedback(entry, version, result);
         });
     }
 
-    private static FeedbackStatus sendFeedback(String screen, String note, long version) {
-        JSONObject entry;
-        JSONObject queue;
+    public static void retryFeedback(FeedbackResult result) {
+        long version;
         synchronized (lock) {
-            if (queueVersion != version) return FeedbackStatus.CLEARED;
-            try {
-                queue = load();
-                JSONArray feedback = queue.getJSONArray("feedback");
-                if (feedback.length() >= MAX_FEEDBACK) return FeedbackStatus.QUEUE_FULL;
-                entry = new JSONObject().put("date", today()).put("screen", screen).put("note", note);
-                feedback.put(entry);
-                if (!save()) {
-                    feedback.remove(feedback.length() - 1);
-                    return FeedbackStatus.NOT_SAVED;
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "addFeedback failed");
-                return FeedbackStatus.NOT_SAVED;
-            }
-            count(FEEDBACK_ADDED);
+            version = feedbackVersion;
         }
-        UploadAcceptance sent = upload(true, true);
-        boolean included = sent != null && sent.batch.includesFeedback(entry);
-        if (included && sent.feedbackStored) return FeedbackStatus.STORED;
+        sendFeedback(null, version, result);
+    }
+
+    private static void sendFeedback(JSONObject note, long version, FeedbackResult result) {
+        Transport.queue.postRunnable(() -> deliverFeedbackResult(result, upload(Upload.FEEDBACK, true, note, version)));
+    }
+
+    private static void deliverFeedbackResult(FeedbackResult callback, FeedbackStatus status) {
+        if (callback != null) AndroidUtilities.runOnUIThread(() -> callback.onResult(status));
+    }
+
+    public static int pendingFeedbackCount() {
         synchronized (lock) {
-            if (pending != queue) return FeedbackStatus.CLEARED;
-            return included ? FeedbackStatus.UNCONFIRMED : FeedbackStatus.QUEUED;
+            try {
+                return load().getJSONArray("feedback").length();
+            } catch (Exception e) {
+                return 0;
+            }
+        }
+    }
+
+    public static boolean discardFeedback() {
+        synchronized (lock) {
+            try {
+                JSONObject queue = load();
+                JSONArray original = queue.getJSONArray("feedback");
+                queue.put("feedback", new JSONArray());
+                if (save()) {
+                    feedbackVersion++;
+                    return true;
+                }
+                queue.put("feedback", original);
+            } catch (Exception e) {
+                Log.w(TAG, "could not discard feedback");
+            }
+            return false;
         }
     }
 
@@ -271,37 +329,49 @@ public final class HanakoTelemetry {
     }
 
     public static void maybeSnapshot(boolean force) {
-        try {
+        long version;
+        synchronized (lock) {
             if (!isEnabled()) return;
             long now = System.currentTimeMillis();
             long last = prefs().getLong(KEY_LAST_SNAPSHOT, 0);
             if (!force && last > 0 && last <= now && now - last < SNAPSHOT_EVERY_MS) return;
             prefs().edit().putLong(KEY_LAST_SNAPSHOT, now).apply();
-            Utilities.globalQueue.postRunnable(() -> {
-                try {
-                    JSONObject state = HanakoFeatureSnapshot.collect();
-                    synchronized (lock) {
-                        if (!isEnabled()) return;
-                        JSONObject root = load();
-                        String day = today();
-                        JSONObject days = root.getJSONObject("days");
-                        if (days.optJSONObject(day) == null) days.put(day, new JSONObject());
-                        JSONObject states = root.optJSONObject("state");
-                        if (states == null) {
-                            states = new JSONObject();
-                            root.put("state", states);
-                        }
-                        states.put(day, state);
-                    }
-                    scheduleSave();
-                    maybeUpload();
-                } catch (Throwable t) {
-                    Log.w(TAG, "snapshot failed");
+            version = diagnosticsVersion;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            collectSnapshot(version);
+            scheduleSave();
+            maybeUpload();
+        });
+    }
+
+    private static void collectSnapshot(long version) {
+        try {
+            synchronized (lock) {
+                if (!diagnosticsCurrent(version)) return;
+            }
+            JSONObject state = HanakoFeatureSnapshot.collect();
+            synchronized (lock) {
+                if (!diagnosticsCurrent(version)) return;
+                JSONObject root = load();
+                String day = today();
+                JSONObject days = root.getJSONObject("days");
+                if (!days.has(day)) days.put(day, new JSONObject());
+                JSONObject states = root.optJSONObject("state");
+                if (states == null) {
+                    states = new JSONObject();
+                    root.put("state", states);
                 }
-            });
-        } catch (Throwable t) {
+                states.put(day, state);
+                limitDays(root);
+            }
+        } catch (Exception e) {
             Log.w(TAG, "snapshot failed");
         }
+    }
+
+    private static boolean diagnosticsCurrent(long version) {
+        return version == diagnosticsVersion && isEnabled();
     }
 
     public static void searchOpen(BaseFragment from, BaseFragment page) {
@@ -344,12 +414,8 @@ public final class HanakoTelemetry {
             if (isEnabled()) {
                 Utilities.globalQueue.postRunnable(() -> {
                     boolean crashed = takeCrash();
-                    if (crashed) {
-                        save();
-                        upload(true, false);
-                    } else {
-                        maybeUpload();
-                    }
+                    if (crashed) save();
+                    maybeUpload(crashed);
                     maybeSnapshot(false);
                 }, 30_000);
             }
@@ -363,7 +429,7 @@ public final class HanakoTelemetry {
             File f = file(CRASH);
             if (!isEnabled() || !f.isFile()) return false;
             try {
-                addError(load(), new JSONObject(readFile(f)));
+                addError(load(), HanakoTelemetryBatch.errorWithoutProse(new JSONObject(readFile(f))));
                 return true;
             } catch (Throwable t) {
                 return false;
@@ -391,45 +457,20 @@ public final class HanakoTelemetry {
         errors.put(e);
     }
 
-    private static final Pattern URL_LIKE = Pattern.compile("(?i)\\b[a-z][a-z0-9+.-]*://\\S+");
-    private static final Pattern PATH = Pattern.compile("(?:/[^/\\n:]+){2,}/?");
-    private static final Pattern FILE_NAME = Pattern.compile("(?i)[^\\s/:]+\\.(?:jpe?g|png|gif|webp|heic|mp4|webm|mov|mkv|ogg|oga|opus|mp3|m4a|wav|pdf|zip|rar|7z|apk|txt|json|html?|tgs|docx?|xlsx?|pptx?|csv)\\b");
-    private static final Pattern EMAIL = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[a-zA-Z]{2,}");
-    private static final Pattern USERNAME = Pattern.compile("@[A-Za-z][A-Za-z0-9_]{3,31}");
-    private static final Pattern PHONE = Pattern.compile("\\+?\\d[\\d ()\\-]{6,}\\d");
-    private static final Pattern LONG_DIGITS = Pattern.compile("\\d{6,}");
-    private static final Pattern QUOTED = Pattern.compile("([\"'«]).{1,200}?([\"'»])");
-
-    public static String scrub(String s) {
-        if (s == null) return "";
-        String r = s;
-        r = URL_LIKE.matcher(r).replaceAll("<uri>");
-        r = EMAIL.matcher(r).replaceAll("<email>");
-        r = USERNAME.matcher(r).replaceAll("<user>");
-        r = PATH.matcher(r).replaceAll("<path>");
-        r = FILE_NAME.matcher(r).replaceAll("<file>");
-        r = PHONE.matcher(r).replaceAll("<phone>");
-        r = LONG_DIGITS.matcher(r).replaceAll("<n>");
-        r = QUOTED.matcher(r).replaceAll("$1<text>$2");
-        if (r.length() > 300) r = r.substring(0, 300) + "…";
-        return r;
-    }
-
     private static JSONObject describe(Throwable t, String kind) throws Exception {
         JSONObject e = new JSONObject();
         e.put("date", today());
         e.put("kind", kind);
         e.put("class", t.getClass().getName());
-        e.put("message", scrub(t.getMessage()));
+        e.put("message", "");
         JSONArray stack = new JSONArray();
         Throwable cur = t;
         int depth = 0;
         while (cur != null && depth < 4 && stack.length() < MAX_FRAMES) {
-            if (depth > 0) stack.put("Caused by: " + cur.getClass().getName() + ": " + scrub(cur.getMessage()));
+            if (depth > 0) stack.put("Caused by: " + cur.getClass().getName());
             for (StackTraceElement el : cur.getStackTrace()) {
                 if (stack.length() >= MAX_FRAMES) break;
-                stack.put(scrub(el.getClassName() + "." + el.getMethodName()
-                        + "(" + (el.getFileName() != null ? el.getFileName() : "?") + ":" + el.getLineNumber() + ")"));
+                stack.put(el.getClassName() + "." + el.getMethodName() + "(?:" + el.getLineNumber() + ")");
             }
             cur = cur.getCause() != cur ? cur.getCause() : null;
             depth++;
@@ -442,9 +483,7 @@ public final class HanakoTelemetry {
     }
 
     private static File file(String name) {
-        File dir = new File(ApplicationLoader.applicationContext.getFilesDir(), DIR);
-        if (!dir.isDirectory()) dir.mkdirs();
-        return new File(dir, name);
+        return new File(new File(ApplicationLoader.applicationContext.getFilesDir(), DIR), name);
     }
 
     private static String readFile(File f) throws Exception {
@@ -463,7 +502,9 @@ public final class HanakoTelemetry {
         byte[] content = data.getBytes(StandardCharsets.UTF_8);
         if (content.length > MAX_SAVED_BODY) throw new IOException("Diagnostics file too large");
         File f = file(name);
-        File tmp = new File(f.getParentFile(), name + ".tmp");
+        File parent = f.getParentFile();
+        if (!parent.mkdirs() && !parent.isDirectory()) throw new IOException("Could not create diagnostics directory");
+        File tmp = new File(parent, name + ".tmp");
         try {
             try (OutputStream out = new FileOutputStream(tmp)) {
                 out.write(content);
@@ -489,6 +530,14 @@ public final class HanakoTelemetry {
         if (p.optJSONObject("days") == null) p.put("days", new JSONObject());
         if (p.optJSONArray("errors") == null) p.put("errors", new JSONArray());
         if (p.optJSONArray("feedback") == null) p.put("feedback", new JSONArray());
+        // Migrate old records before they can be saved again or sent to a receiver.
+        JSONArray oldErrors = p.getJSONArray("errors");
+        JSONArray cleanErrors = new JSONArray();
+        for (int i = 0; i < oldErrors.length(); ++i) {
+            JSONObject old = oldErrors.optJSONObject(i);
+            if (old != null) cleanErrors.put(HanakoTelemetryBatch.errorWithoutProse(old));
+        }
+        p.put("errors", cleanErrors);
         pending = p;
         return p;
     }
@@ -498,12 +547,16 @@ public final class HanakoTelemetry {
             if (saveQueued) return;
             saveQueued = true;
         }
-        Utilities.globalQueue.postRunnable(HanakoTelemetry::save, SAVE_DELAY_MS);
+        Utilities.globalQueue.postRunnable(() -> {
+            synchronized (lock) {
+                saveQueued = false;
+                save();
+            }
+        }, SAVE_DELAY_MS);
     }
 
     private static boolean save() {
         synchronized (lock) {
-            saveQueued = false;
             if (pending == null) return true;
             try {
                 writeFile(PENDING, pending.toString());
@@ -515,94 +568,171 @@ public final class HanakoTelemetry {
         }
     }
 
-    public static void clearPending() {
+    private static void limitDays(JSONObject queue) throws Exception {
+        JSONObject days = queue.getJSONObject("days");
+        JSONObject states = queue.optJSONObject("state");
+        while (days.length() > MAX_DAYS) {
+            Iterator<String> dates = days.keys();
+            String oldest = dates.next();
+            while (dates.hasNext()) {
+                String date = dates.next();
+                if (date.compareTo(oldest) < 0) oldest = date;
+            }
+            days.remove(oldest);
+            if (states != null) states.remove(oldest);
+        }
+    }
+
+    public static boolean clearPending() {
         synchronized (lock) {
-            ++queueVersion;
-            pending = null;
-            file(PENDING).delete();
-            file(CRASH).delete();
-            file(PENDING + ".tmp").delete();
-            file(CRASH + ".tmp").delete();
+            diagnosticsVersion++;
+            nextAutomaticUploadAt = 0;
+            prefs().edit().remove(KEY_LAST_SNAPSHOT).remove(KEY_LAST_UPLOAD_DAY).apply();
+            lastResult = "";
+            File crash = file(CRASH);
+            File crashTemp = file(CRASH + ".tmp");
+            boolean crashCleared = !crash.exists() || crash.delete();
+            boolean tempCleared = (!crashTemp.exists() || crashTemp.delete());
+            File pendingTemp = file(PENDING + ".tmp");
+            tempCleared &= !pendingTemp.exists() || pendingTemp.delete();
+            try {
+                JSONObject queue = load();
+                queue.put("days", new JSONObject()).put("errors", new JSONArray());
+                queue.remove("state");
+                return (!file(PENDING).exists() || save()) && crashCleared && tempCleared;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 
-    public static JSONObject buildPayload() {
-        return buildPayload(false);
-    }
+    public static final class UsageSummary {
+        public final long events, errors;
+        public final int days;
 
-    public static JSONObject buildPayload(boolean includeToday) {
-        try {
-            return buildBatch(includeToday, true, today()).data;
-        } catch (Throwable t) {
-            return null;
+        private UsageSummary(long events, long errors, int days) {
+            this.events = events;
+            this.errors = errors;
+            this.days = days;
         }
     }
 
-    private static HanakoTelemetryBatch buildBatch(boolean includeToday, boolean includeFeedback, String today) throws Exception {
-        HanakoTelemetryBatch batch;
+    public static UsageSummary pendingUsageSummary() {
         synchronized (lock) {
-            batch = new HanakoTelemetryBatch(load(), isEnabled(), includeToday, includeFeedback, today, MAX_DAYS);
+            if (!isEnabled()) return new UsageSummary(0, 0, 0);
+            try {
+                JSONObject queue = load();
+                JSONObject days = queue.getJSONObject("days");
+                long events = 0;
+                long errors = 0;
+                for (Iterator<String> d = days.keys(); d.hasNext();) {
+                    JSONObject counts = days.getJSONObject(d.next());
+                    for (Iterator<String> c = counts.keys(); c.hasNext();) {
+                        events += counts.optInt(c.next(), 0);
+                    }
+                }
+                JSONArray errorRecords = queue.getJSONArray("errors");
+                for (int i = 0; i < errorRecords.length(); ++i) errors += errorRecords.getJSONObject(i).optInt("count", 1);
+                File crash = file(CRASH);
+                if (crash.isFile()) errors++;
+                return new UsageSummary(events, errors, days.length());
+            } catch (Exception e) {
+                return new UsageSummary(0, 0, 0);
+            }
         }
-        batch.data.put("schema", SCHEMA);
-        batch.data.put("install_id", installId());
-        batch.data.put("app_version", appVersion());
-        batch.data.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
-        batch.data.put("device", Build.MANUFACTURER + " " + Build.MODEL);
-        batch.data.put("sent_day", today);
-        return batch;
     }
 
     private static void maybeUpload() {
-        if (!isEnabled() || TextUtils.isEmpty(getEndpoint())) return;
-        if (today().equals(prefs().getString(KEY_LAST_UPLOAD_DAY, ""))) return;
-        Utilities.globalQueue.postRunnable(() -> upload(false, false));
+        maybeUpload(false);
     }
 
-    private static final class UploadAcceptance {
-        final HanakoTelemetryBatch batch;
-        final boolean feedbackStored;
-
-        UploadAcceptance(HanakoTelemetryBatch batch, boolean feedbackStored) {
-            this.batch = batch;
-            this.feedbackStored = feedbackStored;
-        }
-    }
-
-    private static UploadAcceptance upload(boolean forceNow, boolean includeFeedback) {
-        if (!isEnabled() && (!includeFeedback || !hasPendingFeedback())) return null;
-        String endpoint = getEndpoint();
-        if (!endpoint.startsWith("https://")) return null;
-        String today = today();
-        if (!forceNow && today.equals(prefs().getString(KEY_LAST_UPLOAD_DAY, ""))) return null;
+    private static void maybeUpload(boolean includeToday) {
+        long version;
         synchronized (lock) {
-            if (uploading) return null;
-            uploading = true;
+            long now = SystemClock.elapsedRealtime();
+            if (automaticUploadQueued || now < nextAutomaticUploadAt) return;
+            nextAutomaticUploadAt = now + AUTO_UPLOAD_INTERVAL_MS;
+            if (!isEnabled() || TextUtils.isEmpty(getEndpoint())
+                    || (!includeToday && today().equals(prefs().getString(KEY_LAST_UPLOAD_DAY, "")))) return;
+            automaticUploadQueued = true;
+            version = diagnosticsVersion;
         }
+        Transport.queue.postRunnable(() -> {
+            try {
+                upload(Upload.DIAGNOSTICS, includeToday, null, version);
+            } finally {
+                synchronized (lock) {
+                    automaticUploadQueued = false;
+                    if (version == diagnosticsVersion) {
+                        nextAutomaticUploadAt = SystemClock.elapsedRealtime() + AUTO_UPLOAD_INTERVAL_MS;
+                    }
+                }
+            }
+        });
+    }
+
+    private enum Upload { DIAGNOSTICS, FEEDBACK }
+
+    private static boolean uploadCurrent(Upload kind, long version) {
+        return kind == Upload.DIAGNOSTICS ? diagnosticsCurrent(version) : version == feedbackVersion;
+    }
+
+    private static void diagnosticResult(Upload kind, long version, String result) {
+        synchronized (lock) {
+            if (kind == Upload.DIAGNOSTICS && diagnosticsCurrent(version)) lastResult = result;
+        }
+    }
+
+    private static FeedbackStatus upload(Upload kind, boolean includeToday, JSONObject note, long version) {
         HttpURLConnection c = null;
-        UploadAcceptance accepted = null;
+        boolean attempted = false;
+        String today = today();
         try {
-            HanakoTelemetryBatch batch = buildBatch(forceNow, includeFeedback, today);
+            HanakoTelemetryBatch batch;
+            boolean diagnostics = kind == Upload.DIAGNOSTICS;
+            synchronized (lock) {
+                if (!uploadCurrent(kind, version)) return FeedbackStatus.CLEARED;
+                if (diagnostics && !includeToday && today.equals(prefs().getString(KEY_LAST_UPLOAD_DAY, ""))) {
+                    return FeedbackStatus.NOTHING_PENDING;
+                }
+                batch = new HanakoTelemetryBatch(load(), diagnostics, includeToday, !diagnostics, note, today, MAX_DAYS);
+            }
             JSONObject payload = batch.data;
-            boolean emptyDays = payload.getJSONArray("days").length() == 0;
-            boolean emptyErrors = payload.getJSONArray("errors").length() == 0;
             int sentNotes = payload.getJSONArray("feedback").length();
-            if (emptyDays && emptyErrors && sentNotes == 0) {
-                prefs().edit().putString(KEY_LAST_UPLOAD_DAY, today).apply();
-                lastResult = "nothing pending";
-                return null;
+            if (payload.getJSONArray("days").length() == 0 && payload.getJSONArray("errors").length() == 0 && sentNotes == 0) {
+                diagnosticResult(kind, version, "nothing pending");
+                return note == null ? FeedbackStatus.NOTHING_PENDING : FeedbackStatus.CLEARED;
+            }
+            String endpoint, key;
+            synchronized (lock) {
+                endpoint = getEndpoint();
+                key = uploadKey();
+            }
+            if (!endpoint.startsWith("https://")) {
+                diagnosticResult(kind, version, "no endpoint");
+                return FeedbackStatus.QUEUED;
             }
             Proxy proxy = proxyForUpload();
             if (proxy == null) {
-                lastResult = "proxy";
-                return null;
+                diagnosticResult(kind, version, "proxy");
+                return FeedbackStatus.QUEUED;
+            }
+            payload.put("schema", SCHEMA)
+                    .put("app_version", appVersion())
+                    .put("android", diagnostics ? Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")" : "")
+                    .put("device", diagnostics ? Build.MANUFACTURER + " " + Build.MODEL : "")
+                    .put("sent_day", today);
+            synchronized (lock) {
+                if (!uploadCurrent(kind, version)) return FeedbackStatus.CLEARED;
+                payload.put("install_id", diagnostics ? installId() : "");
             }
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             while (body.length > MAX_BODY && batch.reduceErrors()) {
                 body = payload.toString().getBytes(StandardCharsets.UTF_8);
             }
             if (body.length > MAX_BODY) {
-                lastResult = "payload too large";
-                return null;
+                diagnosticResult(kind, version, "payload too large");
+                return FeedbackStatus.QUEUED;
             }
             c = (HttpURLConnection) new URL(endpoint).openConnection(proxy);
             c.setConnectTimeout(15_000);
@@ -612,76 +742,58 @@ public final class HanakoTelemetry {
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("User-Agent", "Hanako");
-            String key = uploadKey();
             if (!key.isEmpty()) c.setRequestProperty("X-Hanako-Key", key);
             c.setFixedLengthStreamingMode(body.length);
             synchronized (lock) {
-                if (!batch.canSend(pending, isEnabled())) return null;
+                if (!uploadCurrent(kind, version)) return FeedbackStatus.CLEARED;
             }
             try (OutputStream out = c.getOutputStream()) {
+                attempted = true;
                 out.write(body);
             }
             int code = c.getResponseCode();
-            if (code >= 200 && code < 300) {
-                boolean receipt = sentNotes > 0 && Integer.toString(sentNotes).equals(c.getHeaderField(FEEDBACK_RECEIPT));
-                accepted = new UploadAcceptance(batch, receipt);
-                synchronized (lock) {
-                    if (batch.canSend(pending, isEnabled())) {
-                        batch.acknowledge(pending, receipt);
-                        save();
-                        prefs().edit().putString(KEY_LAST_UPLOAD_DAY, today).apply();
-                    }
-                }
-                lastResult = sentNotes > 0 && !receipt ? "feedback unconfirmed" : "ok";
-            } else {
-                lastResult = "http " + code;
+            if (code < 200 || code >= 300) {
+                diagnosticResult(kind, version, "http " + code);
+                return failedUpload(kind, version, code >= 500);
             }
-        } catch (Throwable t) {
-            lastResult = t.getClass().getSimpleName();
-            Log.w(TAG, "upload failed: " + t.getClass().getSimpleName());
+            boolean receipt = sentNotes > 0 && Integer.toString(sentNotes).equals(c.getHeaderField(FEEDBACK_RECEIPT));
+            synchronized (lock) {
+                if (!uploadCurrent(kind, version)) return FeedbackStatus.CLEARED;
+                batch.acknowledge(pending, receipt);
+                if (diagnostics || receipt) {
+                    if (!save()) scheduleSave();
+                    if (diagnostics) prefs().edit().putString(KEY_LAST_UPLOAD_DAY, today).apply();
+                }
+            }
+            diagnosticResult(kind, version, "ok");
+            return diagnostics || receipt ? FeedbackStatus.STORED : FeedbackStatus.UNCONFIRMED;
+        } catch (Exception e) {
+            diagnosticResult(kind, version, e.getClass().getSimpleName());
+            Log.w(TAG, "upload failed: " + e.getClass().getSimpleName());
+            return failedUpload(kind, version, attempted);
         } finally {
             if (c != null) c.disconnect();
-            synchronized (lock) {
-                uploading = false;
-            }
         }
-        return accepted;
     }
 
-    private static boolean hasPendingFeedback() {
+    private static FeedbackStatus failedUpload(Upload kind, long version, boolean attempted) {
         synchronized (lock) {
-            try {
-                return load().optJSONArray("feedback") != null && load().optJSONArray("feedback").length() > 0;
-            } catch (Throwable t) {
-                return false;
-            }
+            if (!uploadCurrent(kind, version)) return FeedbackStatus.CLEARED;
+            return attempted ? FeedbackStatus.UNCONFIRMED : FeedbackStatus.QUEUED;
         }
     }
 
     public static void uploadNow(Runnable done) {
-        Utilities.globalQueue.postRunnable(() -> {
-            if (isEnabled()) {
-                try {
-                    JSONObject state = HanakoFeatureSnapshot.collect();
-                    synchronized (lock) {
-                        if (isEnabled()) {
-                            JSONObject root = load();
-                            String day = today();
-                            if (root.getJSONObject("days").optJSONObject(day) == null) {
-                                root.getJSONObject("days").put(day, new JSONObject());
-                            }
-                            JSONObject states = root.optJSONObject("state");
-                            if (states == null) {
-                                states = new JSONObject();
-                                root.put("state", states);
-                            }
-                            states.put(day, state);
-                        }
-                    }
-                } catch (Throwable ignore) {
-                }
+        long version;
+        synchronized (lock) {
+            version = diagnosticsVersion;
+        }
+        Transport.queue.postRunnable(() -> {
+            collectSnapshot(version);
+            synchronized (lock) {
+                if (diagnosticsCurrent(version) && takeCrash()) save();
             }
-            upload(true, true);
+            upload(Upload.DIAGNOSTICS, true, null, version);
             if (done != null) AndroidUtilities.runOnUIThread(done);
         });
     }

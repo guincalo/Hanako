@@ -1,11 +1,13 @@
-name: Hanako 2.05 compile check
+name: Hanako compile check
 
 on:
   push:
-    branches: [hanako-2.05]
+    branches: [master, 'hanako-*-repair-*']
     paths-ignore:
       - '**.md'
       - 'LICENSE'
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 
 concurrency:

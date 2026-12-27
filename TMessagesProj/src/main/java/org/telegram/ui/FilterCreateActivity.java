@@ -824,6 +824,7 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     private void deleteFolder(View view) {
+        if (filter != null && it.belloworld.mercurygram.folders.MgFolders.isMoving(getAccountInstance(), filter)) return;
         if (filter != null && filter.isChatlist()) {
             FolderBottomSheet.showForDeletion(this, filter.id, success -> {
                 finishFragment();
@@ -853,9 +854,6 @@ public class FilterCreateActivity extends BaseFragment {
                     }
                     getMessagesController().removeFilter(filter);
                     getMessagesStorage().deleteDialogFilter(filter);
-                    if (!it.belloworld.mercurygram.folders.MgFolders.isMercurygram(filter)) {
-                        it.belloworld.mercurygram.folders.MgFolders.maybePromoteOldestLocal(getAccountInstance());
-                    }
                     finishFragment();
                 }));
             });
@@ -1094,6 +1092,7 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     private void save(boolean progress, Runnable after) {
+        if (it.belloworld.mercurygram.folders.MgFolders.isMoving(getAccountInstance(), filter)) return;
         final CharSequence[] parsedTitle = new CharSequence[] { newFilterName };
         final ArrayList<TLRPC.MessageEntity> entities = getMediaDataController().getEntities(parsedTitle, false);
         filter.emoticon = newFilterEmoticon;
@@ -1165,7 +1164,35 @@ public class FilterCreateActivity extends BaseFragment {
         saveFilterToServer(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, newPinned, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, progress, fragment.getAccountInstance(), fragment, onFinish);
     }
 
+    public static void saveMovedFilterToServer(MessagesController.DialogFilter filter, AccountInstance account, java.util.function.Consumer<Boolean> done) {
+        MessagesController controller = account.getMessagesController();
+        for (ArrayList<Long> peers : java.util.Arrays.asList(filter.alwaysShow, filter.neverShow)) {
+            for (Long did : peers) {
+                if (DialogObject.isEncryptedDialog(did) || (did > 0 ? controller.getUser(did) : controller.getChat(-did)) == null) {
+                    done.accept(false);
+                    return;
+                }
+            }
+        }
+        for (int i = 0; i < filter.pinnedDialogs.size(); i++) {
+            long did = filter.pinnedDialogs.keyAt(i);
+            if (DialogObject.isEncryptedDialog(did) || (did > 0 ? controller.getUser(did) : controller.getChat(-did)) == null) {
+                done.accept(false);
+                return;
+            }
+        }
+        saveFilterToServer(filter, filter.flags, filter.name, filter.entities, filter.title_noanimate, filter.color,
+                filter.alwaysShow, filter.neverShow, filter.pinnedDialogs, false, false, false, true,
+                false, account, null, null, done);
+    }
+
     public static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, AccountInstance accountInstance, BaseFragment fragment, Runnable onFinish) {
+        saveFilterToServer(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor,
+                newAlwaysShow, newNeverShow, newPinned, creatingNew, atBegin, hasUserChanged, resetUnreadCounter,
+                progress, accountInstance, fragment, onFinish, null);
+    }
+
+    private static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, AccountInstance accountInstance, BaseFragment fragment, Runnable onFinish, java.util.function.Consumer<Boolean> migrationResult) {
         if (accountInstance == null || (progress && (fragment == null || fragment.getParentActivity() == null))) {
             return;
         }
@@ -1275,6 +1302,10 @@ public class FilterCreateActivity extends BaseFragment {
             }
         }
         accountInstance.getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (migrationResult != null) {
+                migrationResult.accept(error == null && response instanceof TLRPC.TL_boolTrue);
+                return;
+            }
             if (progress) {
                 try {
                     if (progressDialog != null) {
@@ -1288,7 +1319,7 @@ public class FilterCreateActivity extends BaseFragment {
                 onFinish.run();
             }
         }));
-        if (!progress) {
+        if (!progress && migrationResult == null) {
             processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, accountInstance, null);
         }
     }

@@ -20,6 +20,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -28,6 +29,7 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -114,6 +116,7 @@ public final class PlusMessageFilters {
         public long dialogId;
     }
 
+    private static boolean settingsLoaded;
     private static boolean loaded;
     private static boolean enabled = true;
     private static boolean hideBlocked = false;
@@ -131,15 +134,26 @@ public final class PlusMessageFilters {
         return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static synchronized void ensureLoaded() {
-        if (loaded) {
+    private static void ensureLoaded() {
+        ensureLoaded(true);
+    }
+
+    private static synchronized void ensureLoaded(boolean includeDisabledRules) {
+        if (loaded || (settingsLoaded && !includeDisabledRules && !enabled)) {
+            return;
+        }
+        SharedPreferences p = prefs();
+        if (!settingsLoaded) {
+            enabled = p.getBoolean(KEY_ENABLED, true);
+            hideBlocked = p.getBoolean(KEY_HIDE_BLOCKED, false);
+            usersCollapse = p.getBoolean(KEY_USERS_COLLAPSE, false);
+            settingsLoaded = true;
+        }
+        // Row rendering and status checks can leave disabled rules unparsed.
+        if (!includeDisabledRules && !enabled) {
             return;
         }
         loaded = true;
-        SharedPreferences p = prefs();
-        enabled = p.getBoolean(KEY_ENABLED, true);
-        hideBlocked = p.getBoolean(KEY_HIDE_BLOCKED, false);
-        usersCollapse = p.getBoolean(KEY_USERS_COLLAPSE, false);
         filters.clear();
         banned.clear();
         try {
@@ -216,8 +230,23 @@ public final class PlusMessageFilters {
 
     // ---- settings accessors ----
 
+    /** Keep an already-loaded options cache from overwriting imported preferences. */
+    public static synchronized void onOptionsRestored(Map<String, Boolean> options) {
+        if (!settingsLoaded) return;
+
+        boolean newEnabled = options.getOrDefault(KEY_ENABLED, enabled);
+        boolean newHideBlocked = options.getOrDefault(KEY_HIDE_BLOCKED, hideBlocked);
+        boolean newUsersCollapse = options.getOrDefault(KEY_USERS_COLLAPSE, usersCollapse);
+        if (enabled == newEnabled && hideBlocked == newHideBlocked && usersCollapse == newUsersCollapse) return;
+
+        enabled = newEnabled;
+        hideBlocked = newHideBlocked;
+        usersCollapse = newUsersCollapse;
+        invalidate();
+    }
+
     public static boolean isEnabled() {
-        ensureLoaded();
+        ensureLoaded(false);
         return enabled;
     }
 
@@ -381,7 +410,9 @@ public final class PlusMessageFilters {
     }
 
     private static String revealKey(MessageObject primary) {
-        return primary.getDialogId() + "_" + primary.getId();
+        int account = primary.currentAccount;
+        long userId = UserConfig.getInstance(account).getClientUserId();
+        return userId == 0 ? null : account + "_" + userId + "_" + primary.getDialogId() + "_" + primary.getId();
     }
 
     private static String collectText(MessageObject primary, MessageObject.GroupedMessages group) {
@@ -403,23 +434,57 @@ public final class PlusMessageFilters {
         return sb.toString();
     }
 
+    private static int collectTextHash(MessageObject primary, MessageObject.GroupedMessages group) {
+        if (group == null || group.messages == null || group.messages.size() <= 1) {
+            String text = primary.messageOwner.message;
+            return text == null ? 0 : text.hashCode();
+        }
+        int hash = 0;
+        boolean wrote = false;
+        for (int i = 0; i < group.messages.size(); i++) {
+            MessageObject message = group.messages.get(i);
+            String text = message == null || message.messageOwner == null ? null : message.messageOwner.message;
+            if (TextUtils.isEmpty(text)) {
+                continue;
+            }
+            if (wrote) {
+                hash = 31 * hash + '\n';
+            }
+            // Continue String.hashCode over this segment without joining the strings.
+            int scale = 1;
+            for (int n = text.length(), factor = 31; n != 0; n >>>= 1, factor *= factor) {
+                if ((n & 1) != 0) {
+                    scale *= factor;
+                }
+            }
+            hash = hash * scale + text.hashCode();
+            wrote = true;
+        }
+        return hash;
+    }
+
+    private static boolean hasFilteringWork() {
+        ensureLoaded(false);
+        return enabled && (!filters.isEmpty() || !banned.isEmpty() || hideBlocked);
+    }
+
     /** Decides what to do with a message (or an album, judged by its primary message). */
     public static int decide(MessageObject primary, MessageObject.GroupedMessages group) {
-        ensureLoaded();
-        if (!enabled || !isFilterable(primary)) {
+        return hasFilteringWork() ? decideActive(primary, group) : RESULT_NONE;
+    }
+
+    private static int decideActive(MessageObject primary, MessageObject.GroupedMessages group) {
+        if (!isFilterable(primary)) {
             return RESULT_NONE;
         }
-        if (filters.isEmpty() && banned.isEmpty() && !hideBlocked) {
-            return RESULT_NONE;
+        int[] cached = cache.get(primary);
+        if (cached != null && cached[0] == version && cached[1] == collectTextHash(primary, group)) {
+            return cached[2];
         }
         String text = collectText(primary, group);
         int textHash = text.hashCode();
-        int[] cached = cache.get(primary);
-        if (cached != null && cached[0] == version && cached[1] == textHash) {
-            return cached[2];
-        }
         int result = RESULT_NONE;
-        if (!revealed.contains(revealKey(primary))) {
+        if (revealed.isEmpty() || !revealed.contains(revealKey(primary))) {
             result = compute(primary, text);
         }
         cache.put(primary, new int[]{version, textHash, result});
@@ -477,11 +542,11 @@ public final class PlusMessageFilters {
      * Albums are judged as a whole; when collapsed only the primary row shows the pill.
      */
     public static int getViewType(MessageObject msg, MessageObject.GroupedMessages group) {
-        if (msg == null) {
+        if (msg == null || !hasFilteringWork()) {
             return 0;
         }
         MessageObject primary = primaryOf(msg, group);
-        int r = decide(primary, group);
+        int r = decideActive(primary, group);
         if (r == RESULT_HIDE) {
             return VIEW_TYPE_HIDDEN;
         } else if (r == RESULT_COLLAPSE) {
@@ -494,8 +559,11 @@ public final class PlusMessageFilters {
         if (primary == null) {
             return;
         }
-        revealed.add(revealKey(primary));
-        invalidate();
+        String key = revealKey(primary);
+        if (key != null) {
+            revealed.add(key);
+            invalidate();
+        }
     }
 
     // ---- views ----
