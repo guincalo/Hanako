@@ -22,6 +22,7 @@ import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -288,21 +289,25 @@ public final class PlusDeletedDialogs {
         }
     }
 
-    /** Entries of one account, newest first. Call off the UI thread. */
+    /** One row per chat, showing its latest event. Call off the UI thread. */
     public static List<Entry> list(int account) {
         final long owner = PlusUtil.archiveOwner(account);
         ArrayList<Entry> out = new ArrayList<>();
+        HashSet<Long> seen = new HashSet<>();
         synchronized (lock) {
             Cursor c = null;
             try {
                 c = db().rawQuery("SELECT rowid, dialog_id, title, username, type, cause, when_ms, cached, last_text FROM "
-                        + TBL + " WHERE account=? ORDER BY when_ms DESC", new String[]{Long.toString(owner)});
+                        + TBL + " WHERE account=? ORDER BY when_ms DESC, rowid DESC", new String[]{Long.toString(owner)});
                 while (c.moveToNext()) {
+                    if (c.isNull(1)) continue;
+                    long dialogId = c.getLong(1);
+                    if (!seen.add(dialogId)) continue;
                     Entry e = new Entry();
                     e.rowId = c.getLong(0);
                     e.owner = owner;
                     e.account = account;
-                    e.dialogId = c.getLong(1);
+                    e.dialogId = dialogId;
                     e.title = c.isNull(2) ? null : c.getString(2);
                     e.username = c.isNull(3) ? null : c.getString(3);
                     e.type = c.getInt(4);
@@ -327,7 +332,7 @@ public final class PlusDeletedDialogs {
         synchronized (lock) {
             Cursor c = null;
             try {
-                c = db().rawQuery("SELECT COUNT(*) FROM " + TBL + " WHERE account=?", new String[]{Long.toString(PlusUtil.archiveOwner(account))});
+                c = db().rawQuery("SELECT COUNT(DISTINCT dialog_id) FROM " + TBL + " WHERE account=?", new String[]{Long.toString(PlusUtil.archiveOwner(account))});
                 return c.moveToNext() ? c.getInt(0) : 0;
             } catch (Throwable t) {
                 FileLog.e(t);
