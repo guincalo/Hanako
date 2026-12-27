@@ -3860,6 +3860,18 @@ public class MediaDataController extends BaseController {
     }
 
     public void clearFoundMessageObjects() {
+        ++lastReqId;
+        if (reqId != 0) {
+            getConnectionsManager().cancelRequest(reqId, true);
+            reqId = 0;
+        }
+        if (mergeReqId != 0) {
+            getConnectionsManager().cancelRequest(mergeReqId, true);
+            mergeReqId = 0;
+        }
+        loadingMoreSearchMessages = false;
+        loadingSearchLocal = false;
+        loadedPredirectedSearchLocal = false;
         searchResultMessages.clear();
         searchServerResultMessages.clear();
         searchLocalResultMessages.clear();
@@ -3928,6 +3940,7 @@ public class MediaDataController extends BaseController {
             query = (mgChatSearchQuery = it.belloworld.mercurygram.search.MgSearchQuery.parse(query, getMessagesController())).q;
         }
         if (reqId != 0) {
+            ++lastReqId;
             loadingMoreSearchMessages = false;
             getConnectionsManager().cancelRequest(reqId, true);
             reqId = 0;
@@ -4157,6 +4170,9 @@ public class MediaDataController extends BaseController {
                         getMessagesController().putUsers(res.users, false);
                         getMessagesController().putChats(res.chats, false);
                         Runnable done = () -> {
+                            if (currentReqId != lastReqId) {
+                                return;
+                            }
                             if (req.offset_id == 0 && queryWithDialogFinal == dialogId) {
                                 lastReturnedNum = 0;
                                 searchServerResultMessages.clear();
