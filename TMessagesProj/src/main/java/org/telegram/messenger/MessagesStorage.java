@@ -4386,7 +4386,13 @@ public class MessagesStorage extends BaseController {
         boolean anythingChanged = false;
         putUsersAndChats(users, chats, true, false);
         for (int a = 0, N = filtersToDelete.size(); a < N; a++) {
-            deleteDialogFilterInternal(filtersToDelete.valueAt(a));
+            final int id = filtersToDelete.keyAt(a);
+            final MessagesController.DialogFilter filter = filtersToDelete.valueAt(a);
+            if (filter.id != id || dialogFiltersMap.get(id) != filter
+                    || it.belloworld.mercurygram.folders.MgFolders.keepOnTrim(filter, dialogFilters)) {
+                continue;
+            }
+            deleteDialogFilterInternal(filter, id);
             anythingChanged = true;
         }
         for (Integer id : filtersUnreadCounterReset) {
@@ -4425,13 +4431,17 @@ public class MessagesStorage extends BaseController {
     }
 
     private void deleteDialogFilterInternal(MessagesController.DialogFilter filter) {
+        deleteDialogFilterInternal(filter, filter.id);
+    }
+
+    private void deleteDialogFilterInternal(MessagesController.DialogFilter filter, int id) {
         try {
             dialogFilters.remove(filter);
-            dialogFiltersMap.remove(filter.id);
-            database.executeFast("DELETE FROM dialog_filter WHERE id = " + filter.id).stepThis().dispose();
-            database.executeFast("DELETE FROM dialog_filter_ep WHERE id = " + filter.id).stepThis().dispose();
-            database.executeFast("DELETE FROM dialog_filter_pin_v2 WHERE id = " + filter.id).stepThis().dispose();
-            database.executeFast("DELETE FROM dialog_filter_cache WHERE filter_id = " + filter.id).stepThis().dispose();
+            dialogFiltersMap.remove(id);
+            database.executeFast("DELETE FROM dialog_filter WHERE id = " + id).stepThis().dispose();
+            database.executeFast("DELETE FROM dialog_filter_ep WHERE id = " + id).stepThis().dispose();
+            database.executeFast("DELETE FROM dialog_filter_pin_v2 WHERE id = " + id).stepThis().dispose();
+            database.executeFast("DELETE FROM dialog_filter_cache WHERE filter_id = " + id).stepThis().dispose();
         } catch (Exception e) {
             checkSQLException(e);
         }
