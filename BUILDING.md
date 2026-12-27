@@ -6,7 +6,7 @@
       - `sudo apt install google-android-platform-36-installer google-android-build-tools-36.0.0-installer google-android-ndk-r27c-installer openjdk-21-jdk-headless`
 
 2. Don't forget to include the submodules when you clone:
-      - For the exact version published as Hanako 2.06: `git clone --branch v2.06 --recursive https://github.com/guincalo/Hanako.git`.
+      - For a published release, clone its exact tag (for example 2.06): `git clone --branch v2.06 --recursive https://github.com/guincalo/Hanako.git`.
       - To build another revision, check it out and run `git submodule update --init --recursive`.
 
 3. Build the native dependencies (BoringSSL, OpenH264, Opus, libvpx, dav1d, FFmpeg, tlottie and TDLib):
@@ -25,7 +25,7 @@
       Gradle runs the same steps automatically through `TMessagesProj/jni/prepare.py`.
 
       Keep both NDKs installed: Hanako native dependencies use r27c (27.2.12479018); Media3 Gradle configuration also needs r28c (28.2.13676358).
-      The [compile-check workflow](.github/workflows/hanako-2.05-check.yml) skips native dependency builds and runs `:TMessagesProj:compileReleaseJavaWithJavac` and `:TMessagesProj_App:compileAfatFd_v8aReleaseJavaWithJavac`; it does not run JVM tests.
+      [Hanako compile check](.github/workflows/hanako-2.05-check.yml) is available for pull requests, development pushes and manual runs. It skips native dependency builds and runs `:TMessagesProj:compileReleaseJavaWithJavac` and `:TMessagesProj_App:compileAfatFd_v8aReleaseJavaWithJavac`; it does not run JVM tests or produce an APK.
       Even for this compile-only check, the pinned `TMessagesProj_Modules/media` and `TMessagesProj_Modules/jlatexmath` submodules must be present. The Media3 settings build also needs Gradle plugin `org.gradle.kotlin.kotlin-dsl` 6.7.13 resolvable from the configured repository or cache.
 
 4. If you want to publish a modified version of Telegram:
@@ -41,7 +41,7 @@
 
 The project can be built with Android Studio or from the command line with gradle:
 
-The APK workflow builds the `afatFd_v8aRelease` flavor:
+[Hanako APK build](.github/workflows/hanako-2.05.yml) builds the `afatFd_v8aRelease` flavor:
 
 ```sh
 ./gradlew --no-daemon -Parm64-v8a -PunsignedCiRelease=true :TMessagesProj_App:assembleAfatFd_v8aRelease
