@@ -25,6 +25,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -42,6 +43,7 @@ import android.util.SparseArray;
 import android.util.SparseBooleanArray;
 import android.util.SparseIntArray;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
@@ -15343,15 +15345,12 @@ public class MessagesController extends BaseController implements NotificationCe
     private void checkChannelError(String text, long channelId) {
         switch (text) {
             case "CHANNEL_PRIVATE":
-                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 0);
                 break;
             case "CHANNEL_PUBLIC_GROUP_NA":
-                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 1);
                 break;
             case "USER_BANNED_IN_CHANNEL":
-                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(currentAccount, -channelId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_KICKED);
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 2);
                 break;
         }
@@ -21476,9 +21475,10 @@ public class MessagesController extends BaseController implements NotificationCe
         builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, fragment.getThemedColor(Theme.key_dialogTopBackground), colorsReplacement);
         builder.setTopAnimationIsNew(true);
         builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
+        final int account = fragment.getCurrentAccount();
         if (offlineDialogId != 0) {
             builder.setNeutralButton(LocaleController.getString(R.string.HanakoOpenOfflineArchive), (d, w) -> {
-                it.belloworld.mercurygram.PlusDeletedDialogs.recordBannedOrRestricted(fragment.getCurrentAccount(), offlineDialogId, it.belloworld.mercurygram.PlusDeletedDialogs.CAUSE_FORBIDDEN);
+                if (fragment.getCurrentAccount() != account) return;
                 Bundle args = new Bundle();
                 if (DialogObject.isUserDialog(offlineDialogId)) {
                     args.putLong("user_id", offlineDialogId);
@@ -21486,11 +21486,23 @@ public class MessagesController extends BaseController implements NotificationCe
                     args.putLong("chat_id", -offlineDialogId);
                 }
                 args.putBoolean("hanako_offline_archive", true);
-                fragment.presentFragment(new ChatActivity(args));
+                ChatActivity chat = new ChatActivity(args);
+                chat.setCurrentAccount(account);
+                fragment.presentFragment(chat);
             });
         }
         builder.setMessage(reason);
-        fragment.showDialog(builder.create());
+        AlertDialog alert = builder.create();
+        if (fragment.showDialog(alert) == null || offlineDialogId == 0) return;
+        View button = alert.getButton(DialogInterface.BUTTON_NEUTRAL);
+        if (button == null) return;
+        button.setVisibility(View.GONE);
+        it.belloworld.mercurygram.MgMessageHistory.getInstance().countsAsync(account, offlineDialogId, counts -> {
+            // The offline reader uses deleted snapshots, not edit history.
+            if (counts[0] > 0 && alert.isShowing() && fragment.getCurrentAccount() == account) {
+                button.setVisibility(View.VISIBLE);
+            }
+        });
     }
 
     public boolean checkCanOpenChat(Bundle bundle, BaseFragment fragment) {
