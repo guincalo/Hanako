@@ -3924,6 +3924,7 @@ public class MediaDataController extends BaseController {
         long queryWithDialog = dialogId;
         boolean firstQuery = !internal;
         if (query != null && !internal) {
+            ++lastReqId;
             query = (mgChatSearchQuery = it.belloworld.mercurygram.search.MgSearchQuery.parse(query, getMessagesController())).q;
         }
         if (reqId != 0) {
@@ -3932,6 +3933,7 @@ public class MediaDataController extends BaseController {
             reqId = 0;
         }
         if (mergeReqId != 0) {
+            ++lastReqId;
             getConnectionsManager().cancelRequest(mergeReqId, true);
             mergeReqId = 0;
         }
@@ -4030,8 +4032,9 @@ public class MediaDataController extends BaseController {
                 }
                 req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
                 mgChatSearchQuery.applyTo(req);
+                final int currentMergeReqId = ++lastReqId;
                 mergeReqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (lastMergeDialogId == mergeDialogId) {
+                    if (currentMergeReqId == lastReqId && lastMergeDialogId == mergeDialogId) {
                         mergeReqId = 0;
                         if (response != null) {
                             TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
