@@ -95,18 +95,18 @@ public class HanakoTelemetryActivity extends UniversalFragment {
         boolean enabled = HanakoTelemetry.isEnabled();
         items.add(UItem.asCheck(ID_ENABLED, str(R.string.HanakoTelemetryEnable)).setChecked(enabled));
         items.add(UItem.asShadow(str(R.string.HanakoTelemetryInfo)));
-        items.add(UItem.asHeader(str(R.string.HanakoTelemetryWaitingTitle)));
-        HanakoTelemetry.UsageSummary summary = HanakoTelemetry.pendingUsageSummary();
-        boolean waiting = summary.days != 0 || summary.events != 0 || summary.errors != 0;
-        items.add(UItem.asShadow(waiting
-                ? LocaleController.formatString(R.string.HanakoTelemetryWaitingCounts, summary.days, summary.events, summary.errors)
-                : str(R.string.HanakoTelemetryNoUsagePending)));
-        if (waiting) {
-            if (enabled && canSend && !busy) {
+        if (enabled) {
+            items.add(UItem.asHeader(str(R.string.HanakoTelemetryWaitingTitle)));
+            HanakoTelemetry.UsageSummary summary = HanakoTelemetry.pendingUsageSummary();
+            boolean waiting = summary.days != 0 || summary.events != 0 || summary.errors != 0;
+            items.add(UItem.asShadow(waiting
+                    ? LocaleController.formatString(R.string.HanakoTelemetryWaitingCounts, summary.days, summary.events, summary.errors)
+                    : str(R.string.HanakoTelemetryNoUsagePending)));
+            if (waiting && canSend && !busy) {
                 items.add(UItem.asButton(ID_SEND_NOW, R.drawable.msg_send, str(R.string.HanakoTelemetrySendNow)));
             }
-            items.add(UItem.asButton(ID_CLEAR, str(R.string.HanakoTelemetryClear)));
         }
+        items.add(UItem.asButton(ID_CLEAR, str(R.string.HanakoTelemetryClear)));
         if (busy) {
             items.add(UItem.asShadow(str(R.string.HanakoTelemetrySending)));
         } else if (enabled && !TextUtils.isEmpty(HanakoTelemetry.lastResult)) {
@@ -140,7 +140,9 @@ public class HanakoTelemetryActivity extends UniversalFragment {
     protected void onClick(UItem item, View view, int position, float x, float y) {
         switch (item.id) {
             case ID_ENABLED:
-                HanakoTelemetry.setEnabled(!HanakoTelemetry.isEnabled());
+                if (!HanakoTelemetry.setEnabled(!HanakoTelemetry.isEnabled())) {
+                    toast(R.string.HanakoTelemetryClearFailed);
+                }
                 refresh();
                 break;
             case ID_COMPOSE:

@@ -130,11 +130,11 @@ public final class HanakoTelemetry {
         }
     }
 
-    public static void setEnabled(boolean value) {
+    public static boolean setEnabled(boolean value) {
         synchronized (lock) {
-            if (value && !isEnabled() && !clearPending()) return;
+            if (value && !isEnabled() && !clearPending()) return false;
             prefs().edit().putBoolean(KEY_ENABLED, value).apply();
-            if (!value) clearPending();
+            return value || clearPending();
         }
     }
 
