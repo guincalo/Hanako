@@ -356,6 +356,7 @@
     <string name="HanakoChatExportStoppedAsk">Экспорт остановлен. Оставить частичный экспорт или удалить его?</string>
     <string name="HanakoChatExportKeep">Оставить</string>
     <string name="HanakoChatExportDeleted">Частичный экспорт удалён</string>
+    <string name="HanakoChatExportDeleteFailed">Не удалось удалить частичный экспорт. Проверьте выбранную папку.</string>
     <string name="HanakoHubPrivacy">Конфиденциальность</string>
     <string name="HanakoPageDeleted">Правки и удаления</string>
     <string name="HanakoPageActivityLog">Журнал активности</string>

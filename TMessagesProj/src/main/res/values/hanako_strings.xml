@@ -369,6 +369,7 @@
     <string name="HanakoChatExportStoppedAsk">Export stopped. Keep the partial export or delete it?</string>
     <string name="HanakoChatExportKeep">Keep</string>
     <string name="HanakoChatExportDeleted">Partial export deleted</string>
+    <string name="HanakoChatExportDeleteFailed">Could not delete the partial export. Check the selected folder.</string>
     <string name="HanakoHubPrivacy">Privacy</string>
     <string name="HanakoPageDeleted">Deleted &amp; edited</string>
     <string name="HanakoPageActivityLog">Activity log</string>

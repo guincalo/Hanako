@@ -387,8 +387,9 @@ public class HanakoChatExportActivity extends UniversalFragment {
         b.setPositiveButton(LocaleController.getString(R.string.HanakoChatExportKeep), null);
         b.setNegativeButton(LocaleController.getString(R.string.Delete), (d, w) -> {
             if (!hasExportOwner()) return;
-            HanakoChatExportService.deleteExport(exportDir, () -> {
-                if (hasExportOwner()) toast(LocaleController.getString(R.string.HanakoChatExportDeleted));
+            HanakoChatExportService.deleteExport(exportDir, deleted -> {
+                if (hasExportOwner()) toast(LocaleController.getString(deleted
+                        ? R.string.HanakoChatExportDeleted : R.string.HanakoChatExportDeleteFailed));
             });
         });
         b.makeRed(android.content.DialogInterface.BUTTON_NEGATIVE);
