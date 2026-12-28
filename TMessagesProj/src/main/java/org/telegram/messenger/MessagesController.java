@@ -4620,6 +4620,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void cleanup() {
         pendingReactionCounts.clear();
+        pendingPollVoteCounts.clear();
         getContactsController().cleanup();
         MediaController.getInstance().cleanup();
         getNotificationsController().cleanup();
@@ -19930,10 +19931,10 @@ public class MessagesController extends BaseController implements NotificationCe
         final String tableMentionsForDialogs = isReactions ? "reaction_mentions" : "poll_votes_mentions";
         final String tableMentionsForTopics = isReactions ? "reaction_mentions_topics" : "poll_votes_mentions_topics";
         final boolean isVotes = !isReactions;
-        final long owner = isReactions ? it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount) : 0;
+        final long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
 
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
-            if (isReactions && !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
+            if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
             boolean needReload = false;
             boolean changed = false;
             ArrayList<Integer> newUnreadMessages = new ArrayList<>();
@@ -20007,7 +20008,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 checkUnreadReactionsInternal2(owner, dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
             }
             if (isVotes) {
-                checkUnreadPollVotesInternal2(dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
+                checkUnreadPollVotesInternal2(owner, dialogId, topicId, needReload, changed, newUnreadCount, newUnreadMessages);
             }
         });
     }
@@ -20127,84 +20128,78 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
-    private void checkUnreadPollVotesInternal2(long dialogId, long topicId, boolean needReload, boolean changed, int newUnreadCount, ArrayList<Integer> newUnreadMessages) {
-        if (needReload) {
+    private final ConcurrentHashMap<MessagesStorage.TopicKey, Object> pendingPollVoteCounts = new ConcurrentHashMap<>();
+
+    private void checkUnreadPollVotesInternal2(long owner, long dialogId, long topicId, boolean needReload, boolean changed, int newUnreadCount, ArrayList<Integer> newUnreadMessages) {
+        MessagesStorage.TopicKey scope = MessagesStorage.TopicKey.of(dialogId, topicId);
+        if (needReload || changed && pendingPollVoteCounts.containsKey(scope)) {
+            Object ticket = new Object();
+            pendingPollVoteCounts.put(scope, ticket);
+            Consumer<Integer> finish = count -> AndroidUtilities.runOnUIThread(() -> {
+                if (!pendingPollVoteCounts.remove(scope, ticket) || count == null || count < 0
+                        || !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
+                if (topicId == 0) {
+                    TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+                    if (dialog == null) {
+                        getMessagesStorage().updateDialogUnreadPollVotes(dialogId, 0, count, false);
+                        return;
+                    }
+                    dialog.unread_poll_votes_count = count;
+                } else {
+                    getTopicsController().updatePollVotesUnread(dialogId, topicId, count, false);
+                }
+                getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, count);
+                getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, count, newUnreadMessages);
+            });
             if (topicId == 0) {
                 TLRPC.TL_messages_getPeerDialogs req = new TLRPC.TL_messages_getPeerDialogs();
                 TLRPC.TL_inputDialogPeer inputDialogPeer = new TLRPC.TL_inputDialogPeer();
                 inputDialogPeer.peer = getInputPeer(dialogId);
                 req.peers.add(inputDialogPeer);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_peerDialogs dialogs = (TLRPC.TL_messages_peerDialogs) response;
-                        int count = dialogs.dialogs.size() == 0 ? 0 : dialogs.dialogs.get(0).unread_poll_votes_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
-                            if (dialog == null) {
-                                getMessagesStorage().updateDialogUnreadPollVotes(dialogId, 0, count, false);
-                                return;
-                            }
-                            dialog.unread_poll_votes_count = count;
-                            getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    Integer count = null;
+                    if (error == null && response instanceof TLRPC.TL_messages_peerDialogs dialogs && dialogs.dialogs.size() == 1) {
+                        TLRPC.Dialog dialog = dialogs.dialogs.get(0);
+                        if (dialog != null && DialogObject.getPeerDialogId(dialog.peer) == dialogId) count = dialog.unread_poll_votes_count;
                     }
+                    finish.accept(count);
                 });
             } else if (isMonoForum(dialogId)) {
-                TLRPC.TL_messages_getSavedDialogsByID req = new TLRPC.TL_messages_getSavedDialogsByID();
-                req.ids.add(getInputPeer(topicId));
-                req.parent_peer = getInputPeer(dialogId);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_savedDialogs topics = (TLRPC.TL_messages_savedDialogs) response;
-                        int count = 0; // topics.dialogs.size() == 0 ? 0 : topics.dialogs.get(0).unread_poll_votes_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            getMessagesController().getTopicsController().updatePollVotesUnread(dialogId, topicId, count, false);
-                            getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
-                    }
-                });
+                // savedDialog exposes unread_reactions_count, but no unread_poll_votes_count.
+                // A missing field is not an authoritative zero.
+                finish.accept(null);
             } else {
                 TL_forum.TL_messages_getForumTopicsByID req = new TL_forum.TL_messages_getForumTopicsByID();
                 req.topics.add((int) topicId);
-                req.peer = getMessagesController().getInputPeer(dialogId);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-                    if (response != null) {
-                        TLRPC.TL_messages_forumTopics topics = (TLRPC.TL_messages_forumTopics) response;
-                        int count = topics.topics.size() == 0 ? 0 : topics.topics.get(0).unread_poll_votes_count;
-                        AndroidUtilities.runOnUIThread(() -> {
-                            getMessagesController().getTopicsController().updatePollVotesUnread(dialogId, topicId, count, false);
-                            getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, count);
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, count, newUnreadMessages);
-                        });
+                req.peer = getInputPeer(dialogId);
+                getConnectionsManager().sendRequest(req, (response, error) -> {
+                    Integer count = null;
+                    if (error == null && response instanceof TL_forum.TL_messages_forumTopics topics && topics.topics.size() == 1) {
+                        TLRPC.TL_forumTopic topic = topics.topics.get(0);
+                        if (topic != null && !(topic instanceof TLRPC.TL_forumTopicDeleted) && topic.id == topicId) count = topic.unread_poll_votes_count;
                     }
+                    finish.accept(count);
                 });
             }
         } else if (changed) {
+            pendingPollVoteCounts.remove(scope);
             int finalNewUnreadCount = newUnreadCount;
             AndroidUtilities.runOnUIThread(() -> {
+                if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
                 if (topicId == 0) {
                     TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
                     if (dialog == null) {
                         getMessagesStorage().updateDialogUnreadPollVotes(dialogId, 0, finalNewUnreadCount, true);
                         return;
                     }
-                    dialog.unread_poll_votes_count += finalNewUnreadCount;
-                    if (dialog.unread_poll_votes_count < 0) {
-                        dialog.unread_poll_votes_count = 0;
-                    }
+                    dialog.unread_poll_votes_count = Math.max(0, dialog.unread_poll_votes_count + finalNewUnreadCount);
                     getMessagesStorage().updateUnreadPollVotesCount(dialogId, 0, dialog.unread_poll_votes_count);
-                    //if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) { // why ?
-                        getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, dialog.unread_poll_votes_count, newUnreadMessages);
-                    //}
+                    getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, dialog.unread_poll_votes_count, newUnreadMessages);
                 } else {
-                    int totalCount = getMessagesController().getTopicsController().updatePollVotesUnread(dialogId, topicId, finalNewUnreadCount, true);
+                    int totalCount = getTopicsController().updatePollVotesUnread(dialogId, topicId, finalNewUnreadCount, true);
                     if (totalCount >= 0) {
                         getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, totalCount);
-                        // if (isForum(dialogId) || isMonoForum(dialogId) || dialogId > 0) {
-                            getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, totalCount, newUnreadMessages);
-                        // }
+                        getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadPollVotesCounterChanged, dialogId, topicId, totalCount, newUnreadMessages);
                     }
                 }
             });
@@ -20296,6 +20291,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markPollVotesAsRead(long dialogId, long topicId) {
+        pendingPollVoteCounts.keySet().removeIf(k -> k.dialogId == dialogId && (topicId == 0 || k.topicId == topicId));
         if (topicId == 0) {
             TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
             if (dialog != null) {
