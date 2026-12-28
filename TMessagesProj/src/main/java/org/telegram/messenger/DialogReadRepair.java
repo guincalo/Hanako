@@ -10,6 +10,12 @@ import org.telegram.SQLite.SQLiteException;
 import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.SerializedData;
+
+import java.nio.ByteBuffer;
+import java.util.Objects;
+import java.util.HashSet;
 
 /** A peer snapshot may arrive after an update to the same message. The top ID alone is not a version. */
 final class DialogReadRepair {
@@ -30,15 +36,55 @@ final class DialogReadRepair {
         }
     }
 
-    record LoadFence(long owner, long did, Counts ui, Counts disk) {
+    // Unknown-dialog hydration replaces the whole dialog, not just counters. Fence the
+    // metadata too: a move/pin/mute/draft update need not change its top message or unread count.
+    record UiStamp(Counts counts, int folderId, int pinnedNum, boolean pinned, int flags,
+                   boolean unreadMark, boolean forumAsMessages, boolean spam, int ttl,
+                   int date, long community, boolean folder, ByteBuffer peer,
+                   ByteBuffer notifySettings, ByteBuffer draft, ByteBuffer currentDraft) {
+        static UiStamp capture(MessagesController mc, long did) {
+            TLRPC.Dialog d = mc.getDialog(did);
+            if (d == null) return null;
+            return new UiStamp(Counts.ui(d), d.folder_id, d.pinnedNum, d.pinned, d.flags,
+                    d.unread_mark, d.view_forum_as_messages, d.spam, d.ttl_period,
+                    d.last_message_date, d.community_id, d.isFolder, snapshot(d.peer),
+                    snapshot(d.notify_settings), snapshot(d.draft),
+                    snapshot(mc.getMediaDataController().getDraft(did, 0)));
+        }
+
+        private static ByteBuffer snapshot(TLObject obj) {
+            if (obj == null) return null;
+            SerializedData data = new SerializedData();
+            obj.serializeToStream(data);
+            return ByteBuffer.wrap(data.toByteArray());
+        }
+    }
+
+    record DiskStamp(Counts counts, String metadata) {
+        static DiskStamp capture(SQLiteDatabase db, long did) throws SQLiteException {
+            Counts counts = Counts.disk(db, did);
+            if (counts == null) return null;
+            // Each remaining dialog column (including NULL versus zero), and the mute setting.
+            // quote() gives an unambiguous representation of otherwise nullable SQL values.
+            SQLiteCursor c = db.queryFinalized("SELECT quote(d.date)||':'||quote(d.last_mid_i)||':'||quote(d.date_i)||':'||"
+                    + "quote(d.pinned)||':'||quote(d.flags)||':'||quote(d.folder_id)||':'||quote(d.data)||':'||"
+                    + "quote(d.last_mid_group)||':'||quote(d.ttl_period)||':'||quote(s.flags)"
+                    + " FROM dialogs d LEFT JOIN dialog_settings s ON d.did=s.did WHERE d.did=?", did);
+            try {
+                return c.next() ? new DiskStamp(counts, c.stringValue(0)) : null;
+            } finally { c.dispose(); }
+        }
+    }
+
+    record LoadFence(long owner, long did, UiStamp ui, DiskStamp disk) {
         static void capture(MessagesController mc, long did, Utilities.Callback<LoadFence> callback) {
             AndroidUtilities.runOnUIThread(() -> {
                 long owner = PlusUtil.archiveOwner(mc.currentAccount);
-                Counts ui = Counts.ui(mc.getDialog(did));
+                UiStamp ui = UiStamp.capture(mc, did);
                 MessagesStorage st = mc.getMessagesStorage();
                 st.getStorageQueue().postRunnable(() -> {
                     LoadFence fence = null;
-                    try { fence = new LoadFence(owner, did, ui, Counts.disk(st.getDatabase(), did)); }
+                    try { fence = new LoadFence(owner, did, ui, DiskStamp.capture(st.getDatabase(), did)); }
                     catch (SQLiteException e) { FileLog.e(e); }
                     LoadFence result = fence;
                     AndroidUtilities.runOnUIThread(() -> callback.run(result));
@@ -46,15 +92,25 @@ final class DialogReadRepair {
             });
         }
 
-        boolean accepts(int account, Counts current, Counts expected, TLRPC.Dialog d) {
+        boolean acceptsUi(MessagesController mc, TLRPC.Dialog d) {
+            UiStamp now = UiStamp.capture(mc, did);
+            return Objects.equals(now, ui) && accepts(mc.currentAccount, now == null ? null : now.counts, d);
+        }
+
+        boolean acceptsDisk(int account, SQLiteDatabase db, TLRPC.Dialog d) throws SQLiteException {
+            DiskStamp now = DiskStamp.capture(db, did);
+            return Objects.equals(now, disk) && accepts(account, now == null ? null : now.counts, d);
+        }
+
+        private boolean accepts(int account, Counts current, TLRPC.Dialog d) {
             return d.id == did && PlusUtil.ownsArchive(account, owner)
-                    && java.util.Objects.equals(current, expected)
                     && (current == null || (current.top >= 0 && current.top <= d.top_message && current.pts <= d.pts));
         }
     }
 
     private final MessagesController mc;
     private final LongSparseArray<Integer> completed = new LongSparseArray<>();
+    private final HashSet<Long> attempted = new HashSet<>();
     private long owner = PlusUtil.NO_OWNER;
     private volatile int generation;
     private boolean inFlight, pending;
@@ -72,6 +128,12 @@ final class DialogReadRepair {
 
     // Called on the UI thread after a settings change or a cold cache page. No mark-as-read RPC.
     void request() {
+        if (inFlight) { pending = true; return; }
+        attempted.clear();
+        requestNext();
+    }
+
+    private void requestNext() {
         final int account = mc.currentAccount;
         final long who = PlusUtil.archiveOwner(account);
         if (who == PlusUtil.NO_OWNER) return;
@@ -79,8 +141,8 @@ final class DialogReadRepair {
             owner = who;
             generation++;
             completed.clear();
+            attempted.clear();
         }
-        if (inFlight) { pending = true; return; }
         final int gen = generation;
         LongSparseArray<Counts> before = new LongSparseArray<>();
         LongSparseArray<Integer> points = new LongSparseArray<>(), inboxAtRequest = new LongSparseArray<>();
@@ -91,7 +153,8 @@ final class DialogReadRepair {
             TLRPC.Dialog d = mc.getDialog(ledger.keyAt(i));
             if (!(d instanceof TLRPC.TL_dialog) || DialogObject.isEncryptedDialog(d.id) || d.top_message <= 0) continue;
             int local = ledger.valueAt(i);
-            if (local <= 0 || java.util.Objects.equals(completed.get(d.id), local) || PlusGhost.readsHidden(account, d.id)) continue;
+            if (local <= 0 || attempted.contains(d.id) || Objects.equals(completed.get(d.id), local)
+                    || PlusGhost.readsHidden(account, d.id)) continue;
             TLRPC.InputPeer peer = mc.getInputPeer(d.id);
             if (peer == null || peer instanceof TLRPC.TL_inputPeerEmpty ||
                     ((peer instanceof TLRPC.TL_inputPeerChannel || peer instanceof TLRPC.TL_inputPeerUser) && peer.access_hash == 0)) continue;
@@ -99,11 +162,15 @@ final class DialogReadRepair {
             TLRPC.TL_inputDialogPeer p = new TLRPC.TL_inputDialogPeer();
             p.peer = peer;
             req.peers.add(p);
+            attempted.add(d.id);
             before.put(d.id, Counts.ui(d));
             points.put(d.id, local);
             inboxAtRequest.put(d.id, mc.dialogs_read_inbox_max.get(d.id));
         }
-        if (req.peers.isEmpty()) return;
+        if (req.peers.isEmpty()) {
+            finish(false);
+            return;
+        }
         inFlight = true;
         final boolean hasMore = more;
         MessagesStorage st = mc.getMessagesStorage();
@@ -177,7 +244,7 @@ final class DialogReadRepair {
                                 completed.put(d.id, points.get(d.id));
                             }
                             if (counts.size() != 0) mc.applyDialogsUpdateRead(counts, mentions);
-                            finish(hasMore && counts.size() == before.size());
+                            finish(hasMore);
                         });
                     });
                 }));
@@ -238,6 +305,9 @@ final class DialogReadRepair {
 
     private void finish(boolean more) {
         inFlight = false;
-        if (pending || more) { pending = false; request(); }
+        // An omitted or raced peer must not prevent later peers from getting their first attempt.
+        // Do not immediately retry an omitted peer within the same sweep.
+        if (more) requestNext();
+        else if (pending) { pending = false; request(); }
     }
 }

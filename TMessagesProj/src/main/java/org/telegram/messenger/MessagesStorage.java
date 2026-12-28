@@ -19332,7 +19332,7 @@ public class MessagesStorage extends BaseController {
         storageQueue.postRunnable(() -> {
             try {
                 TLRPC.Dialog d = dialogs.dialogs.get(0);
-                if (!fence.accepts(currentAccount, DialogReadRepair.Counts.disk(database, d.id), fence.disk(), d)) return;
+                if (!fence.acceptsDisk(currentAccount, database, d)) return;
                 // The comparison and write run on the same serialized storage queue.
                 if (!putDialogsInternal(dialogs, 3)) return;
                 AndroidUtilities.runOnUIThread(onApplied);

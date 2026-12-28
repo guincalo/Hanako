@@ -12072,7 +12072,7 @@ public class MessagesController extends BaseController implements NotificationCe
             Runnable apply = () -> {
                 if (fence != null) {
                     TLRPC.Dialog d = new_dialogs_dict.get(fence.did());
-                    if (d == null || !fence.accepts(currentAccount, DialogReadRepair.Counts.ui(getDialog(fence.did())), fence.ui(), d)) return;
+                    if (d == null || !fence.acceptsUi(this, d)) return;
                     dialogs_read_inbox_max.merge(d.id, d.read_inbox_max_id, Math::max);
                     dialogs_read_outbox_max.merge(d.id, d.read_outbox_max_id, Math::max);
                     if (DialogObject.isChannel(d)) Utilities.stageQueue.postRunnable(() -> {
