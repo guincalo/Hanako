@@ -6841,7 +6841,13 @@ public class MessagesStorage extends BaseController {
             if (dialogMentions != null) {
                 LongSparseIntArray counts = new LongSparseIntArray(1);
                 counts.put(dialogId, dialogMentions);
-                if (dialogMentions == 0) updateFiltersReadCounter(null, counts, true);
+                if (dialogMentions == 0) {
+                    try {
+                        updateFiltersReadCounter(null, counts, true);
+                    } catch (Exception e) {
+                        checkSQLException(e);
+                    }
+                }
                 getMessagesController().processDialogsUpdateRead(null, counts);
             }
             for (int i = 0; i < topicMentions.size(); i++) {
