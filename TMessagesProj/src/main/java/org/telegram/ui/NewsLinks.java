@@ -181,7 +181,7 @@ public class NewsLinks {
     }
 
     public void copyMono(MessageObject message, URLSpanMono span) {
-        if (message != null && (message.messageOwner != null && message.messageOwner.noforwards || controller().isChatNoForwards(-message.getDialogId()))) {
+        if (message != null && (message.isCopyRestricted() || controller().isChatNoForwards(-message.getDialogId()))) {
             return;
         }
         span.copyToClipboard();

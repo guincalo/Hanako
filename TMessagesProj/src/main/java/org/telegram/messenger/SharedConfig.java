@@ -257,6 +257,14 @@ public class SharedConfig {
     public static int autoLockIn = 60 * 60;
 
     public static boolean saveIncomingPhotos;
+    public static volatile boolean allowProtectedContent;
+    public static volatile boolean disableSecureFlags;
+    public static volatile boolean ignoreContentRestrictions;
+
+    public static boolean blockCapture() {
+        return !AndroidUtilities.allowScreenCapture() || MessagesController.getGlobalMainSettings().getBoolean("forceBlockScreenshots", false);
+    }
+
     public static boolean allowScreenCapture;
     public static int lastPauseTime;
     public static boolean isWaitingForPasscodeEnter;
@@ -570,6 +578,9 @@ public class SharedConfig {
             useFingerprintLock = preferences.getBoolean("useFingerprint", true);
             walletUseFingerprintLock = preferences.getBoolean("walletUseFingerprintLock", true);
             allowScreenCapture = preferences.getBoolean("allowScreenCapture", false);
+            allowProtectedContent = preferences.getBoolean("hanako_allowProtectedContent", false);
+            disableSecureFlags = preferences.getBoolean("mg_disableSecureFlags", false);
+            ignoreContentRestrictions = preferences.getBoolean("hanako_ignoreContentRestrictions", false);
             lastLocalId = preferences.getInt("lastLocalId", -210000);
             pushString = preferences.getString("pushString2", "");
             pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_FIREBASE);

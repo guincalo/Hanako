@@ -28,6 +28,9 @@ public class MgAccountConfig {
     public boolean deleteForAllByDefault = false;
     public boolean stripTrackingParams = false;
     public boolean disableCloudDrafts = false;
+    public boolean ghostScheduledSend = false;
+    public boolean hideChoosingSticker = false;
+    public boolean hideEmojiInteractions = false;
     public boolean confirmInternalLinks = false;
     public boolean showCharCounter = false;
     /** "updated" of the last Mercurygram folders blob applied to or pushed from this device (see MgFolderSync). */
@@ -77,6 +80,9 @@ public class MgAccountConfig {
         editor.putBoolean("deleteForAllByDefault", deleteForAllByDefault);
         editor.putBoolean("stripTrackingParams", stripTrackingParams);
         editor.putBoolean("disableCloudDrafts", disableCloudDrafts);
+        editor.putBoolean("ghostScheduledSend", ghostScheduledSend);
+        editor.putBoolean("hideChoosingSticker", hideChoosingSticker);
+        editor.putBoolean("hideEmojiInteractions", hideEmojiInteractions);
         editor.putBoolean("confirmInternalLinks", confirmInternalLinks);
         editor.putBoolean("showCharCounter", showCharCounter);
         editor.putInt("folderSyncUpdated", folderSyncUpdated);
@@ -96,6 +102,9 @@ public class MgAccountConfig {
         deleteForAllByDefault = preferences.getBoolean("deleteForAllByDefault", false);
         stripTrackingParams = preferences.getBoolean("stripTrackingParams", false);
         disableCloudDrafts = preferences.getBoolean("disableCloudDrafts", false);
+        ghostScheduledSend = preferences.getBoolean("ghostScheduledSend", false);
+        hideChoosingSticker = preferences.getBoolean("hideChoosingSticker", false);
+        hideEmojiInteractions = preferences.getBoolean("hideEmojiInteractions", false);
         confirmInternalLinks = preferences.getBoolean("confirmInternalLinks", false);
         showCharCounter = preferences.getBoolean("showCharCounter", false);
         folderSyncUpdated = preferences.getInt("folderSyncUpdated", 0);
@@ -121,6 +130,9 @@ public class MgAccountConfig {
         deleteForAllByDefault = false;
         stripTrackingParams = false;
         disableCloudDrafts = false;
+        ghostScheduledSend = false;
+        hideChoosingSticker = false;
+        hideEmojiInteractions = false;
         confirmInternalLinks = false;
         showCharCounter = false;
         folderSyncUpdated = 0;

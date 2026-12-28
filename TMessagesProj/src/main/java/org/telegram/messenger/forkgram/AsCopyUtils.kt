@@ -134,7 +134,7 @@ object AsCopy {
         }
 
         for (msg in sendingMessageObjects) {
-            if (msg.groupId != 0L) {
+            if (msg.groupId != 0L && !msg.needsLocalCopy()) {
                 if (groupedMsgs.isNotEmpty()) {
                     if (groupedMsgs[0].groupId != msg.groupId) {
                         sendAsAlbum()

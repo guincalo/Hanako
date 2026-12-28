@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
@@ -82,11 +83,13 @@ public final class RoundVideoPip implements PipContent {
         if (message == null) {
             return false;
         }
+        if (SharedConfig.blockCapture()) return true;
+        if (SharedConfig.disableSecureFlags) return false;
         if (message.isRoundOnce() || message.messageOwner != null && message.messageOwner.noforwards) {
             return true;
         }
         final long dialogId = message.getDialogId();
-        return DialogObject.isEncryptedDialog(dialogId) || MessagesController.getInstance(message.currentAccount).isPeerNoForwards(dialogId);
+        return DialogObject.isEncryptedDialog(dialogId) || MessagesController.getInstance(message.currentAccount).isPeerProtected(dialogId);
     }
 
     @Override

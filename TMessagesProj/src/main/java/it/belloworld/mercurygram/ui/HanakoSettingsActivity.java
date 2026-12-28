@@ -101,6 +101,13 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_SHOW_REG = 524;
     private static final int ID_DETAILS_MENU = 525;
     private static final int ID_PREFER_SECRET = 527;
+    private static final int ID_COPY_PROTECTED = 528;
+    private static final int ID_CAPTURE = 529;
+    private static final int ID_IGNORE_NOTICES = 530;
+    private static final int ID_LOCAL_DRAFTS = 531;
+    private static final int ID_EMOJI_ACTIVITY = 532;
+    private static final int ID_STICKER_ACTIVITY = 533;
+    private static final int ID_GHOST_SCHEDULE = 534;
 
     // Appearance & Chats
     private static final int ID_APPLY_RIN = 600;
@@ -150,7 +157,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
         source.fillAppearance(source.new Rows(PAGE_APPEARANCE, null, rows));
         Rows privacy = source.new Rows(PAGE_PRIVACY, null, rows);
-        privacy.header(R.string.HanakoHubChats);
+        source.fillContentSettings(privacy);
         source.fillMessageDetails(privacy);
         privacy.footer(0);
         source.fillFiltersLink(privacy);
@@ -480,6 +487,7 @@ public class HanakoSettingsActivity extends UniversalFragment {
             rows.when(online, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE), () ->
                     rows.check(ID_GHOST_OPT + PlusGhost.OPT_FORCE_OFFLINE, R.string.PlusGhostOptForceOffline,
                             () -> PlusGhost.isHidden(acc, PlusGhost.OPT_FORCE_OFFLINE)));
+            rows.check(ID_GHOST_SCHEDULE, R.string.HanakoGhostSchedule, R.string.HanakoGhostScheduleInfo, () -> getUserConfig().mg.ghostScheduledSend);
             rows.check(ID_GHOST_SILENT, R.string.PlusGhostSendSilent, () -> PlusGhostSilent.isEnabled(acc));
             rows.button(ID_GHOST_EXCEPTIONS, R.drawable.plus_ghost, R.string.PlusGhostExcTitle, () -> {
                 int n = PlusGhostExceptions.count(acc);
@@ -548,8 +556,20 @@ public class HanakoSettingsActivity extends UniversalFragment {
         }
     }
 
-    private void fillPrivacy(Rows rows, int acc) {
+    private void fillContentSettings(Rows rows) {
+        rows.header(R.string.HanakoContent);
+        rows.check(ID_COPY_PROTECTED, R.string.HanakoCopyProtected, R.string.HanakoCopyProtectedInfo, () -> SharedConfig.allowProtectedContent);
+        rows.check(ID_CAPTURE, R.string.HanakoCapture, R.string.HanakoCaptureInfo, () -> SharedConfig.disableSecureFlags);
+        rows.check(ID_IGNORE_NOTICES, R.string.HanakoIgnoreNotices, R.string.HanakoIgnoreNoticesInfo, () -> SharedConfig.ignoreContentRestrictions);
+        rows.sharedFooter(0);
         rows.header(R.string.HanakoHubChats);
+        rows.check(ID_LOCAL_DRAFTS, R.string.HanakoLocalDrafts, () -> getUserConfig().mg.disableCloudDrafts);
+        rows.check(ID_EMOJI_ACTIVITY, R.string.HanakoEmojiActivity, () -> getUserConfig().mg.hideEmojiInteractions);
+        rows.check(ID_STICKER_ACTIVITY, R.string.HanakoStickerActivity, () -> getUserConfig().mg.hideChoosingSticker);
+    }
+
+    private void fillPrivacy(Rows rows, int acc) {
+        fillContentSettings(rows);
         rows.check(ID_PREFER_SECRET, R.string.MercurygramPreferSecretChats, R.string.MercurygramPreferSecretChatsAbout,
                 () -> getUserConfig().mg.preferSecretChats);
         fillMessageDetails(rows);
@@ -710,6 +730,41 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 break;
             case ID_DETAILS_MENU:
                 getUserConfig().mg.messageDetailsMenu = !getUserConfig().mg.messageDetailsMenu;
+                getUserConfig().saveConfig(false);
+                refresh();
+                break;
+            case ID_COPY_PROTECTED:
+                SharedConfig.allowProtectedContent = !SharedConfig.allowProtectedContent;
+                SharedConfig.getPreferences().edit().putBoolean("hanako_allowProtectedContent", SharedConfig.allowProtectedContent).apply();
+                refresh();
+                break;
+            case ID_CAPTURE:
+                SharedConfig.disableSecureFlags = !SharedConfig.disableSecureFlags;
+                SharedConfig.getPreferences().edit().putBoolean("mg_disableSecureFlags", SharedConfig.disableSecureFlags).apply();
+                refresh();
+                break;
+            case ID_IGNORE_NOTICES:
+                SharedConfig.ignoreContentRestrictions = !SharedConfig.ignoreContentRestrictions;
+                SharedConfig.getPreferences().edit().putBoolean("hanako_ignoreContentRestrictions", SharedConfig.ignoreContentRestrictions).apply();
+                refresh();
+                break;
+            case ID_LOCAL_DRAFTS:
+                getUserConfig().mg.disableCloudDrafts = !getUserConfig().mg.disableCloudDrafts;
+                getUserConfig().saveConfig(false);
+                refresh();
+                break;
+            case ID_EMOJI_ACTIVITY:
+                getUserConfig().mg.hideEmojiInteractions = !getUserConfig().mg.hideEmojiInteractions;
+                getUserConfig().saveConfig(false);
+                refresh();
+                break;
+            case ID_STICKER_ACTIVITY:
+                getUserConfig().mg.hideChoosingSticker = !getUserConfig().mg.hideChoosingSticker;
+                getUserConfig().saveConfig(false);
+                refresh();
+                break;
+            case ID_GHOST_SCHEDULE:
+                getUserConfig().mg.ghostScheduledSend = !getUserConfig().mg.ghostScheduledSend;
                 getUserConfig().saveConfig(false);
                 refresh();
                 break;

@@ -52,6 +52,7 @@ import androidx.viewpager.widget.ViewPager;
 import androidx.media3.exoplayer.ExoPlayer;
 import org.telegram.ui.AspectRatioFrameLayout;
 
+import org.telegram.messenger.FlagSecureReason;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BotWebViewVibrationEffect;
@@ -2878,7 +2879,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             return;
         }
-        allowScreenshots = !isShowing || allowScreenshots;
+        allowScreenshots = !isShowing || !SharedConfig.blockCapture() && (allowScreenshots || SharedConfig.disableSecureFlags);
         if (this.allowScreenshots != allowScreenshots) {
             this.allowScreenshots = allowScreenshots;
 
@@ -2890,7 +2891,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             }
             if (ATTACH_TO_FRAGMENT) {
                 if (fragment.getParentActivity() != null) {
-                    if (allowScreenshots) {
+                    if (allowScreenshots && !SharedConfig.blockCapture() && !FlagSecureReason.isSecuredNow(fragment.getParentActivity().getWindow())) {
                         fragment.getParentActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                         AndroidUtilities.logFlagSecure();
                     } else {

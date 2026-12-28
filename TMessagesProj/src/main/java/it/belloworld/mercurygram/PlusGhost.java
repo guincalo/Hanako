@@ -7,6 +7,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
@@ -143,6 +144,16 @@ public final class PlusGhost {
     public static boolean isEnabled(int account) {
         SharedPreferences p = prefs();
         return p.getBoolean(PlusUtil.accountKey(p, "on", account), true);
+    }
+
+    public static int scheduleDate(int account, long peer, MessageObject top, long stars, long mono, Object suggestion) {
+        UserConfig user = UserConfig.getInstance(account);
+        if (!user.mg.ghostScheduledSend || !active(account, OPT_ONLINE) || peer == 0 || peer == user.getClientUserId()
+                || DialogObject.isEncryptedDialog(peer) || stars != 0 || mono != 0 || suggestion != null
+                || PlusGhostExceptions.onlineExceptedNow(account, peer)) return 0;
+        MessagesController mc = MessagesController.getInstance(account);
+        if (mc.isMonoForum(peer) || mc.getSendPaidMessagesStars(peer) > 0 || top != null && !mc.isForum(peer)) return 0;
+        return ConnectionsManager.getInstance(account).getCurrentTime() + 12;
     }
 
     public static void setEnabled(int account, boolean value) {

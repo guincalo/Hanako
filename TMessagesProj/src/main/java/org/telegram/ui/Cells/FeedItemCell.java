@@ -858,7 +858,7 @@ public class FeedItemCell extends FrameLayout implements ItemOptions.ScrimView {
         final FeedPostTextView postText = (FeedPostTextView) body;
         postText.setAccentColor(nameColor);
         postText.setPostText(hasBody ? withLineSpacing(new SpannableStringBuilder(bodyEmoji), body.getPaint(), dp(1)) : null,
-            owner.noforwards || MessagesController.getInstance(currentAccount).isPeerNoForwards(dialogId));
+            !SharedConfig.allowProtectedContent && owner.noforwards || MessagesController.getInstance(currentAccount).isPeerNoForwards(dialogId));
         body.setAlpha(1f);
     }
 

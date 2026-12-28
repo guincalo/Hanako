@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import it.belloworld.mercurygram.PlusGhost;
 import android.annotation.SuppressLint;
 import android.content.ClipDescription;
 import android.content.Context;
@@ -1792,6 +1793,88 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
     }
 
+    private void sendLocalCopies(List<MessageObject> batch, long peer, MessageObject reply, MessageObject top,
+                                 String overwrite, boolean notify, int date, int repeat, long stars, long mono, MessageSuggestionParams suggestion) {
+        final long owner = getUserConfig().getClientUserId();
+        ArrayList<MessageObject> sources = new ArrayList<>(batch);
+        mediaSendQueue.postRunnable(() -> {
+            ArrayList<SendMessageParams> copies = new ArrayList<>();
+            for (MessageObject source : sources) {
+                TLRPC.Message message = source.messageOwner;
+                if (message == null || source.currentAccount != currentAccount || source.isSecretMedia() || source.isSponsored() || source.hasRevealedExtendedMedia()) {
+                    copyError(R.string.HanakoCannotCopy);
+                    return;
+                }
+                boolean originalText = overwrite == null || source.isMediaEmpty() && overwrite.isEmpty();
+                String text = originalText ? message.message : overwrite;
+                ArrayList<TLRPC.MessageEntity> entities = originalText ? message.entities : null;
+                SendMessageParams copy;
+                if (source.isMediaEmpty() && !TextUtils.isEmpty(text)) {
+                    copy = SendMessageParams.of(text, peer, reply, top, null, false, entities, null, null, notify, date, repeat, null, false);
+                } else if (message.media instanceof TLRPC.TL_messageMediaPhoto || message.media instanceof TLRPC.TL_messageMediaDocument) {
+                    if (message.media.photo == null && message.media.document == null) {
+                        copyError(R.string.HanakoCannotCopy);
+                        return;
+                    }
+                    File file = getFileLoader().getPathToMessage(message);
+                    if (!file.isFile()) file = getFileLoader().getPathToMessage(message, true, true);
+                    if (!file.isFile() || file.length() == 0 || message.media.document != null && file.length() < message.media.document.size) {
+                        copyError(R.string.PleaseDownload);
+                        return;
+                    }
+                    HashMap<String, String> params = new HashMap<>();
+                    params.put("hanakoCopy", "1");
+                    if (message.media instanceof TLRPC.TL_messageMediaPhoto) {
+                        TLRPC.TL_photo photo = generatePhotoSizes(null, file.getAbsolutePath(), null, true);
+                        if (photo == null) {
+                            copyError(R.string.HanakoCannotCopy);
+                            return;
+                        }
+                        copy = SendMessageParams.of(photo, null, peer, reply, top, text, entities, null, params, notify, date, repeat, 0, null, false, message.media.spoiler);
+                    } else {
+                        TLRPC.Document original = message.media.document;
+                        TLRPC.TL_document doc = new TLRPC.TL_document();
+                        doc.date = getConnectionsManager().getCurrentTime();
+                        doc.file_reference = new byte[0];
+                        doc.size = file.length();
+                        doc.mime_type = original.mime_type;
+                        doc.attributes.addAll(original.attributes);
+                        copy = SendMessageParams.of(doc, null, file.getAbsolutePath(), peer, reply, top, text, entities, null, params, notify, date, repeat, 0, null, null, false, message.media.spoiler);
+                    }
+                } else {
+                    copyError(R.string.HanakoCannotCopy);
+                    return;
+                }
+                copy.payStars = stars;
+                copy.monoForumPeer = mono;
+                copy.suggestionParams = suggestion;
+                copies.add(copy);
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (owner == 0 || owner != getUserConfig().getClientUserId()) return;
+                long group = 0;
+                for (int i = 0; i < copies.size(); i++) {
+                    SendMessageParams copy = copies.get(i);
+                    long id = sources.get(i).getGroupId();
+                    boolean more = id != 0 && i + 1 < copies.size() && sources.get(i + 1).getGroupId() == id;
+                    if (copy.params != null && (more || group != 0)) {
+                        if (group == 0) group = Utilities.random.nextLong();
+                        copy.params.put("groupId", Long.toString(group));
+                        if (!more) {
+                            copy.params.put("final", "1");
+                            group = 0;
+                        }
+                    }
+                    sendMessage(copy);
+                }
+            });
+        });
+    }
+
+    private void copyError(int message) {
+        AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext, LocaleController.getString(message), Toast.LENGTH_SHORT).show());
+    }
+
     public void processForwardFromMyName(MessageObject messageObject, long did, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
         processForwardFromMyName(messageObject, did, payStars, monoForumPeerId, suggestionParams, null, true, 0);
     }
@@ -1820,7 +1903,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 }
             }
             final TLRPC.DraftMessage draftMessage = getMediaDataController().getDraft(did, threadId);
-            final TLRPC.Message draftReplyMessage = ((draftMessage != null) && (draftMessage.reply_to.reply_to_msg_id != 0))
+            final TLRPC.Message draftReplyMessage = (draftMessage != null && draftMessage.reply_to != null && draftMessage.reply_to.reply_to_msg_id != 0)
                 ? getMediaDataController().getDraftMessage(did, threadId)
                 : null;
             if (draftReplyMessage != null) {
@@ -1836,6 +1919,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             } else {
                 emptyReplyMessageObject = emptyReplyTopMessageObject;
             }
+        }
+
+        if (messageObject.needsLocalCopy()) {
+            sendLocalCopies(java.util.Collections.singletonList(messageObject), did, emptyReplyMessageObject, emptyReplyTopMessageObject,
+                overwriteText, notify, 0, 0, payStars, monoForumPeerId, suggestionParams);
+            return;
         }
 
         if (messageObject.messageOwner.media != null && !(messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty) && !(messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage) && !(messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaGame) && !(messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaInvoice)) {
@@ -2294,7 +2383,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         boolean forwardFromMyName,
         boolean hideCaption,
         boolean notify,
-        int scheduleDate,
+        int requestedDate,
         int scheduleRepeatPeriod,
         MessageObject replyToTopMsg,
         int video_timestamp,
@@ -2305,6 +2394,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        final int scheduleDate = requestedDate != 0 ? requestedDate :
+            PlusGhost.scheduleDate(currentAccount, peer, replyToTopMsg, payStars, monoForumPeerId, suggestionParams);
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;
@@ -2329,7 +2420,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
             if (currentPayStars != payStars) {
                 AlertsCreator.ensurePaidMessageConfirmation(currentAccount, peer, Math.max(1, messages.size()), newPayStars -> {
-                    sendMessage(messages, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, newPayStars, monoForumPeerId, suggestionParams);
+                    sendMessage(messages, peer, forwardFromMyName, hideCaption, notify, requestedDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, newPayStars, monoForumPeerId, suggestionParams);
                 });
                 return 0;
             }
@@ -2371,6 +2462,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 canSendMusic = ChatObject.canSendMusic(chat);
             }
 
+            ArrayList<MessageObject> localCopies = new ArrayList<>();
             LongSparseArray<Long> groupsMap = new LongSparseArray<>();
             ArrayList<MessageObject> objArr = new ArrayList<>();
             ArrayList<TLRPC.Message> arr = new ArrayList<>();
@@ -2453,6 +2545,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     if (sendResult == 0) {
                         sendResult = ChatObject.isActionBannedByDefault(chat, ChatObject.ACTION_SEND_DOCUMENTS) ? 17 : 18;
                     }
+                    continue;
+                }
+
+                if (msgObj.needsLocalCopy()) {
+                    localCopies.add(msgObj);
                     continue;
                 }
 
@@ -2770,7 +2867,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     }
                 }
 
-                if (arr.size() == 100 || a == messages.size() - 1 || a != messages.size() - 1 && messages.get(a + 1).getDialogId() != msgObj.getDialogId()) {
+                if (arr.size() == 100 || a == messages.size() - 1 || messages.get(a + 1).getDialogId() != msgObj.getDialogId()
+                        || messages.get(a + 1).needsLocalCopy()) {
                     getMessagesStorage().putMessages(new ArrayList<>(arr), false, true, false, 0, scheduleDate != 0 ? 1 : 0, 0);
                     getMessagesController().updateInterfaceWithMessages(peer, objArr, scheduleDate != 0 ? 1 : 0);
                     getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
@@ -3024,6 +3122,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         messagesByRandomIds = new LongSparseArray<>();
                     }
                 }
+            }
+            if (!localCopies.isEmpty()) {
+                sendLocalCopies(localCopies, peer, null, replyToTopMsg, hideCaption ? "" : null, notify, scheduleDate,
+                    scheduleRepeatPeriod, payStars, monoForumPeerId, suggestionParams);
             }
         } else {
             boolean canSendVoiceMessages = true;
@@ -4529,7 +4631,6 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         TLRPC.ReplyMarkup replyMarkup = sendMessageParams.replyMarkup;
         HashMap<String, String> params = sendMessageParams.params;
         boolean notify = sendMessageParams.notify;
-        int scheduleDate = sendMessageParams.scheduleDate;
         int scheduleRepeatPeriod = sendMessageParams.scheduleRepeatPeriod;
         int ttl = sendMessageParams.ttl;
         Object parentObject = sendMessageParams.parentObject;
@@ -4592,6 +4693,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
 
         final long payStars = ephemeralReceiverBotId != 0 ? 0 : _payStars;
+        int pickedDate = sendMessageParams.scheduleDate;
+        if (pickedDate == 0 && retryMessageObject == null && sendingStory == null && replyToStoryItem == null
+                && game == null && invoice == null && richMessage == null && ephemeralReceiverBotId == 0 && stars == 0
+                && quick_reply_shortcut == null && quick_reply_shortcut_id == 0 && sendMessageParams.dice_stake == 0
+                && (message == null || message.length() >= 30 || !getMessagesController().diceEmojies.contains(message.replace("\ufe0f", "")))) {
+            pickedDate = PlusGhost.scheduleDate(currentAccount, peer, replyToTopMsg, payStars, sendMessageParams.monoForumPeer, sendMessageParams.suggestionParams);
+            if (pickedDate != 0 && (photo != null && photo.access_hash == 0 || document != null && document.access_hash == 0)) {
+                pickedDate += isGroup ? 30 : Math.max(6, (int) Math.ceil((document == null ? 0 : document.size) * 4.5 / 1048576));
+            }
+        }
+        final int scheduleDate = pickedDate;
         if (payStars != sendMessageParams.payStars && !isGroup && ephemeralReceiverBotId == 0) {
             AlertsCreator.ensurePaidMessageConfirmation(currentAccount, peer, 1, newPayStars -> {
                 sendMessageParams.payStars = newPayStars;
@@ -9142,7 +9254,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
             final String newAttachPath = newEMedia != null ? newEMedia.attachPath : newMsg.attachPath;
 
-            if (newAttachPath != null && newAttachPath.startsWith(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE).getAbsolutePath()) && !MessageObject.isGifDocument(sentMedia.document)) {
+            if (newAttachPath != null && newAttachPath.startsWith(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE).getAbsolutePath())
+                    && !MessageObject.isGifDocument(sentMedia.document) && (newMsg.params == null || !newMsg.params.containsKey("hanakoCopy"))) {
                 File cacheFile = new File(newAttachPath);
                 File cacheFile2 = FileLoader.getInstance(currentAccount).getPathToAttach(sentMedia.document, sentMedia.ttl_seconds != 0);
                 if (!cacheFile.renameTo(cacheFile2)) {

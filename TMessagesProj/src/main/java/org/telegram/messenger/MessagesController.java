@@ -4877,6 +4877,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isChatNoForwards(TLRPC.Chat chat) {
+        return !SharedConfig.allowProtectedContent && isChatProtected(chat);
+    }
+
+    public boolean isChatProtected(TLRPC.Chat chat) {
         if (chat == null) {
             return false;
         }
@@ -4901,7 +4905,15 @@ public class MessagesController extends BaseController implements NotificationCe
         return isUserNoForwards(getUserFull(userId));
     }
 
+    public boolean isPeerProtected(long dialogId) {
+        return dialogId > 0 ? isUserProtected(getUserFull(dialogId)) : isChatProtected(getChat(-dialogId));
+    }
+
     public boolean isUserNoForwards(TLRPC.UserFull userFull) {
+        return !SharedConfig.allowProtectedContent && isUserProtected(userFull);
+    }
+
+    private boolean isUserProtected(TLRPC.UserFull userFull) {
         if (userFull == null) {
             return false;
         }
@@ -9800,6 +9812,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
+        if (action == 10 && getUserConfig().mg.hideChoosingSticker || action == 11 && getUserConfig().mg.hideEmojiInteractions) {
+            return false;
+        }
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
             return false;
         }
@@ -21392,7 +21407,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public String getRestrictionReason(ArrayList<TLRPC.RestrictionReason> reasons) {
-        if (reasons.isEmpty()) {
+        if (SharedConfig.ignoreContentRestrictions || reasons.isEmpty()) {
             return null;
         }
         for (int a = 0, N = reasons.size(); a < N; a++) {
