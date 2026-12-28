@@ -101,6 +101,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
     private static final int ID_SHOW_REG = 524;
     private static final int ID_DETAILS_MENU = 525;
     private static final int ID_PREFER_SECRET = 527;
+    private static final int ID_PEEK_ROW = 535;
+    private static final int ID_DOWNLOAD_MODE = 536;
+    private static final int ID_UPLOAD_MODE = 537;
     private static final int ID_COPY_PROTECTED = 528;
     private static final int ID_CAPTURE = 529;
     private static final int ID_IGNORE_NOTICES = 530;
@@ -487,7 +490,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
             rows.when(online, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE), () ->
                     rows.check(ID_GHOST_OPT + PlusGhost.OPT_FORCE_OFFLINE, R.string.PlusGhostOptForceOffline,
                             () -> PlusGhost.isHidden(acc, PlusGhost.OPT_FORCE_OFFLINE)));
-            rows.check(ID_GHOST_SCHEDULE, R.string.HanakoGhostSchedule, R.string.HanakoGhostScheduleInfo, () -> getUserConfig().mg.ghostScheduledSend);
+            rows.when(online, () -> PlusGhost.isHidden(acc, PlusGhost.OPT_ONLINE), () ->
+                    rows.check(ID_GHOST_SCHEDULE, R.string.HanakoGhostSchedule, R.string.HanakoGhostScheduleInfo,
+                            () -> getUserConfig().mg.ghostScheduledSend));
             rows.check(ID_GHOST_SILENT, R.string.PlusGhostSendSilent, () -> PlusGhostSilent.isEnabled(acc));
             rows.button(ID_GHOST_EXCEPTIONS, R.drawable.plus_ghost, R.string.PlusGhostExcTitle, () -> {
                 int n = PlusGhostExceptions.count(acc);
@@ -630,6 +635,9 @@ public class HanakoSettingsActivity extends UniversalFragment {
         rows.check(ID_CHAR_COUNTER, R.string.MercurygramShowCharCounter, () -> getUserConfig().mg.showCharCounter);
         rows.check(ID_HIDE_CHAT_KB, R.string.HideChatKeyboard, () -> getUserConfig().mg.hideChatKeyboard);
         rows.sharedCheck(ID_MESSAGE_SHOT, R.string.PlusMessageShotSetting, PlusMessageShot::isEnabled);
+        rows.sharedCheck(ID_PEEK_ROW, R.string.HanakoPeekRow, () -> SharedConfig.getPreferences().getBoolean("hanako_peekRow", false));
+        rows.button(ID_DOWNLOAD_MODE, 0, R.string.HanakoDownloadMode, () -> transferModes()[SharedConfig.transferMode(false)]);
+        rows.button(ID_UPLOAD_MODE, 0, R.string.HanakoUploadMode, () -> transferModes()[SharedConfig.transferMode(true)]);
         rows.sharedCheck(ID_PROXIMITY_OFF, R.string.MercurygramDisableProximitySensor, SharedConfig::isMgProximitySensorDisabled);
         rows.footer(0);
     }
@@ -817,6 +825,20 @@ public class HanakoSettingsActivity extends UniversalFragment {
                 getUserConfig().saveConfig(false);
                 refresh();
                 break;
+            case ID_PEEK_ROW:
+                SharedConfig.getPreferences().edit().putBoolean("hanako_peekRow", !SharedConfig.getPreferences().getBoolean("hanako_peekRow", false)).apply();
+                refresh();
+                break;
+            case ID_DOWNLOAD_MODE:
+            case ID_UPLOAD_MODE:
+                boolean upload = item.id == ID_UPLOAD_MODE;
+                showDialog(new AlertDialog.Builder(getParentActivity())
+                        .setTitle(LocaleController.getString(upload ? R.string.HanakoUploadMode : R.string.HanakoDownloadMode))
+                        .setItems(transferModes(), (dialog, mode) -> {
+                            SharedConfig.setTransferMode(upload, mode);
+                            refresh();
+                        }).create());
+                break;
             case ID_PROXIMITY_OFF:
                 SharedConfig.toggleMgDisableProximitySensor();
                 refresh();
@@ -888,6 +910,11 @@ public class HanakoSettingsActivity extends UniversalFragment {
             deletedMediaSize = sz > 0 ? AndroidUtilities.formatFileSize(sz) : "";
             refresh();
         }));
+    }
+
+    private static String[] transferModes() {
+        return new String[]{LocaleController.getString(R.string.HanakoNormal), LocaleController.getString(R.string.HanakoFast),
+                LocaleController.getString(R.string.HanakoExtreme)};
     }
 
     private void showMediaPicker(boolean cap) {

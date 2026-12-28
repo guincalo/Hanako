@@ -1854,7 +1854,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         params.monoForumPeer = monoForumPeerId;
                         SendMessagesHelper.getInstance(account).sendMessage(params);
                     }
-                    if (groupAnyItems) {
+                    if (groupAnyItems && sendingMessageObjects.stream().noneMatch(MessageObject::needsLocalCopy)) {
                         boolean isMonoForum = MessagesController.getInstance(account).isMonoForum(key);
                         long monoForumPeerId = keyTopic != null && isMonoForum ? DialogObject.getPeerDialogId(keyTopic.from_id) : 0;
                         TLRPC.InputReplyTo replyInput = AsCopy.takeReplyInputToDraft(key, account);

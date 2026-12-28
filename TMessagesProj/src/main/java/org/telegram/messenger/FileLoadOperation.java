@@ -163,6 +163,7 @@ public class FileLoadOperation {
     private final static int stateCanceled = 4;
     private final static int stateCancelling = 5;
 
+    private final int transferMode = SharedConfig.transferMode(false);
     private int downloadChunkSize = 1024 * 32;
     private int downloadChunkSizeBig = 1024 * 128;
     private int cdnChunkCheckSize = 1024 * 128;
@@ -312,6 +313,12 @@ public class FileLoadOperation {
             // On slow connections the first part of a visible story arrives sooner when parts are small.
             downloadChunkSizeBig = 1024 * 128;
             maxDownloadRequestsBig = 8;
+        }
+        if (transferMode != 0 && !forceSmallChunk) {
+            downloadChunkSize = 128 * 1024;
+            downloadChunkSizeBig = 512 * 1024;
+            maxDownloadRequests = transferMode == 2 ? 8 : 6;
+            maxDownloadRequestsBig = transferMode == 2 ? 16 : 8;
         }
         maxCdnParts = (int) (FileLoader.DEFAULT_MAX_FILE_SIZE / downloadChunkSizeBig);
     }
@@ -860,6 +867,10 @@ public class FileLoadOperation {
             downloadConnectionsCount = premium ? ConnectionsManager.DownloadConnectionsCount : 2;
             int byteBudget = (premium ? 16 : 2) * 1024 * 1024;
             currentMaxDownloadRequests = byteBudget / currentDownloadChunkSize;
+            if (transferMode != 0) {
+                currentMaxDownloadRequests = Math.max(currentMaxDownloadRequests,
+                        currentDownloadChunkSize == downloadChunkSizeBig ? maxDownloadRequestsBig : maxDownloadRequests);
+            }
         }
     }
 

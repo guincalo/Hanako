@@ -311,6 +311,7 @@ public class MessageObject {
     public boolean cancelEditing;
 
     public boolean scheduled;
+    public boolean ghostScheduled;
     public boolean scheduledSent;
     public boolean preview;
     public boolean previewForward;

@@ -8788,7 +8788,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         if (!actionBar.isActionModeShowed() && !AndroidUtilities.isTablet() && !onlySelect && view instanceof DialogCell && !getMessagesController().isForum(((DialogCell) view).getDialogId()) && !rightSlidingDialogContainer.hasFragment()) {
             DialogCell cell = (DialogCell) view;
-            if (cell.isPointInsideAvatar(x, y)) {
+            boolean peekRow = !cell.isDialogFolder() && !DialogObject.isEncryptedDialog(cell.getDialogId())
+                    && SharedConfig.getPreferences().getBoolean("hanako_peekRow", false);
+            if (cell.isPointInsideAvatar(x, y) != peekRow) {
                 return showChatPreview(cell);
             }
         }

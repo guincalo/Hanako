@@ -9,6 +9,8 @@
 package org.telegram.messenger;
 
 import it.belloworld.mercurygram.PlusGhost;
+import it.belloworld.mercurygram.PlusUtil;
+
 import android.annotation.SuppressLint;
 import android.content.ClipDescription;
 import android.content.Context;
@@ -1795,7 +1797,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     private void sendLocalCopies(List<MessageObject> batch, long peer, MessageObject reply, MessageObject top,
                                  String overwrite, boolean notify, int date, int repeat, long stars, long mono, MessageSuggestionParams suggestion) {
-        final long owner = getUserConfig().getClientUserId();
+        final long owner = PlusUtil.archiveOwner(currentAccount);
         ArrayList<MessageObject> sources = new ArrayList<>(batch);
         mediaSendQueue.postRunnable(() -> {
             ArrayList<SendMessageParams> copies = new ArrayList<>();
@@ -1812,7 +1814,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (source.isMediaEmpty() && !TextUtils.isEmpty(text)) {
                     copy = SendMessageParams.of(text, peer, reply, top, null, false, entities, null, null, notify, date, repeat, null, false);
                 } else if (message.media instanceof TLRPC.TL_messageMediaPhoto || message.media instanceof TLRPC.TL_messageMediaDocument) {
-                    if (message.media.photo == null && message.media.document == null) {
+                    if (message.media instanceof TLRPC.TL_messageMediaPhoto ? message.media.photo == null : message.media.document == null) {
                         copyError(R.string.HanakoCannotCopy);
                         return;
                     }
@@ -1851,7 +1853,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 copies.add(copy);
             }
             AndroidUtilities.runOnUIThread(() -> {
-                if (owner == 0 || owner != getUserConfig().getClientUserId()) return;
+                if (!PlusUtil.ownsArchive(currentAccount, owner)) return;
                 long group = 0;
                 for (int i = 0; i < copies.size(); i++) {
                     SendMessageParams copy = copies.get(i);
@@ -2462,7 +2464,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 canSendMusic = ChatObject.canSendMusic(chat);
             }
 
-            ArrayList<MessageObject> localCopies = new ArrayList<>();
+            ArrayList<MessageObject> localCopies = null;
             LongSparseArray<Long> groupsMap = new LongSparseArray<>();
             ArrayList<MessageObject> objArr = new ArrayList<>();
             ArrayList<TLRPC.Message> arr = new ArrayList<>();
@@ -2549,6 +2551,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 }
 
                 if (msgObj.needsLocalCopy()) {
+                    if (localCopies == null) localCopies = new ArrayList<>();
                     localCopies.add(msgObj);
                     continue;
                 }
@@ -2834,6 +2837,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
                 MessageObject newMsgObj = new MessageObject(currentAccount, newMsg, true, true);
                 newMsgObj.scheduled = scheduleDate != 0;
+                newMsgObj.ghostScheduled = newMsgObj.scheduled && requestedDate == 0;
                 newMsgObj.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENDING;
                 newMsgObj.wasJustSent = true;
                 objArr.add(newMsgObj);
@@ -2883,6 +2887,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     }
                     if (scheduleDate != 0) {
                         req.schedule_date = scheduleDate;
+                        if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(req);
                         req.flags |= 1024;
                         if (scheduleRepeatPeriod != 0) {
                             req.schedule_repeat_period = scheduleRepeatPeriod;
@@ -3123,8 +3128,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     }
                 }
             }
-            if (!localCopies.isEmpty()) {
-                sendLocalCopies(localCopies, peer, null, replyToTopMsg, hideCaption ? "" : null, notify, scheduleDate,
+            if (localCopies != null) {
+                sendLocalCopies(localCopies, peer, null, replyToTopMsg, hideCaption ? "" : null, notify, requestedDate,
                     scheduleRepeatPeriod, payStars, monoForumPeerId, suggestionParams);
             }
         } else {
@@ -4694,7 +4699,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
         final long payStars = ephemeralReceiverBotId != 0 ? 0 : _payStars;
         int pickedDate = sendMessageParams.scheduleDate;
-        if (pickedDate == 0 && retryMessageObject == null && sendingStory == null && replyToStoryItem == null
+        if (getUserConfig().mg.ghostScheduledSend && pickedDate == 0 && retryMessageObject == null && sendingStory == null && replyToStoryItem == null
                 && game == null && invoice == null && richMessage == null && ephemeralReceiverBotId == 0 && stars == 0
                 && quick_reply_shortcut == null && quick_reply_shortcut_id == 0 && sendMessageParams.dice_stake == 0
                 && (message == null || message.length() >= 30 || !getMessagesController().diceEmojies.contains(message.replace("\ufe0f", "")))) {
@@ -5506,6 +5511,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             newMsgObj.wasJustSent = true;
             newMsgObj.sentHighQuality = sendMessageParams.sendingHighQuality;
             newMsgObj.scheduled = scheduleDate != 0;
+            newMsgObj.ghostScheduled = newMsgObj.scheduled && sendMessageParams.scheduleDate == 0;
             if (!newMsgObj.isForwarded() && (newMsgObj.type == MessageObject.TYPE_VIDEO || videoEditedInfo != null || newMsgObj.type == MessageObject.TYPE_VOICE) && !TextUtils.isEmpty(newMsg.attachPath)) {
                 newMsgObj.attachPathExists = true;
             }
@@ -5605,6 +5611,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         }
                         if (scheduleDate != 0) {
                             reqSend.schedule_date = scheduleDate;
+                            if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(reqSend);
                             reqSend.flags |= 1024;
                             if (scheduleRepeatPeriod != 0) {
                                 reqSend.flags |= TLObject.FLAG_24;
@@ -5672,6 +5679,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         }
                         if (scheduleDate != 0) {
                             reqSend.schedule_date = scheduleDate;
+                            if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(reqSend);
                             reqSend.flags |= 1024;
                             if (scheduleRepeatPeriod != 0) {
                                 reqSend.flags |= TLObject.FLAG_24;
@@ -5758,6 +5766,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 }
                 if (scheduleDate != 0) {
                     reqSend.schedule_date = scheduleDate;
+                    if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(reqSend);
                     reqSend.flags |= 1024;
                     if (scheduleRepeatPeriod != 0) {
                         reqSend.flags |= TLObject.FLAG_24;
@@ -6099,6 +6108,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             }
                             if (scheduleDate != 0) {
                                 req.schedule_date = scheduleDate;
+                                if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(req);
                                 req.flags |= 1024;
                                 if (scheduleRepeatPeriod != 0) {
                                     req.flags |= TLObject.FLAG_24;
@@ -6150,6 +6160,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             }
                             if (scheduleDate != 0) {
                                 req.schedule_date = scheduleDate;
+                                if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(req);
                                 req.flags |= 1024;
                                 if (scheduleRepeatPeriod != 0) {
                                     req.flags |= TLObject.FLAG_24;
@@ -6194,6 +6205,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             }
                             if (scheduleDate != 0) {
                                 req.schedule_date = scheduleDate;
+                                if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(req);
                                 req.flags |= 1024;
                                 // TODO: schedule_repeat_period
                             }
@@ -6296,6 +6308,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         }
                         if (scheduleDate != 0) {
                             request.schedule_date = scheduleDate;
+                            if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(request);
                             request.flags |= 1024;
                             if (scheduleRepeatPeriod != 0) {
                                 request.flags |= TLObject.FLAG_24;
@@ -6686,6 +6699,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 reqSend.silent = newMsg.silent;
                 if (scheduleDate != 0) {
                     reqSend.schedule_date = scheduleDate;
+                    if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(reqSend);
                     reqSend.flags |= 1024;
                     if (scheduleRepeatPeriod != 0) {
                         reqSend.flags |= TLObject.FLAG_24;
@@ -6731,6 +6745,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 reqSend.silent = newMsg.silent;
                 if (scheduleDate != 0) {
                     reqSend.schedule_date = scheduleDate;
+                    if (newMsgObj.ghostScheduled) PlusGhost.trackScheduled(reqSend);
                     reqSend.flags |= 1024;
                 }
                 reqSend.query_id = Utilities.parseLong(params.get("query_id"));
@@ -10309,7 +10324,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 TLRPC.TL_messages_messages messagesRes = new TLRPC.TL_messages_messages();
                 messagesRes.messages.add(prevMessage.messageOwner);
                 if (!message.paidMedia && !message.pollMedia) {
-                    accountInstance.getMessagesStorage().putMessages(messagesRes, message.peer, -2, 0, false, scheduleDate != 0 ? 1 : 0, 0);
+                    accountInstance.getMessagesStorage().putMessages(messagesRes, message.peer, -2, 0, false, scheduleDate != 0 || message.scheduled ? 1 : 0, 0);
                 }
                 instance.sendReadyToSendGroup(message, true, true);
             }

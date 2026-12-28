@@ -19,7 +19,6 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DownloadController;
@@ -146,15 +145,8 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                     }
                     boolean openInPhotoViewer = message.canPreviewDocument();
                     if (!openInPhotoViewer) {
-                        boolean noforwards = message.isCopyRestricted();
-                        TLRPC.Chat chatTo = messageObject.messageOwner.peer_id.channel_id != 0 ? MessagesController.getInstance(UserConfig.selectedAccount).getChat(messageObject.messageOwner.peer_id.channel_id) : null;
-                        if (chatTo == null) {
-                            chatTo = messageObject.messageOwner.peer_id.chat_id != 0 ? MessagesController.getInstance(UserConfig.selectedAccount).getChat(messageObject.messageOwner.peer_id.chat_id) : null;
-                        }
-                        if (chatTo != null) {
-                            noforwards = !SharedConfig.allowProtectedContent && chatTo.noforwards;
-                        }
-                        openInPhotoViewer = openInPhotoViewer || noforwards;
+                        openInPhotoViewer = message.isCopyRestricted() ||
+                                MessagesController.getInstance(message.currentAccount).isPeerNoForwards(message.getDialogId());
                     }
                     if (openInPhotoViewer) {
                         PhotoViewer.getInstance().setParentActivity(parentFragment);

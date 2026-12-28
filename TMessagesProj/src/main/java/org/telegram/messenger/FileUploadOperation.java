@@ -336,6 +336,8 @@ public class FileUploadOperation {
                     }
                     uploadChunkSize = chunkSize;
                 }
+                int boost = slowNetwork ? 0 : SharedConfig.transferMode(true);
+                if (boost != 0) uploadChunkSize = Math.max(uploadChunkSize, boost == 2 ? 512 : 256);
                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
                 // TDLib uploads premium files over 8 sessions.
                 uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
@@ -351,7 +353,7 @@ public class FileUploadOperation {
                 calcTotalPartsCount();
                 readBuffer = new byte[uploadChunkSize];
 
-                fileKey = Utilities.MD5(uploadingFilePath + (isEncrypted ? "enc" : ""));
+                fileKey = Utilities.MD5(uploadingFilePath + (isEncrypted ? "enc" : "") + (boost == 0 ? "" : "_plusf19m" + boost));
                 long fileSize = preferences.getLong(fileKey + "_size", 0);
                 uploadStartTime = (int)(System.currentTimeMillis() / 1000);
                 boolean rewrite = false;

@@ -146,6 +146,38 @@ public final class PlusGhost {
         return p.getBoolean(PlusUtil.accountKey(p, "on", account), true);
     }
 
+    private static final Set<TLObject> scheduled = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<String> pendingPosts = ConcurrentHashMap.newKeySet();
+
+    public static void trackScheduled(TLObject request) {
+        scheduled.add(request);
+    }
+
+    private static void schedulePost(int account, TLObject request) {
+        int date = ConnectionsManager.getInstance(account).getCurrentTime() + 12;
+        if (request instanceof TLRPC.TL_messages_sendMessage) ((TLRPC.TL_messages_sendMessage) request).schedule_date = date;
+        else if (request instanceof TLRPC.TL_messages_sendMedia) ((TLRPC.TL_messages_sendMedia) request).schedule_date = date;
+        else if (request instanceof TLRPC.TL_messages_sendMultiMedia) ((TLRPC.TL_messages_sendMultiMedia) request).schedule_date = date;
+        else if (request instanceof TLRPC.TL_messages_forwardMessages) ((TLRPC.TL_messages_forwardMessages) request).schedule_date = date;
+        else if (request instanceof TLRPC.TL_messages_sendInlineBotResult) ((TLRPC.TL_messages_sendInlineBotResult) request).schedule_date = date;
+        else return;
+        String key = PlusUtil.archiveOwner(account) + "/" + interactionDialogId(request) + "/" + date;
+        if (pendingPosts.add(key)) AndroidUtilities.runOnUIThread(() -> pendingPosts.remove(key), 60000);
+    }
+
+    public static boolean posted(int account, MessageObject message) {
+        if (message == null || message.messageOwner == null || !message.messageOwner.from_scheduled || !message.messageOwner.out) return false;
+        long owner = PlusUtil.archiveOwner(account);
+        long peer = message.getDialogId();
+        String key = owner + "/" + peer + "/" + message.messageOwner.date;
+        if (!pendingPosts.contains(key)) return false;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (pendingPosts.remove(key) && PlusUtil.ownsArchive(account, owner)
+                    && (!readsHidden(account, peer) || isHidden(account, OPT_READ_ON_SEND))) readNow(account, peer);
+        }, 800);
+        return true;
+    }
+
     public static int scheduleDate(int account, long peer, MessageObject top, long stars, long mono, Object suggestion) {
         UserConfig user = UserConfig.getInstance(account);
         if (!user.mg.ghostScheduledSend || !active(account, OPT_ONLINE) || peer == 0 || peer == user.getClientUserId()
@@ -449,6 +481,10 @@ public final class PlusGhost {
      */
     public static RequestDelegate wrapCompletion(int account, TLObject o, RequestDelegate onComplete) {
         if (o == null || !validAccount(account) || !isEnabled(account)) {
+            return onComplete;
+        }
+        if (scheduled.contains(o)) {
+            schedulePost(account, o);
             return onComplete;
         }
         final boolean goOffline = isHidden(account, OPT_ONLINE) && isActivityRequest(o);

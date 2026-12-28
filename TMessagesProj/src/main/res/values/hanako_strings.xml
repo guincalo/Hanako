@@ -594,4 +594,10 @@
     <string name="HanakoGhostSchedule">Schedule sends while hiding online status</string>
     <string name="HanakoGhostScheduleInfo">Delay eligible messages by at least 12 seconds using Telegram scheduling.</string>
     <string name="HanakoCannotCopy">This message cannot be sent as a copy.</string>
+    <string name="HanakoPeekRow">Hold a chat to preview, hold its avatar to select</string>
+    <string name="HanakoDownloadMode">Download mode</string>
+    <string name="HanakoUploadMode">Upload mode</string>
+    <string name="HanakoNormal">Normal</string>
+    <string name="HanakoFast">Fast</string>
+    <string name="HanakoExtreme">Maximum</string>
 </resources>
