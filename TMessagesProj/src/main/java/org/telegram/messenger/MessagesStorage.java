@@ -6785,60 +6785,67 @@ public class MessagesStorage extends BaseController {
         });
     }
 
-    public void markMentionMessageAsRead(long dialogId, int messageId, long did) {
+    public void markMentionMessageAsRead(long dialogId, int messageId) {
+        final long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         storageQueue.postRunnable(() -> {
+            if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
             SQLiteCursor cursor = null;
+            boolean savepoint = false, committed = false;
+            Integer dialogMentions = null;
+            LongSparseIntArray topicMentions = new LongSparseIntArray();
             try {
-                database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = read_state | 2 WHERE mid = %d AND uid = %d", messageId, dialogId)).stepThis().dispose();
-                cursor = database.queryFinalized("SELECT unread_count_i FROM dialogs WHERE did = " + did);
-                int old_mentions_count = 0;
-                if (cursor.next()) {
-                    old_mentions_count = Math.max(0, cursor.intValue(0) - 1);
-                }
-                cursor.dispose();
-                cursor = null;
-                database.executeFast(String.format(Locale.US, "UPDATE dialogs SET unread_count_i = %d WHERE did = %d", old_mentions_count, did)).stepThis().dispose();
-                LongSparseIntArray sparseArray = new LongSparseIntArray(1);
-                sparseArray.put(did, old_mentions_count);
-                if (old_mentions_count == 0) {
-                    updateFiltersReadCounter(null, sparseArray, true);
-                }
-                getMessagesController().processDialogsUpdateRead(null, sparseArray);
-
-                database.executeFast(String.format(Locale.US, "UPDATE messages_topics SET read_state = read_state | 2 WHERE mid = %d AND uid = %d", messageId, dialogId)).stepThis().dispose();
-                cursor = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_topics WHERE mid = %d AND uid = %d", messageId, dialogId));
-                long topicId = 0;
+                String match = String.format(Locale.US, "mid = %d AND uid = %d", messageId, dialogId);
+                database.executeFast("SAVEPOINT mention_read").stepThis().dispose();
+                savepoint = true;
+                Integer unread = database.executeInt("SELECT CASE WHEN mention = 1 AND read_state IN(0, 1) THEN 1 ELSE 0 END FROM messages_v2 WHERE " + match);
+                ArrayList<Long> unreadTopics = new ArrayList<>();
+                cursor = database.queryFinalized("SELECT topic_id FROM messages_topics WHERE mention = 1 AND read_state IN(0, 1) AND " + match);
                 while (cursor.next()) {
-                    NativeByteBuffer data = cursor.byteBufferValue(0);
-                    if (data != null) {
-                        TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                        data.reuse();
-                        topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(dialogId));
-                    }
+                    unreadTopics.add(cursor.longValue(0));
                 }
                 cursor.dispose();
                 cursor = null;
 
-                if (topicId != 0) {
-                    int topicMentionsCount = 0;
-                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT unread_mentions FROM topics WHERE did = %d AND topic_id = %d", did, topicId));
-                    if (cursor.next()) {
-                        topicMentionsCount = Math.max(0, cursor.intValue(0) - 1);
-                    }
-                    cursor.dispose();
-                    cursor = null;
+                database.executeFast("UPDATE messages_v2 SET read_state = read_state | 2 WHERE " + match).stepThis().dispose();
+                database.executeFast("UPDATE messages_topics SET read_state = read_state | 2 WHERE " + match).stepThis().dispose();
 
-                    database.executeFast(String.format(Locale.US, "UPDATE topics SET unread_mentions = %d WHERE did = %d AND topic_id = %d",topicMentionsCount, dialogId, topicId)).stepThis().dispose();
-
-                    getMessagesController().getTopicsController().updateMentionsUnread(dialogId, topicId, topicMentionsCount);
+                // The aggregate counts a message once, not once per cached copy.
+                if (unread != null ? unread != 0 : !unreadTopics.isEmpty()) {
+                    String dialog = " WHERE did = " + dialogId;
+                    database.executeFast("UPDATE dialogs SET unread_count_i = MAX(0, unread_count_i - 1)" + dialog).stepThis().dispose();
+                    dialogMentions = database.executeInt("SELECT unread_count_i FROM dialogs" + dialog);
                 }
-
+                for (long topicId : unreadTopics) {
+                    String topic = String.format(Locale.US, " WHERE did = %d AND topic_id = %d", dialogId, topicId);
+                    database.executeFast("UPDATE topics SET unread_mentions = MAX(0, unread_mentions - 1)" + topic).stepThis().dispose();
+                    Integer count = database.executeInt("SELECT unread_mentions FROM topics" + topic);
+                    if (count != null) topicMentions.put(topicId, count);
+                }
+                database.executeFast("RELEASE mention_read").stepThis().dispose();
+                committed = true;
             } catch (Exception e) {
                 checkSQLException(e);
             } finally {
-                if (cursor != null) {
-                    cursor.dispose();
+                if (cursor != null) cursor.dispose();
+                if (savepoint && !committed) {
+                    try {
+                        database.executeFast("ROLLBACK TO mention_read").stepThis().dispose();
+                        database.executeFast("RELEASE mention_read").stepThis().dispose();
+                    } catch (Exception e) {
+                        checkSQLException(e);
+                    }
                 }
+            }
+
+            if (!committed) return;
+            if (dialogMentions != null) {
+                LongSparseIntArray counts = new LongSparseIntArray(1);
+                counts.put(dialogId, dialogMentions);
+                if (dialogMentions == 0) updateFiltersReadCounter(null, counts, true);
+                getMessagesController().processDialogsUpdateRead(null, counts);
+            }
+            for (int i = 0; i < topicMentions.size(); i++) {
+                getMessagesController().getTopicsController().updateMentionsUnread(dialogId, topicMentions.keyAt(i), topicMentions.valueAt(i));
             }
         });
     }
@@ -9919,6 +9926,7 @@ public class MessagesStorage extends BaseController {
                 AndroidUtilities.runOnUIThread(() -> callback.run(result));
             } catch (Exception e) {
                 checkSQLException(e);
+                AndroidUtilities.runOnUIThread(() -> callback.run(-1));
             } finally {
                 if (cursor != null) {
                     cursor.dispose();
