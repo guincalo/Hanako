@@ -37522,7 +37522,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 final int maxReadId1 = Math.max(maxReadId, it.belloworld.mercurygram.PlusReadLedger.clampDiscussion(currentAccount, savedDiscussionMessage));
                 if (msgs.size() > 0) {
-                    TLRPC.Message message = msgs.get(0);
+                    TLRPC.Message message = msgs.get(msgs.size() - 1);
                     TLRPC.TL_messages_getReplies getReplies = new TLRPC.TL_messages_getReplies();
                     getReplies.peer = getMessagesController().getInputPeer(message.peer_id);
                     getReplies.msg_id = message.id;
