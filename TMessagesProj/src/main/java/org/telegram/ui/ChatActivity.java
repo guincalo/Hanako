@@ -938,6 +938,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private int newUnreadMessageCount;
     private int prevSetUnreadCount = Integer.MIN_VALUE;
     private int newMentionsCount;
+    private int mentionJumpGeneration, mentionCountGeneration, pollJumpGeneration, pollCountGeneration;
     private boolean hasAllMentionsLocal;
 
     private ArrayList<ChatMessageCell> animateSendingViews = new ArrayList<>();
@@ -7442,62 +7443,21 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         mentiondownButton = new FrameLayout(context);
         mentiondownButton.setVisibility(View.INVISIBLE);
         contentView.addView(mentiondownButton, LayoutHelper.createFrame(46, 61, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 7, 5));
-        mentiondownButton.setOnClickListener(new View.OnClickListener() {
-
-            private void loadLastUnreadMention() {
-                wasManualScroll = true;
-                if (hasAllMentionsLocal) {
-                    getMessagesStorage().getUnreadMention(dialog_id, getTopicId(), param -> {
-                        if (param == 0) {
-                            hasAllMentionsLocal = false;
-                            loadLastUnreadMention();
-                        } else {
-                            scrollToMessageId(param, 0, false, 0, true, 0);
-                        }
-                    });
-                } else {
-                    final MessagesStorage messagesStorage = getMessagesStorage();
-                    TLRPC.TL_messages_getUnreadMentions req = new TLRPC.TL_messages_getUnreadMentions();
-                    req.peer = getMessagesController().getInputPeer(dialog_id);
-                    req.limit = 1;
-                    if (isTopic) {
-                        req.top_msg_id = (int) threadMessageId;
-                        req.flags |= 1;
+        mentiondownButton.setOnClickListener(view -> {
+            wasManualScroll = true;
+            UnreadJump jump = new UnreadJump(view, false);
+            if (hasAllMentionsLocal) {
+                getMessagesStorage().getUnreadMention(jump.dialogId, jump.topicId, messageId -> {
+                    if (!jump.active()) return;
+                    if (messageId > 0) {
+                        scrollToMessageId(messageId, 0, false, 0, true, 0);
+                    } else {
+                        hasAllMentionsLocal = false;
+                        requestUnreadMention(jump, Math.max(0, newMentionsCount - 1));
                     }
-                    req.add_offset = newMentionsCount - 1;
-                    getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
-                        if (error != null || res.messages.isEmpty()) {
-                            if (res != null) {
-                                newMentionsCount = res.count;
-                            } else {
-                                newMentionsCount = 0;
-                            }
-                            messagesStorage.resetMentionsCount(dialog_id, getTopicId(), newMentionsCount);
-                            if (newMentionsCount == 0) {
-                                hasAllMentionsLocal = true;
-                                showMentionDownButton(false, true);
-                            } else {
-                                mentiondownButtonCounter.setText(String.format("%d", newMentionsCount));
-                                loadLastUnreadMention();
-                            }
-                        } else {
-                            int id = res.messages.get(0).id;
-                            MessageObject object = messagesDict[0].get(id);
-                            messagesStorage.markMessageAsMention(dialog_id, id);
-                            if (object != null) {
-                                object.messageOwner.media_unread = true;
-                                object.messageOwner.mentioned = true;
-                            }
-                            scrollToMessageId(id, 0, false, 0, true, 0);
-                        }
-                    }));
-                }
-            }
-
-            @Override
-            public void onClick(View view) {
-                loadLastUnreadMention();
+                });
+            } else {
+                requestUnreadMention(jump, Math.max(0, newMentionsCount - 1));
             }
         });
         mentiondownButton.setOnLongClickListener(view -> {
@@ -7508,7 +7468,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         messageObject.setContentIsRead();
                     }
                 }
-                newMentionsCount = 0;
+                mentionJumpGeneration++;
+                setUnreadMentionsCount(0);
                 getMessagesController().markMentionsAsRead(dialog_id, getTopicId());
                 hasAllMentionsLocal = true;
                 showMentionDownButton(false, true);
@@ -8078,17 +8039,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         // [classic] #95: same button, for messages with polls the user has not voted in yet.
         pollVotesMentiondownButton.setOnClickListener(view -> {
             wasManualScroll = true;
-            getMessagesController().getNextPollVotesMention(dialog_id, getTopicId(), pollVotesMentionCount, (messageId) -> {
-                if (messageId == 0) {
-                    pollVotesMentionCount = 0;
+            UnreadJump jump = new UnreadJump(view, true);
+            getMessagesController().getNextPollVotesMention(jump.dialogId, jump.topicId, jump.count, jump::active, messageId -> {
+                if (!jump.active() || messageId == null) return;
+                if (jump.countUnchanged()) {
+                    pollVotesMentionCount = messageId == 0 ? 0 : Math.max(0, pollVotesMentionCount - 1);
                     updatePollVotesMentionButton(true);
-                    getMessagesController().markPollVotesAsRead(dialog_id, getTopicId());
-                } else {
-                    pollVotesMentionCount--;
-                    if (pollVotesMentionCount <= 0) {
-                        getMessagesController().markPollVotesAsRead(dialog_id, getTopicId());
+                    if (pollVotesMentionCount == 0) {
+                        getMessagesController().markPollVotesAsRead(jump.dialogId, jump.topicId);
                     }
-                    updatePollVotesMentionButton(true);
+                }
+                if (messageId > 0) {
                     scrollToMessageId(messageId, 0, false, 0, true, 0);
                 }
             });
@@ -8098,6 +8059,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 for (int i = 0; i < messages.size(); i++) {
                     messages.get(i).markPollVotesAsRead();
                 }
+                pollJumpGeneration++;
                 pollVotesMentionCount = 0;
                 updatePollVotesMentionButton(true);
                 getMessagesController().markPollVotesAsRead(dialog_id, getTopicId());
@@ -10723,6 +10685,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             getConnectionsManager().cancelRequestsForGuid(classGuid);
             getMessagesStorage().cancelTasksForGuid(classGuid);
             classGuid = ConnectionsManager.generateClassGuid();
+            mentionJumpGeneration++;
+            pollJumpGeneration++;
 
             saveDraft();
             messagePreviewParams = null;
@@ -10778,8 +10742,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 getMessagesController().getTopicsController().getTopicRepliesCount(dialog_id, topic.id);
             }
 
-            reactionsMentionCount = topic != null ? topic.unread_reactions_count : 0;
-            pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count : 0; // [classic] #95
+            TLRPC.Dialog currentDialog = getMessagesController().dialogs_dict.get(dialog_id);
+            int mentionCount = topic != null ? topic.unread_mentions_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_mentions_count : 0;
+            hasAllMentionsLocal = false;
+            applyUnreadMentionsCount(mentionCount);
+            reactionsMentionCount = topic != null ? topic.unread_reactions_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_reactions_count : 0;
+            pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_poll_votes_count : 0; // [classic] #95
             updateReactionsMentionButton(false);
             updatePollVotesMentionButton(false); // [classic] #95
             updateTopicButtons();
@@ -10805,6 +10776,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             getConnectionsManager().cancelRequestsForGuid(classGuid);
             getMessagesStorage().cancelTasksForGuid(classGuid);
             classGuid = ConnectionsManager.generateClassGuid();
+            mentionJumpGeneration++;
+            pollJumpGeneration++;
 
             saveDraft();
             messagePreviewParams = null;
@@ -10875,8 +10848,15 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             applyDraftMaybe(true, true);
 
-            reactionsMentionCount = topic != null ? topic.unread_reactions_count : 0;
-            pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count : 0; // [classic] #95
+            TLRPC.Dialog currentDialog = getMessagesController().dialogs_dict.get(dialog_id);
+            int mentionCount = topic != null ? topic.unread_mentions_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_mentions_count : 0;
+            hasAllMentionsLocal = false;
+            applyUnreadMentionsCount(mentionCount);
+            reactionsMentionCount = topic != null ? topic.unread_reactions_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_reactions_count : 0;
+            pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count :
+                    getTopicId() == 0 && currentDialog != null ? currentDialog.unread_poll_votes_count : 0; // [classic] #95
             updateReactionsMentionButton(false);
             updatePollVotesMentionButton(false); // [classic] #95
             updateTopicButtons();
@@ -11862,6 +11842,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     // [classic] #95: mirror of updateReactionsMentionButton for the unvoted-poll button.
     private void updatePollVotesMentionButton(boolean animated) {
+        pollCountGeneration++;
         if (pollVotesMentiondownButtonCounter == null || getParentActivity() == null) {
             return;
         }
@@ -18323,6 +18304,104 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
     }
 
+    private final class UnreadJump {
+        final boolean poll;
+        final View button;
+        final int generation, revision, count, account = currentAccount, guid = classGuid, mode = chatMode;
+        final long dialogId = dialog_id, topicId = getTopicId(), owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
+
+        UnreadJump(View button, boolean poll) {
+            this.button = button;
+            this.poll = poll;
+            generation = poll ? ++pollJumpGeneration : ++mentionJumpGeneration;
+            revision = poll ? pollCountGeneration : mentionCountGeneration;
+            count = poll ? pollVotesMentionCount : newMentionsCount;
+        }
+
+        boolean active() {
+            return !isPaused() && !isFinishing() && account == currentAccount && guid == classGuid && mode == chatMode &&
+                    it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner) && dialogId == dialog_id && topicId == getTopicId() &&
+                    button == (poll ? pollVotesMentiondownButton : mentiondownButton) &&
+                    generation == (poll ? pollJumpGeneration : mentionJumpGeneration);
+        }
+
+        boolean countUnchanged() {
+            return revision == (poll ? pollCountGeneration : mentionCountGeneration) &&
+                    count == (poll ? pollVotesMentionCount : newMentionsCount);
+        }
+    }
+
+    private void requestUnreadMention(UnreadJump jump, int offset) {
+        if (!jump.active() || (jump.topicId != 0 && (ChatObject.isMonoForum(currentChat) || jump.topicId > Integer.MAX_VALUE || jump.topicId < 1))) return;
+        TLRPC.TL_messages_getUnreadMentions req = new TLRPC.TL_messages_getUnreadMentions();
+        req.peer = getMessagesController().getInputPeer(jump.dialogId);
+        req.limit = 1;
+        if (jump.topicId != 0) {
+            req.top_msg_id = (int) jump.topicId;
+            req.flags |= 1;
+        }
+        req.add_offset = offset;
+        getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!jump.active() || error != null || !(response instanceof TLRPC.messages_Messages) ||
+                    response instanceof TLRPC.TL_messages_messagesNotModified) return;
+            TLRPC.messages_Messages result = (TLRPC.messages_Messages) response;
+            if (result.messages == null) return;
+            if (result.messages.isEmpty()) {
+                if (offset > 0) {
+                    requestUnreadMention(jump, 0);
+                } else if (!result.inexact && result.count == 0 && result.offset_id_offset == 0 &&
+                        result.next_rate == 0 && result.search_flood == null && jump.countUnchanged()) {
+                    getMessagesStorage().resetMentionsCount(jump.dialogId, jump.topicId, 0);
+                    applyUnreadMentionsCount(0);
+                }
+                return;
+            }
+            TLRPC.Message message = result.messages.get(0);
+            if (message == null || message instanceof TLRPC.TL_messageEmpty || message.id <= 0 ||
+                    MessageObject.getDialogId(message) != jump.dialogId) return;
+            if (jump.topicId != 0) {
+                long messageTopic = MessageObject.getTopicId(currentAccount, message, 0);
+                if (messageTopic == 0 && (ChatObject.isForum(currentChat) || UserObject.isBotForum(currentUser))) messageTopic = 1;
+                if (messageTopic != jump.topicId) return;
+            }
+            if (jump.countUnchanged()) {
+                getMessagesStorage().markMessageAsMention(jump.dialogId, message.id);
+                MessageObject object = messagesDict[0].get(message.id);
+                if (object != null) {
+                    object.messageOwner.media_unread = true;
+                    object.messageOwner.mentioned = true;
+                }
+            }
+            scrollToMessageId(message.id, 0, false, 0, true, 0);
+        }));
+    }
+
+    private boolean usesDialogMentionCount() {
+        return threadMessageId == 0 && getTopicId() == 0 && !DialogObject.isEncryptedDialog(dialog_id) &&
+                !ChatObject.isForum(currentChat) && !ChatObject.isMonoForum(currentChat) &&
+                getMessagesController().dialogs_dict.get(dialog_id) != null;
+    }
+
+    private void setUnreadMentionsCount(int count) {
+        newMentionsCount = Math.max(0, count);
+        mentionCountGeneration++;
+    }
+
+    private void applyUnreadMentionsCount(int count) {
+        boolean wasUnread = newMentionsCount > 0;
+        if (count > newMentionsCount) hasAllMentionsLocal = false;
+        setUnreadMentionsCount(count);
+        if (newMentionsCount == 0) {
+            hasAllMentionsLocal = true;
+        } else if (mentiondownButtonCounter != null) {
+            mentiondownButtonCounter.setVisibility(View.VISIBLE);
+            mentiondownButtonCounter.setText(String.format(Locale.US, "%d", newMentionsCount));
+        }
+        if (newMentionsCount > 0 || wasUnread || (mentiondownButton != null && mentiondownButton.getTag() != null)) {
+            showMentionDownButton(newMentionsCount > 0, true);
+        }
+    }
+
     private void showMentionDownButton(boolean show, boolean animated) {
         if (mentiondownButton == null) {
             return;
@@ -22951,7 +23030,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                             showMentionDownButton(true, true);
                             if (mentiondownButtonCounter != null) {
                                 mentiondownButtonCounter.setVisibility(View.VISIBLE);
-                                mentiondownButtonCounter.setText(String.format("%d", newMentionsCount = loaded_mentions_count));
+                                setUnreadMentionsCount(loaded_mentions_count);
+                                mentiondownButtonCounter.setText(String.format("%d", newMentionsCount));
                             }
                         }
                     } else if (!universalNotify) {
@@ -24978,11 +25058,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 int mid = arrayList.get(a);
                 MessageObject currentMessage = messagesDict[0].get(mid);
                 if (currentMessage != null) {
+                    boolean wasUnreadMention = currentMessage.messageOwner.mentioned && currentMessage.isContentUnread();
                     currentMessage.setContentIsRead();
-                    if (currentMessage.messageOwner.mentioned) {
-                        newMentionsCount--;
+                    if (wasUnreadMention) {
+                        if (!usesDialogMentionCount()) setUnreadMentionsCount(newMentionsCount - 1);
+                        else mentionCountGeneration++;
                         if (newMentionsCount <= 0) {
-                            newMentionsCount = 0;
+                            setUnreadMentionsCount(0);
                             hasAllMentionsLocal = true;
                             showMentionDownButton(false, true);
                         } else {
@@ -25455,16 +25537,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             long topicId = (Long) args[1];
             if (dialog_id == dialogId && this.getTopicId() == topicId) {
                 int count = (int) args[2];
-                if (newMentionsCount > count) {
-                    newMentionsCount = count;
-                    if (newMentionsCount <= 0) {
-                        newMentionsCount = 0;
-                        hasAllMentionsLocal = true;
-                        showMentionDownButton(false, true);
-                    } else {
-                        mentiondownButtonCounter.setText(String.format("%d", newMentionsCount));
-                    }
-                }
+                applyUnreadMentionsCount(count);
             }
         } else if (id == NotificationCenter.audioRecordTooShort) {
             int guid = (Integer) args[0];
@@ -25550,12 +25623,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         } else if (id == NotificationCenter.dialogsUnreadPollVotesCounterChanged) { // [classic] #95
             long dialogId = (long) args[0];
             long topicId = (long) args[1];
-            if (dialogId == dialog_id && ((!isTopic && (!ChatObject.isMonoForum(currentChat) || getTopicId() == 0)) || topicId == getTopicId())) {
+            if (dialogId == dialog_id && topicId == getTopicId()) {
                 pollVotesMentionCount = (int) args[2];
-                ArrayList<Integer> messages = null;
-                if (args[2] != null) {
-                    messages = (ArrayList<Integer>) args[3];
-                }
+                ArrayList<Integer> messages = args.length > 3 ? (ArrayList<Integer>) args[3] : null;
                 if (messages != null) {
                     for (int i = 0; i < messages.size(); i++) {
                         int messageId = messages.get(i);
@@ -26324,7 +26394,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 chatAdapter.notifyItemInserted(0);
             }
             newUnreadMessageCount = differenceTooLong.dialog.unread_count;
-            newMentionsCount = differenceTooLong.dialog.unread_mentions_count;
             if (prevSetUnreadCount != newUnreadMessageCount) {
                 if (pagedownButtonCounter != null) {
                     pagedownButtonCounter.setCount(newUnreadMessageCount, openAnimationEnded);
@@ -26332,19 +26401,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 prevSetUnreadCount = newUnreadMessageCount;
                 updatePagedownButtonVisibility(true);
             }
-            if (newMentionsCount != differenceTooLong.dialog.unread_mentions_count) {
-                newMentionsCount = differenceTooLong.dialog.unread_mentions_count;
-                if (newMentionsCount <= 0) {
-                    newMentionsCount = 0;
-                    hasAllMentionsLocal = true;
-                    showMentionDownButton(false, true);
-                } else {
-                    if (mentiondownButtonCounter != null) {
-                        mentiondownButtonCounter.setText(String.format("%d", newMentionsCount));
-                    }
-                    showMentionDownButton(true, true);
-                }
-            }
+            applyUnreadMentionsCount(differenceTooLong.dialog.unread_mentions_count);
             checkScrollForLoad(false);
             return;
         }
@@ -26817,7 +26874,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
                 if (threadMessageId == 0 || isTopic) {
                     if (obj.messageOwner.mentioned && obj.isContentUnread()) {
-                        newMentionsCount++;
+                        if (!usesDialogMentionCount()) {
+                            setUnreadMentionsCount(newMentionsCount + 1);
+                        }
                     }
                 }
                 if (!isAd) {
@@ -27171,7 +27230,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 if (threadMessageId == 0 || isTopic) {
                     if (!obj.isOut() && obj.messageOwner.mentioned && obj.isContentUnread()) {
-                        newMentionsCount++;
+                        if (!usesDialogMentionCount()) {
+                            setUnreadMentionsCount(newMentionsCount + 1);
+                        }
                     }
                 }
                 if (!isAd) {
@@ -31509,9 +31570,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 }
                 if (message != null && message.messageOwner != null && message.messageOwner.media_unread && message.messageOwner.mentioned) {
                     if (!message.isVoice() && !message.isRoundVideo()) {
-                        newMentionsCount--;
+                        setUnreadMentionsCount(newMentionsCount - 1);
                         if (newMentionsCount <= 0) {
-                            newMentionsCount = 0;
+                            setUnreadMentionsCount(0);
                             hasAllMentionsLocal = true;
                             showMentionDownButton(false, true);
                         } else {
@@ -31771,6 +31832,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     @Override
     public void onPause() {
         reactionJumpGeneration++;
+        mentionJumpGeneration++;
+        pollJumpGeneration++;
         closeShotSelectionOptions();
         super.onPause();
         scrolling = false;
@@ -39648,9 +39711,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (message != null && message.messageOwner != null && message.messageOwner.media_unread && message.messageOwner.mentioned) {
                     if (!inPreviewMode && chatMode == 0) {
                         if (!message.isVoice() && !message.isRoundVideo()) {
-                            newMentionsCount--;
+                            setUnreadMentionsCount(newMentionsCount - 1);
                             if (newMentionsCount <= 0) {
-                                newMentionsCount = 0;
+                                setUnreadMentionsCount(0);
                                 hasAllMentionsLocal = true;
                                 showMentionDownButton(false, true);
                             } else {
