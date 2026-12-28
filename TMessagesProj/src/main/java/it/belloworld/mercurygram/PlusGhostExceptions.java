@@ -115,6 +115,9 @@ public final class PlusGhostExceptions {
         else edit.putInt(key, flags);
         if (!sameSession(account, owner, session)) return false;
         edit.apply();
+        if (((previous ^ flags) & FLAG_READS) != 0) {
+            org.telegram.messenger.MessagesController.getInstance(account).refreshOrdinaryReadCounters();
+        }
         HanakoTelemetry.count(HanakoTelemetry.GHOST_EXCEPTION); // usage statistics are off by default
 
         OpenChat chat = openChat.get(account);

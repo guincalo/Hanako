@@ -5577,6 +5577,12 @@ public class MessagesController extends BaseController implements NotificationCe
         loadedFullChats.clear();
     }
 
+    private final DialogReadRepair dialogReadRepair = new DialogReadRepair(this);
+
+    public void refreshOrdinaryReadCounters() {
+        dialogReadRepair.settingsChanged();
+    }
+
     private final LongSparseArray<Long> peerDialogsRequested = new LongSparseArray<Long>();
     private final long peerDialogRequestTimeout = 1000 * 60 * 4;
 
@@ -11217,23 +11223,29 @@ public class MessagesController extends BaseController implements NotificationCe
             newTaskId = taskId;
         }
 
-        getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (response != null) {
-                TLRPC.TL_messages_peerDialogs res = (TLRPC.TL_messages_peerDialogs) response;
-                if (!res.dialogs.isEmpty()) {
-                    TLRPC.TL_dialog dialog = (TLRPC.TL_dialog) res.dialogs.get(0);
-                    TLRPC.TL_messages_dialogs dialogs = new TLRPC.TL_messages_dialogs();
-                    dialogs.dialogs.addAll(res.dialogs);
-                    dialogs.messages.addAll(res.messages);
-                    dialogs.users.addAll(res.users);
-                    dialogs.chats.addAll(res.chats);
-                    processLoadedDialogs(dialogs, null, null, dialog.folder_id, 0, 1, DIALOGS_LOAD_TYPE_UNKNOWN, false, false, false);
+        DialogReadRepair.LoadFence.capture(this, dialogId, fence -> {
+            if (fence == null || !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, fence.owner())) {
+                gettingUnknownDialogs.delete(dialogId);
+                return;
+            }
+            getConnectionsManager().sendRequest(req, (response, error) -> {
+                if (response != null) {
+                    TLRPC.TL_messages_peerDialogs res = (TLRPC.TL_messages_peerDialogs) response;
+                    if (res.dialogs.size() == 1 && res.dialogs.get(0) instanceof TLRPC.TL_dialog) {
+                        TLRPC.TL_dialog dialog = (TLRPC.TL_dialog) res.dialogs.get(0);
+                        TLRPC.TL_messages_dialogs dialogs = new TLRPC.TL_messages_dialogs();
+                        dialogs.dialogs.addAll(res.dialogs);
+                        dialogs.messages.addAll(res.messages);
+                        dialogs.users.addAll(res.users);
+                        dialogs.chats.addAll(res.chats);
+                        processLoadedDialogs(dialogs, null, null, dialog.folder_id, 0, 1, DIALOGS_LOAD_TYPE_UNKNOWN, false, false, false, fence);
+                    }
                 }
-            }
-            if (newTaskId != 0) {
-                getMessagesStorage().removePendingTask(newTaskId);
-            }
-            gettingUnknownDialogs.delete(dialogId);
+                if (newTaskId != 0) {
+                    getMessagesStorage().removePendingTask(newTaskId);
+                }
+                gettingUnknownDialogs.delete(dialogId);
+            });
         });
     }
 
@@ -11777,6 +11789,10 @@ public class MessagesController extends BaseController implements NotificationCe
     public static final int DIALOGS_LOAD_TYPE_FILTER_CACHE = 4;
 
     public void processLoadedDialogs(final TLRPC.messages_Dialogs dialogsRes, ArrayList<TLRPC.EncryptedChat> encChats, ArrayList<TLRPC.UserFull> fullUsers, int folderId, int offset, int count, int loadType, boolean resetEnd, boolean migrate, boolean fromCache) {
+        processLoadedDialogs(dialogsRes, encChats, fullUsers, folderId, offset, count, loadType, resetEnd, migrate, fromCache, null);
+    }
+
+    private void processLoadedDialogs(final TLRPC.messages_Dialogs dialogsRes, ArrayList<TLRPC.EncryptedChat> encChats, ArrayList<TLRPC.UserFull> fullUsers, int folderId, int offset, int count, int loadType, boolean resetEnd, boolean migrate, boolean fromCache, DialogReadRepair.LoadFence fence) {
         Utilities.stageQueue.postRunnable(() -> {
             if (!firstGettingTask) {
                 getNewDeleteTask(null, null);
@@ -11985,7 +12001,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             continue;
                         }
                     }
-                    channelsPts.put(-d.id, d.pts);
+                    if (fence == null) channelsPts.put(-d.id, d.pts);
                 } else if (DialogObject.isChatDialog(d.id)) {
                     TLRPC.Chat chat = chatsDict.get(-d.id);
                     if (chat != null && (chat.migrated_to != null || ChatObject.isNotInChat(chat))) {
@@ -11998,6 +12014,8 @@ public class MessagesController extends BaseController implements NotificationCe
                     dialogsToReload.add(d);
                 }
 
+                // A raced peer lookup must not publish watermarks before its storage fence passes.
+                if (fence != null) continue;
                 Integer value = dialogs_read_inbox_max.get(d.id);
                 if (value == null) {
                     value = 0;
@@ -12029,6 +12047,11 @@ public class MessagesController extends BaseController implements NotificationCe
                         message.media_unread = false;
                     } else {
                         ConcurrentHashMap<Long, Integer> read_max = message.out ? dialogs_read_outbox_max : dialogs_read_inbox_max;
+                        if (fence != null) {
+                            TLRPC.Dialog d = new_dialogs_dict.get(message.dialog_id);
+                            if (d != null) message.unread = message.id > (message.out ? d.read_outbox_max_id : d.read_inbox_max_id);
+                            continue;
+                        }
                         Integer value = read_max.get(message.dialog_id);
                         if (value == null) {
                             value = getMessagesStorage().getDialogReadMax(message.out, message.dialog_id);
@@ -12037,7 +12060,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         message.unread = value < message.id;
                     }
                 }
-                getMessagesStorage().putDialogs(dialogsRes, loadType == DIALOGS_LOAD_TYPE_UNKNOWN ? 3 : 0);
+                if (fence == null) getMessagesStorage().putDialogs(dialogsRes, loadType == DIALOGS_LOAD_TYPE_UNKNOWN ? 3 : 0);
             }
             if (loadType == DIALOGS_LOAD_TYPE_CHANNEL) {
                 TLRPC.Chat chat = dialogsRes.chats.get(0);
@@ -12046,7 +12069,16 @@ public class MessagesController extends BaseController implements NotificationCe
             }
 
             TLRPC.Message lastMessageFinal = lastMessage;
-            AndroidUtilities.runOnUIThread(() -> {
+            Runnable apply = () -> {
+                if (fence != null) {
+                    TLRPC.Dialog d = new_dialogs_dict.get(fence.did());
+                    if (d == null || !fence.accepts(currentAccount, DialogReadRepair.Counts.ui(getDialog(fence.did())), fence.ui(), d)) return;
+                    dialogs_read_inbox_max.merge(d.id, d.read_inbox_max_id, Math::max);
+                    dialogs_read_outbox_max.merge(d.id, d.read_outbox_max_id, Math::max);
+                    if (DialogObject.isChannel(d)) Utilities.stageQueue.postRunnable(() -> {
+                        if (d.pts > channelsPts.get(-d.id)) channelsPts.put(-d.id, d.pts);
+                    });
+                }
                 if (loadType == DIALOGS_LOAD_TYPE_FILTER_CACHE) {
                     filterCachePreloaded = true;
                 } else if (lastMessageFinal != null) {
@@ -12269,6 +12301,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (!dialogsToReload.isEmpty()) {
                     reloadDialogsReadValue(dialogsToReload, 0);
                 }
+                if (isCacheLoad) dialogReadRepair.request();
                 loadUnreadDialogs();
                 if (dialogsRes.dialogs != null) {
                     for (int i = 0; i < dialogsRes.dialogs.size(); i++) {
@@ -12278,7 +12311,9 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                     }
                 }
-            });
+            };
+            if (fence == null) AndroidUtilities.runOnUIThread(apply);
+            else getMessagesStorage().putUnknownDialogIfUnchanged(dialogsRes, fence, apply);
         });
     }
 
@@ -12344,83 +12379,85 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void processDialogsUpdateRead(final LongSparseIntArray dialogsToUpdate, LongSparseIntArray dialogsMentionsToUpdate) {
-        AndroidUtilities.runOnUIThread(() -> {
-            boolean filterDialogsChanged = false;
-            if (dialogsToUpdate != null) {
-                for (int a = 0; a < dialogsToUpdate.size(); a++) {
-                    long dialogId = dialogsToUpdate.keyAt(a);
-                    TLRPC.Dialog currentDialog = dialogs_dict.get(dialogId);
-                    if (currentDialog == null) {
-                        for (int i = 0; i < allDialogs.size(); i++) {
-                            if (allDialogs.get(i).id == dialogId) {
-                                dialogs_dict.put(dialogId, allDialogs.get(i));
-                                currentDialog = allDialogs.get(i);
+        AndroidUtilities.runOnUIThread(() -> applyDialogsUpdateRead(dialogsToUpdate, dialogsMentionsToUpdate));
+    }
+
+    void applyDialogsUpdateRead(LongSparseIntArray dialogsToUpdate, LongSparseIntArray dialogsMentionsToUpdate) {
+        boolean filterDialogsChanged = false;
+        if (dialogsToUpdate != null) {
+            for (int a = 0; a < dialogsToUpdate.size(); a++) {
+                long dialogId = dialogsToUpdate.keyAt(a);
+                TLRPC.Dialog currentDialog = dialogs_dict.get(dialogId);
+                if (currentDialog == null) {
+                    for (int i = 0; i < allDialogs.size(); i++) {
+                        if (allDialogs.get(i).id == dialogId) {
+                            dialogs_dict.put(dialogId, allDialogs.get(i));
+                            currentDialog = allDialogs.get(i);
+                            break;
+                        }
+                    }
+                }
+                if (currentDialog == null) {
+                    if (BuildVars.DEBUG_PRIVATE_VERSION) {
+                        FileLog.d("can't update dialog " + dialogId + " with new unread " + dialogsToUpdate.valueAt(a));
+                    }
+                    pendingUnreadCounter.put(dialogId, dialogsToUpdate.valueAt(a));
+                }
+                if (currentDialog != null) {
+                    int prevCount = currentDialog.unread_count;
+                    currentDialog.unread_count = dialogsToUpdate.valueAt(a);
+                    if (BuildVars.DEBUG_PRIVATE_VERSION) {
+                        FileLog.d("update dialog " + dialogId + " with new unread " + currentDialog.unread_count);
+                    }
+                    if (prevCount != 0 && currentDialog.unread_count == 0) {
+                        if (!isDialogMuted(dialogId, 0)) {
+                            unreadUnmutedDialogs--;
+                        }
+                        if (!filterDialogsChanged) {
+                            filterDialogsChanged = dialogsListsHideRead();
+                        }
+                    } else if (prevCount == 0 && !currentDialog.unread_mark && currentDialog.unread_count != 0) {
+                        if (!isDialogMuted(dialogId, 0)) {
+                            unreadUnmutedDialogs++;
+                        }
+                        if (!filterDialogsChanged) {
+                            filterDialogsChanged = dialogsListsHideRead();
+                        }
+                    }
+                }
+            }
+        }
+        if (dialogsMentionsToUpdate != null) {
+            for (int a = 0; a < dialogsMentionsToUpdate.size(); a++) {
+                long dialogId = dialogsMentionsToUpdate.keyAt(a);
+                TLRPC.Dialog currentDialog = dialogs_dict.get(dialogId);
+                if (currentDialog != null) {
+                    currentDialog.unread_mentions_count = dialogsMentionsToUpdate.valueAt(a);
+                    if (createdDialogMainThreadIds.contains(currentDialog.id)) {
+                        getNotificationCenter().postNotificationName(NotificationCenter.updateMentionsCount, currentDialog.id, 0L, currentDialog.unread_mentions_count);
+                    }
+                    if (!filterDialogsChanged) {
+                        for (int b = 0; b < selectedDialogFilter.length; b++) {
+                            if (selectedDialogFilter[b] != null && (selectedDialogFilter[b].flags & DIALOG_FILTER_FLAG_EXCLUDE_MUTED) != 0) {
+                                filterDialogsChanged = true;
                                 break;
                             }
                         }
-                    }
-                    if (currentDialog == null) {
-                        if (BuildVars.DEBUG_PRIVATE_VERSION) {
-                            FileLog.d("can't update dialog " + dialogId + " with new unread " + dialogsToUpdate.valueAt(a));
-                        }
-                        pendingUnreadCounter.put(dialogId, dialogsToUpdate.valueAt(a));
-                    }
-                    if (currentDialog != null) {
-                        int prevCount = currentDialog.unread_count;
-                        currentDialog.unread_count = dialogsToUpdate.valueAt(a);
-                        if (BuildVars.DEBUG_PRIVATE_VERSION) {
-                            FileLog.d("update dialog " + dialogId + " with new unread " + currentDialog.unread_count);
-                        }
-                        if (prevCount != 0 && currentDialog.unread_count == 0) {
-                            if (!isDialogMuted(dialogId, 0)) {
-                                unreadUnmutedDialogs--;
-                            }
-                            if (!filterDialogsChanged) {
-                                filterDialogsChanged = dialogsListsHideRead();
-                            }
-                        } else if (prevCount == 0 && !currentDialog.unread_mark && currentDialog.unread_count != 0) {
-                            if (!isDialogMuted(dialogId, 0)) {
-                                unreadUnmutedDialogs++;
-                            }
-                            if (!filterDialogsChanged) {
-                                filterDialogsChanged = dialogsListsHideRead();
-                            }
-                        }
-                    }
-                }
-            }
-            if (dialogsMentionsToUpdate != null) {
-                for (int a = 0; a < dialogsMentionsToUpdate.size(); a++) {
-                    long dialogId = dialogsMentionsToUpdate.keyAt(a);
-                    TLRPC.Dialog currentDialog = dialogs_dict.get(dialogId);
-                    if (currentDialog != null) {
-                        currentDialog.unread_mentions_count = dialogsMentionsToUpdate.valueAt(a);
-                        if (createdDialogMainThreadIds.contains(currentDialog.id)) {
-                            getNotificationCenter().postNotificationName(NotificationCenter.updateMentionsCount, currentDialog.id, 0L, currentDialog.unread_mentions_count);
-                        }
                         if (!filterDialogsChanged) {
-                            for (int b = 0; b < selectedDialogFilter.length; b++) {
-                                if (selectedDialogFilter[b] != null && (selectedDialogFilter[b].flags & DIALOG_FILTER_FLAG_EXCLUDE_MUTED) != 0) {
-                                    filterDialogsChanged = true;
-                                    break;
-                                }
-                            }
-                            if (!filterDialogsChanged) {
-                                filterDialogsChanged = dialogsListsHideRead();
-                            }
+                            filterDialogsChanged = dialogsListsHideRead();
                         }
                     }
                 }
             }
-            if (filterDialogsChanged) {
-                sortDialogs(null);
-                getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
-            }
-            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_READ_DIALOG_MESSAGE);
-            if (dialogsToUpdate != null) {
-                getNotificationsController().processDialogsUpdateRead(dialogsToUpdate);
-            }
-        });
+        }
+        if (filterDialogsChanged) {
+            sortDialogs(null);
+            getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+        }
+        getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_READ_DIALOG_MESSAGE);
+        if (dialogsToUpdate != null) {
+            getNotificationsController().processDialogsUpdateRead(dialogsToUpdate);
+        }
     }
 
     protected void checkLastDialogMessage(TLRPC.Dialog dialog, TLRPC.InputPeer peer, long taskId) {

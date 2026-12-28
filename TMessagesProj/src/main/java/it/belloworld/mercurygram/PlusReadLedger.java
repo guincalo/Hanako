@@ -168,6 +168,22 @@ public final class PlusReadLedger {
         return get(key(account, dialogId, topicId));
     }
 
+    /** Only peer-level read points can affect a dialog counter. Never scan the whole dialog list. */
+    public static androidx.collection.LongSparseArray<Integer> dialogPoints(int account) {
+        androidx.collection.LongSparseArray<Integer> result = new androidx.collection.LongSparseArray<>();
+        long owner = PlusUtil.archiveOwner(account);
+        if (owner == PlusUtil.NO_OWNER) return result;
+        String prefix = "u" + owner + "_";
+        for (Map.Entry<String, ?> item : prefs().getAll().entrySet()) {
+            String k = item.getKey();
+            if (!(item.getValue() instanceof Integer point) || point <= 0 || !k.startsWith(prefix)
+                    || k.indexOf('_', prefix.length()) >= 0) continue;
+            try { result.put(Long.parseLong(k.substring(prefix.length())), point); }
+            catch (NumberFormatException ignored) { }
+        }
+        return result;
+    }
+
     private static int get(String k) {
         return k == null ? 0 : prefs().getInt(k, 0);
     }

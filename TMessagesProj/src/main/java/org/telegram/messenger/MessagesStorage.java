@@ -18689,7 +18689,7 @@ public class MessagesStorage extends BaseController {
         });
     }
 
-    private void putDialogsInternal(TLRPC.messages_Dialogs dialogs, int check) {
+    private boolean putDialogsInternal(TLRPC.messages_Dialogs dialogs, int check) {
         SQLitePreparedStatement state_messages = null;
         SQLitePreparedStatement state_dialogs = null;
         SQLitePreparedStatement state_media = null;
@@ -18942,8 +18942,10 @@ public class MessagesStorage extends BaseController {
 
             database.commitTransaction();
             resetAllUnreadCounters(false);
+            return true;
         } catch (Exception e) {
             checkSQLException(e);
+            return false;
         } finally {
             if (database != null) {
                 database.commitTransaction();
@@ -19323,6 +19325,19 @@ public class MessagesStorage extends BaseController {
                     state.dispose();
                 }
             }
+        });
+    }
+
+    void putUnknownDialogIfUnchanged(TLRPC.messages_Dialogs dialogs, DialogReadRepair.LoadFence fence, Runnable onApplied) {
+        storageQueue.postRunnable(() -> {
+            try {
+                TLRPC.Dialog d = dialogs.dialogs.get(0);
+                if (!fence.accepts(currentAccount, DialogReadRepair.Counts.disk(database, d.id), fence.disk(), d)) return;
+                // The comparison and write run on the same serialized storage queue.
+                if (!putDialogsInternal(dialogs, 3)) return;
+                AndroidUtilities.runOnUIThread(onApplied);
+                loadUnreadMessages();
+            } catch (Exception e) { checkSQLException(e); }
         });
     }
 
