@@ -709,7 +709,7 @@ public class MessagesController extends BaseController implements NotificationCe
     private void requestPollVoteJump(long owner, long dialogId, long topicId, int offset,
                                      BooleanSupplier active, Consumer<Integer> callback) {
         if (!active.getAsBoolean() || !it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)
-                || topicId != 0 && isMonoForum(dialogId)) {
+                || topicId != 0 && (isMonoForum(dialogId) || topicId < 1 || topicId > Integer.MAX_VALUE)) {
             // This method has top_msg_id but no saved_peer_id to scope a monoforum query.
             callback.accept(null);
             return;
