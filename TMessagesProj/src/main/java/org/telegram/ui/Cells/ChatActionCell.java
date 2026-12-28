@@ -4642,22 +4642,12 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         }
     }
 
-    public boolean checkUnreadReactions(float clipTop, int clipBottom) {
-        if (!reactionsLayoutInBubble.hasUnreadReactions) {
-            return false;
+    public MessageObject visibleUnreadReaction(float clipTop, float clipBottom) {
+        if (currentMessageObject == null || !currentMessageObject.shouldDrawReactions() ||
+                reactionsLayoutInBubble.isSmall || getAlpha() <= 0) {
+            return null;
         }
-        float y = getY() + reactionsLayoutInBubble.y;
-        if (y > clipTop && y + reactionsLayoutInBubble.height - AndroidUtilities.dp(16) < clipBottom) {
-            return true;
-        }
-        return false;
+        return reactionsLayoutInBubble.unreadMessageInViewport(getY() + getPaddingTop(), clipTop, clipBottom);
     }
 
-    public void markReactionsAsRead() {
-        reactionsLayoutInBubble.hasUnreadReactions = false;
-        if (currentMessageObject == null) {
-            return;
-        }
-        currentMessageObject.markReactionsAsRead();
-    }
 }

@@ -492,23 +492,21 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return false;
     }
 
-    public boolean checkUnreadReactions(float clipTop, int clipBottom) {
-        if (!reactionsLayoutInBubble.hasUnreadReactions) {
-            return false;
+    public MessageObject visibleUnreadReaction(float clipTop, float clipBottom) {
+        if (!reactionsLayoutInBubble.hasUnreadReactions || !wasLayout || currentMessageObject == null ||
+                !currentMessageObject.shouldDrawReactions() || getAlpha() <= 0 ||
+                (reactionsLayoutInBubble.isSmall ? timeLayout == null : !hasReactionsToDraw())) {
+            return null;
         }
-        float y = getY() + reactionsLayoutInBubble.y;
-        if (y > clipTop && y + reactionsLayoutInBubble.height - dp(16) < clipBottom) {
-            return true;
+        // The visibility scan may run before this cell's first draw after recycling.
+        updateReactionLayoutPosition();
+        MessageObject visible = reactionsLayoutInBubble.unreadMessageInViewport(getY() + getPaddingTop(), clipTop, clipBottom);
+        if (visible != null && !reactionsLayoutInBubble.isSmall && !reactionsVisible) {
+            // setVisiblePart may still have culled this strip using the previous draw's position.
+            reactionsVisible = true;
+            invalidate();
         }
-        return false;
-    }
-
-    public void markReactionsAsRead() {
-        reactionsLayoutInBubble.hasUnreadReactions = false;
-        if (currentMessageObject == null) {
-            return;
-        }
-        currentMessageObject.markReactionsAsRead();
+        return visible;
     }
 
     public void markPollVotesAsRead() {

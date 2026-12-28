@@ -6683,6 +6683,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 @Override
                 protected void onAllAnimationsDone() {
                     super.onAllAnimationsDone();
+                    invalidateMessagesVisiblePart();
                     if (finishRunnable != null) {
                         AndroidUtilities.cancelRunOnUIThread(finishRunnable);
                         finishRunnable = null;
@@ -11533,28 +11534,25 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         return true;
     }
 
-    private void playReactionAnimation(Integer messageId) {
-        if (fragmentView == null) {
+    private void readVisibleReaction(BaseCell cell, MessageObject message, ReactionsLayoutInBubble layout) {
+        if (message == null || message.currentAccount != currentAccount || message.getDialogId() != dialog_id) {
             return;
         }
-        BaseCell cell = findMessageCell(messageId, false);
-        if (cell instanceof ChatMessageCell) {
-            final ChatMessageCell messageCell = (ChatMessageCell) cell;
-            final TLRPC.MessagePeerReaction reaction = messageCell.getMessageObject().getRandomUnreadReaction();
-            if (reaction != null && (messageCell.reactionsLayoutInBubble.hasUnreadReactions || reaction.big)) {
-                ReactionsEffectOverlay.show(ChatActivity.this, null, cell, null,0, 0, ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction), currentAccount, reaction.big ? ReactionsEffectOverlay.LONG_ANIMATION : ReactionsEffectOverlay.SHORT_ANIMATION);
-                ReactionsEffectOverlay.startAnimation();
-            }
-            messageCell.markReactionsAsRead();
-        } else if (cell instanceof ChatActionCell) {
-            final ChatActionCell actionCell = (ChatActionCell) cell;
-            final TLRPC.MessagePeerReaction reaction = actionCell.getMessageObject().getRandomUnreadReaction();
-            if (reaction != null && (actionCell.reactionsLayoutInBubble.hasUnreadReactions || reaction.big)) {
-                ReactionsEffectOverlay.show(ChatActivity.this, null, cell, null,0, 0, ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction), currentAccount, reaction.big ? ReactionsEffectOverlay.LONG_ANIMATION : ReactionsEffectOverlay.SHORT_ANIMATION);
-                ReactionsEffectOverlay.startAnimation();
-            }
-            actionCell.markReactionsAsRead();
+        boolean hadCount = reactionsMentionCount > 0;
+        reactionsMentionCount = Math.max(0, reactionsMentionCount - 1);
+        getMessagesStorage().markMessageReactionsAsRead(dialog_id, getTopicId(), message.getId());
+        if (reactionsMentionCount == 0) {
+            getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
         }
+        TLRPC.MessagePeerReaction reaction = hadCount ? message.getFirstUnreadReaction() : null;
+        if (reaction != null) {
+            ReactionsEffectOverlay.show(this, null, cell, null, 0, 0, ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction),
+                    currentAccount, reaction.big ? ReactionsEffectOverlay.LONG_ANIMATION : ReactionsEffectOverlay.SHORT_ANIMATION);
+            ReactionsEffectOverlay.startAnimation();
+        }
+        layout.hasUnreadReactions = false;
+        message.markReactionsAsRead();
+        updateReactionsMentionButton(true);
     }
 
     private void dimBehindView(View view, boolean enable) {
@@ -17157,6 +17155,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         float clipBottomFinal = chatListView.getMeasuredHeight() - blurredViewBottomOffset;
 
         boolean checkPremiumFloodWait = !UserConfig.getInstance(currentAccount).isPremium();
+        boolean canReadReactions = !paused && fragmentOpened && openAnimationEnded && !BaseFragment.hasSheets(this)
+                && (chatListItemAnimator == null || !chatListItemAnimator.isRunning());
 
         for (int a = 0; a < count; a++) {
             View view = chatListView.getChildAt(a);
@@ -17280,25 +17280,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                     updatePollVotesMentionButton(true);
                 }
-                if (messageObject != null && !messageObject.mgDeletedGhost && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && messageCell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
-                    reactionsMentionCount--;
-                    getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
-                    if (reactionsMentionCount <= 0) {
-                        getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
-                    }
-                    if (reactionsMentionCount >= 0) {
-                        TLRPC.MessagePeerReaction reaction = messageCell.getMessageObject().getRandomUnreadReaction();
-                        if (reaction != null) {
-                            ReactionsLayoutInBubble.VisibleReaction visibleReaction =  ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction);
-                            ReactionsEffectOverlay.show(ChatActivity.this, null, messageCell, null, 0, 0, visibleReaction, currentAccount, reaction.big ? ReactionsEffectOverlay.LONG_ANIMATION : ReactionsEffectOverlay.SHORT_ANIMATION);
-                            ReactionsEffectOverlay.startAnimation();
-                        }
-                        messageCell.markReactionsAsRead();
-                    } else {
-                        messageCell.markReactionsAsRead();
-                        reactionsMentionCount = 0;
-                    }
-                    updateReactionsMentionButton(true);
+                if (canReadReactions) {
+                    readVisibleReaction(messageCell, messageCell.visibleUnreadReaction(clipTop, clipBottomFinal), messageCell.reactionsLayoutInBubble);
                 }
                 getDownloadController().checkUnviewedDownloads(messageCell.getId(), dialog_id);
                 boolean allowPlayEffect = messageObject.getEffect() != null || ((messageObject.messageOwner.media != null && !messageObject.messageOwner.media.nopremium) || (messageObject.isAnimatedEmojiStickerSingle() && dialog_id > 0));
@@ -17314,24 +17297,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     maxVisibleId = Math.max(maxVisibleId, messageObject.getId());
                 }
                 hasTopicSeparator = cell.topicSeparator != null;
-                if (messageObject != null && !messageObject.mgDeletedGhost && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && cell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
-                    reactionsMentionCount--;
-                    getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
-                    if (reactionsMentionCount <= 0) {
-                        getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
-                    }
-                    if (reactionsMentionCount >= 0) {
-                        TLRPC.MessagePeerReaction reaction = cell.getMessageObject().getRandomUnreadReaction();
-                        if (reaction != null) {
-                            ReactionsLayoutInBubble.VisibleReaction visibleReaction =  ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction);
-                            ReactionsEffectOverlay.show(ChatActivity.this, null, cell, null, 0, 0, visibleReaction, currentAccount, reaction.big ? ReactionsEffectOverlay.LONG_ANIMATION : ReactionsEffectOverlay.SHORT_ANIMATION);
-                            ReactionsEffectOverlay.startAnimation();
-                        }
-                        cell.markReactionsAsRead();
-                    } else {
-                        reactionsMentionCount = 0;
-                    }
-                    updateReactionsMentionButton(true);
+                if (canReadReactions) {
+                    readVisibleReaction(cell, cell.visibleUnreadReaction(clipTop, clipBottomFinal), cell.reactionsLayoutInBubble);
                 }
                 cell.setVisiblePart(visibleTop, visibleBackgroundHeight);
             } else if (view instanceof BotHelpCell) {
@@ -25611,21 +25578,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (dialogId == dialog_id && topicId == getTopicId()) {
                 reactionsMentionCount = (int) args[2];
                 ArrayList<Integer> messages = (ArrayList<Integer>) args[3];
-                if (messages != null) {
-                    for (int i = 0; i < messages.size(); i++) {
-                        int messageId = messages.get(i);
-                        BaseCell cell = findMessageCell(messageId, true);
-                        if (cell != null && reactionsMentionCount > 0) {
-                            reactionsMentionCount--;
-                            // forkgram-classic: upstream dropped the `boolean updateReactions` arg;
-                            // method now only handles the reactions table.
-                            getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageId);
-                            AndroidUtilities.runOnUIThread(() -> {
-                                playReactionAnimation(messageId);
-                            }, 200);
-                        }
-                    }
-                }
+                // A counter update says nothing about whether the reaction itself is visible.
+                if (messages != null && !messages.isEmpty()) invalidateMessagesVisiblePart();
                 if (reactionsMentionCount <= 0) {
                     reactionsMentionCount = 0;
                     getMessagesController().markReactionsAsRead(dialogId, getTopicId());

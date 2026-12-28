@@ -729,11 +729,14 @@ public class MessageObject {
         return true;
     }
 
-    public TLRPC.MessagePeerReaction getRandomUnreadReaction() {
-        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
+    public TLRPC.MessagePeerReaction getFirstUnreadReaction() {
+        if (mgDeletedGhost || messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null) {
             return null;
         }
-        return messageOwner.reactions.recent_reactions.get(0);
+        for (TLRPC.MessagePeerReaction reaction : messageOwner.reactions.recent_reactions) {
+            if (reaction != null && reaction.unread) return reaction;
+        }
+        return null;
     }
 
     public void markPollVotesAsRead() {

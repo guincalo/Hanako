@@ -335,6 +335,16 @@ public class ReactionsLayoutInBubble {
         isEmpty = reactionButtons.isEmpty();
     }
 
+    public MessageObject unreadMessageInViewport(float originY, float clipTop, float clipBottom) {
+        if (!hasUnreadReactions || isEmpty || height <= 0 || clipBottom <= clipTop ||
+                messageObject == null || messageObject.mgDeletedGhost || !MessageObject.hasUnreadReactions(messageObject.messageOwner)) {
+            return null;
+        }
+        float top = originY + y;
+        float bottom = top + height;
+        return (top >= clipTop && bottom <= clipBottom || top <= clipTop && bottom >= clipBottom) ? messageObject : null;
+    }
+
     private final ArrayList<Integer> reactionLineWidths = new ArrayList<>();
     public void measure(int availableWidth, int gravity) {
         height = 0;
