@@ -20174,7 +20174,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.peer = getInputPeer(dialogId);
                 getConnectionsManager().sendRequest(req, (response, error) -> {
                     Integer count = null;
-                    if (error == null && response instanceof TL_forum.TL_messages_forumTopics topics && topics.topics.size() == 1) {
+                    if (error == null && response instanceof TLRPC.TL_messages_forumTopics topics && topics.topics.size() == 1) {
                         TLRPC.TL_forumTopic topic = topics.topics.get(0);
                         if (topic != null && !(topic instanceof TLRPC.TL_forumTopicDeleted) && topic.id == topicId) count = topic.unread_poll_votes_count;
                     }
