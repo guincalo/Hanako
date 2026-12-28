@@ -261,17 +261,6 @@ public class SharedConfig {
     public static volatile boolean disableSecureFlags;
     public static volatile boolean ignoreContentRestrictions;
 
-    public static int transferMode(boolean upload) {
-        int mode = ApplicationLoader.applicationContext.getSharedPreferences("plus_f19", Context.MODE_PRIVATE)
-                .getInt(upload ? "upload_mode" : "download_mode", 0);
-        return mode == 1 || mode == 2 ? mode : 0;
-    }
-
-    public static void setTransferMode(boolean upload, int mode) {
-        ApplicationLoader.applicationContext.getSharedPreferences("plus_f19", Context.MODE_PRIVATE).edit()
-                .putInt(upload ? "upload_mode" : "download_mode", mode).apply();
-    }
-
     public static boolean blockCapture() {
         return !AndroidUtilities.allowScreenCapture() || MessagesController.getGlobalMainSettings().getBoolean("forceBlockScreenshots", false);
     }

@@ -589,16 +589,6 @@
     <string name="HanakoCaptureInfo">Разрешить запись и снимки экрана, в том числе в секретных чатах и для одноразовых медиа. Не отправлять уведомления о снимках. Блокировка приложения и запрет снимков имеют приоритет.</string>
     <string name="HanakoIgnoreNotices">Показывать ограниченные сообщения и чаты</string>
     <string name="HanakoIgnoreNoticesInfo">Не показывать предупреждения об ограничениях платформы для контента, который Telegram передаёт на устройство.</string>
-    <string name="HanakoLocalDrafts">Хранить новые черновики только на устройстве</string>
-    <string name="HanakoEmojiActivity">Отключить нажатия на эмодзи и уведомления о просмотре анимаций</string>
-    <string name="HanakoStickerActivity">Скрыть статус выбора стикера</string>
-    <string name="HanakoGhostSchedule">Отложенная отправка в режиме невидимки</string>
-    <string name="HanakoGhostScheduleInfo">Отправлять подходящие сообщения с задержкой от 12 секунд через отложенную отправку Telegram.</string>
     <string name="HanakoCannotCopy">Это сообщение нельзя отправить в виде копии.</string>
     <string name="HanakoPeekRow">Удержание чата открывает предпросмотр, удержание аватара выделяет чат</string>
-    <string name="HanakoDownloadMode">Режим загрузки</string>
-    <string name="HanakoUploadMode">Режим отправки</string>
-    <string name="HanakoNormal">Обычный</string>
-    <string name="HanakoFast">Быстрый</string>
-    <string name="HanakoExtreme">Максимальный</string>
 </resources>

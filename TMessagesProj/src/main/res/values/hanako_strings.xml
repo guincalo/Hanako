@@ -588,16 +588,6 @@
     <string name="HanakoCaptureInfo">Allow screen recording and screenshots, including secret chats and one-time media. Skip screenshot notifications. App lock and screenshot blocking still apply.</string>
     <string name="HanakoIgnoreNotices">Show restricted messages and chats</string>
     <string name="HanakoIgnoreNoticesInfo">Skip platform restriction notices for content Telegram delivers to this device.</string>
-    <string name="HanakoLocalDrafts">Keep new drafts on this device</string>
-    <string name="HanakoEmojiActivity">Disable interactive emoji taps and receipts</string>
-    <string name="HanakoStickerActivity">Hide the choosing sticker status</string>
-    <string name="HanakoGhostSchedule">Schedule sends while hiding online status</string>
-    <string name="HanakoGhostScheduleInfo">Delay eligible messages by at least 12 seconds using Telegram scheduling.</string>
     <string name="HanakoCannotCopy">This message cannot be sent as a copy.</string>
     <string name="HanakoPeekRow">Hold a chat to preview, hold its avatar to select</string>
-    <string name="HanakoDownloadMode">Download mode</string>
-    <string name="HanakoUploadMode">Upload mode</string>
-    <string name="HanakoNormal">Normal</string>
-    <string name="HanakoFast">Fast</string>
-    <string name="HanakoExtreme">Maximum</string>
 </resources>

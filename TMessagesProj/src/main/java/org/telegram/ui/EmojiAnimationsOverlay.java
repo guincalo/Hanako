@@ -195,7 +195,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 checkStickerPack();
             }
         } else if (id == NotificationCenter.onEmojiInteractionsReceived) {
-            if (chatActivity == null || UserConfig.getInstance(currentAccount).mg.hideEmojiInteractions) {
+            if (chatActivity == null) {
                 return;
             }
             long dialogId = (long) args[0];
@@ -880,10 +880,6 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
     }
 
     private void sendCurrentTaps() {
-        if (UserConfig.getInstance(currentAccount).mg.hideEmojiInteractions) {
-            clearSendingInfo();
-            return;
-        }
         if (lastTappedMsgId == 0) {
             return;
         }

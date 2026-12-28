@@ -4,7 +4,6 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 
 import org.telegram.messenger.SharedConfig;
-import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 
@@ -27,10 +26,6 @@ public class MgAccountConfig {
     public boolean preferSecretChats = false;
     public boolean deleteForAllByDefault = false;
     public boolean stripTrackingParams = false;
-    public boolean disableCloudDrafts = false;
-    public boolean ghostScheduledSend = false;
-    public boolean hideChoosingSticker = false;
-    public boolean hideEmojiInteractions = false;
     public boolean confirmInternalLinks = false;
     public boolean showCharCounter = false;
     /** "updated" of the last Mercurygram folders blob applied to or pushed from this device (see MgFolderSync). */
@@ -39,26 +34,6 @@ public class MgAccountConfig {
     public String folderEmoticons = "";
     /** Pinned chats of the All chats list, top first (see MgPins). */
     public final ArrayList<Long> mainPins = new ArrayList<>();
-
-    /**
-     * Whether {@code draftMessage} may go to the server. An empty draft carries no
-     * content, so let the clear reach the server even with cloud drafts off:
-     * otherwise a draft stored before the toggle was enabled stays on the server
-     * forever and gets pushed back into the composer on the next sync.
-     *
-     * <p>The emptiness test enumerates TL fields that change on every layer bump, so
-     * it lives here rather than inline in MediaDataController.
-     */
-    public boolean allowsCloudSync(TLRPC.DraftMessage draftMessage) {
-        if (!disableCloudDrafts) {
-            return true;
-        }
-        return TextUtils.isEmpty(draftMessage.message)
-            && (draftMessage.reply_to == null || draftMessage.reply_to.reply_to_msg_id == 0)
-            && draftMessage.effect == 0
-            && draftMessage.rich_message == null
-            && draftMessage.suggested_post == null;
-    }
 
     // MG: the reduced temp-key TTL ladder (1h→6h→24h) exhausted on this
     // account — server kept rejecting bindTempAuthKey, so native reduced
@@ -79,10 +54,6 @@ public class MgAccountConfig {
         editor.putBoolean("preferSecretChats", preferSecretChats);
         editor.putBoolean("deleteForAllByDefault", deleteForAllByDefault);
         editor.putBoolean("stripTrackingParams", stripTrackingParams);
-        editor.putBoolean("disableCloudDrafts", disableCloudDrafts);
-        editor.putBoolean("ghostScheduledSend", ghostScheduledSend);
-        editor.putBoolean("hideChoosingSticker", hideChoosingSticker);
-        editor.putBoolean("hideEmojiInteractions", hideEmojiInteractions);
         editor.putBoolean("confirmInternalLinks", confirmInternalLinks);
         editor.putBoolean("showCharCounter", showCharCounter);
         editor.putInt("folderSyncUpdated", folderSyncUpdated);
@@ -101,10 +72,6 @@ public class MgAccountConfig {
         preferSecretChats = preferences.getBoolean("preferSecretChats", false);
         deleteForAllByDefault = preferences.getBoolean("deleteForAllByDefault", false);
         stripTrackingParams = preferences.getBoolean("stripTrackingParams", false);
-        disableCloudDrafts = preferences.getBoolean("disableCloudDrafts", false);
-        ghostScheduledSend = preferences.getBoolean("ghostScheduledSend", false);
-        hideChoosingSticker = preferences.getBoolean("hideChoosingSticker", false);
-        hideEmojiInteractions = preferences.getBoolean("hideEmojiInteractions", false);
         confirmInternalLinks = preferences.getBoolean("confirmInternalLinks", false);
         showCharCounter = preferences.getBoolean("showCharCounter", false);
         folderSyncUpdated = preferences.getInt("folderSyncUpdated", 0);
@@ -129,10 +96,6 @@ public class MgAccountConfig {
         preferSecretChats = false;
         deleteForAllByDefault = false;
         stripTrackingParams = false;
-        disableCloudDrafts = false;
-        ghostScheduledSend = false;
-        hideChoosingSticker = false;
-        hideEmojiInteractions = false;
         confirmInternalLinks = false;
         showCharCounter = false;
         folderSyncUpdated = 0;
