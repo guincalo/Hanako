@@ -344,6 +344,7 @@ public final class PlusReadLedger {
             forget(k, local);
             return;
         }
+        if (!PlusGhost.readsHidden(account, d.id)) return;
         // Cache rows can contain our own point next to an older server counter.
         d.read_inbox_max_id = Math.max(d.read_inbox_max_id, local);
         if (d.top_message <= 0) return;
@@ -380,6 +381,7 @@ public final class PlusReadLedger {
                 forget(k, local);
                 return 0;
             }
+            if (!PlusGhost.readsHidden(account, dialogId)) return 0;
             discussion.read_inbox_max_id = local;
             if (discussion.max_id > 0) {
                 discussion.unread_count = Math.min(discussion.unread_count, Math.max(0, discussion.max_id - local));
@@ -403,6 +405,7 @@ public final class PlusReadLedger {
             forget(k, local);
             return;
         }
+        if (!PlusGhost.readsHidden(account, dialogId)) return;
         t.read_inbox_max_id = Math.max(t.read_inbox_max_id, local);
         if (t.top_message <= 0) return;
         if (t.top_message <= local) {
