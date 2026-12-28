@@ -525,7 +525,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private float videoConversionTimeHintY;
 
     private int reactionsMentionCount;
-    private int reactionJumpGeneration;
+    private int reactionJumpGeneration, reactionCountGeneration;
     private FrameLayout reactionsMentiondownButton;
     private CounterView reactionsMentiondownButtonCounter;
     private ImageView reactionsMentiondownButtonImage;
@@ -7994,9 +7994,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (!view.isEnabled()) return;
             view.setEnabled(false);
             wasManualScroll = true;
-            final int count = reactionsMentionCount, generation = reactionJumpGeneration;
+            final int count = reactionsMentionCount, revision = reactionCountGeneration;
+            final int generation = ++reactionJumpGeneration;
             final long dialogId = dialog_id, topicId = getTopicId(), owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
-            final java.util.function.BooleanSupplier active = () -> !isPaused() && dialogId == dialog_id && topicId == getTopicId()
+            final java.util.function.BooleanSupplier active = () -> !isPaused() && !isFinishing() && dialogId == dialog_id && topicId == getTopicId()
                     && generation == reactionJumpGeneration && it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner);
             getMessagesController().getNextReactionMention(dialogId, topicId, count, active, (messageId) -> {
                 view.setEnabled(true);
@@ -8004,7 +8005,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (messageId == null) {
                     BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.NoReactionsFound)).show();
                 } else if (messageId == 0) {
-                    if (reactionsMentionCount != count) return;
+                    if (reactionCountGeneration != revision || reactionsMentionCount != count) return;
                     if (it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
                         if (!getMessagesController().clearEmptyReactionSearch(dialogId, topicId, count)) return;
                     } else {
@@ -8014,7 +8015,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     updateReactionsMentionButton(true);
                     BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.NoReactionsFound)).show();
                 } else {
-                    updateReactionsMentionButton(true);
                     scrollToMessageId(messageId, 0, false, 0, true, 0);
                 }
             });
@@ -11792,7 +11792,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     private void updateReactionsMentionButton(boolean animated) {
-        reactionJumpGeneration++;
+        reactionCountGeneration++;
         if (reactionsMentiondownButtonCounter == null || getParentActivity() == null) {
             return;
         }
@@ -31816,6 +31816,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onPause() {
+        reactionJumpGeneration++;
         closeShotSelectionOptions();
         super.onPause();
         scrolling = false;
