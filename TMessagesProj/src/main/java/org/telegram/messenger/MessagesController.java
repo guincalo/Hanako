@@ -619,7 +619,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean folderTags;
 
-    /** Positive = jump, zero = confirmed empty, null = inconclusive or all candidates locally seen. */
+    /** Positive = jump, zero = confirmed empty, null = inconclusive. */
     public void getNextReactionMention(long dialogId, long topicId, int count, BooleanSupplier active, Consumer<Integer> callback) {
         getNextReactionMentionInternal(dialogId, topicId, count, true, active, callback);
     }
@@ -687,7 +687,7 @@ public class MessagesController extends BaseController implements NotificationCe
             if (needRequest) {
                 if (isReactions) {
                     if (hidden) {
-                        AndroidUtilities.runOnUIThread(() -> requestGhostReactionPage(owner, dialogId, topicId, 0, 0, false, active, callback));
+                        AndroidUtilities.runOnUIThread(() -> requestGhostReactionPage(owner, dialogId, topicId, 0, 0, 0, active, callback));
                     } else {
                         requestReactionJump(owner, dialogId, topicId, count, active, callback);
                     }
@@ -762,21 +762,8 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
-    /** A complete unread page yields a local message count; partial or failed lookups yield null. */
-    public void checkGhostReactionBadge(long dialogId, long topicId, BooleanSupplier active, Consumer<Integer> callback) {
-        long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
-        getMessagesStorage().getStorageQueue().postRunnable(() -> {
-            boolean known = currentReactionJump(owner, dialogId, true)
-                    && it.belloworld.mercurygram.PlusReadLedger.hasSeenReactionHistory(currentAccount, dialogId, topicId);
-            AndroidUtilities.runOnUIThread(() -> {
-                if (known) requestGhostReactionPage(owner, dialogId, topicId, 0, 0, true, active, callback);
-                else callback.accept(null);
-            });
-        });
-    }
-
     private void requestGhostReactionPage(long owner, long dialogId, long topicId, int offsetId, int page,
-                                          boolean verifyOnly, BooleanSupplier active, Consumer<Integer> callback) {
+                                          int previousTarget, BooleanSupplier active, Consumer<Integer> callback) {
         if (!active.getAsBoolean() || !currentReactionJump(owner, dialogId, true)) {
             callback.accept(null);
             return;
@@ -798,10 +785,11 @@ public class MessagesController extends BaseController implements NotificationCe
                 callback.accept(null);
                 return;
             }
-            int size = res.messages.size(), next = 0, candidate = 0;
-            boolean coversAll = page == 0 && !res.inexact && res.offset_id_offset == 0 && res.next_rate == 0 && res.search_flood == null
-                    && size <= req.limit && (res.count == size || size < req.limit && res instanceof TLRPC.TL_messages_messages);
-            int seen = 0;
+            int size = res.messages.size(), next = 0, candidate = 0, fallback = previousTarget;
+            boolean exactEmpty = page == 0 && size == 0 && res.count == 0 && !res.inexact
+                    && res.offset_id_offset == 0 && res.next_rate == 0 && res.search_flood == null;
+            boolean allReturned = page == 0 && !res.inexact && res.offset_id_offset == 0 && res.next_rate == 0 && res.search_flood == null
+                    && (res.count == size || size < req.limit && res instanceof TLRPC.TL_messages_messages);
             Utilities.CallbackReturn<Long, TLRPC.Chat> findChat = id -> {
                 if (res.chats != null) {
                     for (TLRPC.Chat chat : res.chats) if (chat != null && chat.id == id) return chat;
@@ -823,23 +811,19 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 next = message.id;
                 long scope = getReactionTopicId(dialogId, message, findChat, user);
-                if (topicId != 0 && topicId != scope) {
-                    coversAll = false;
-                    continue;
-                }
-                if (it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message)) candidate = message.id;
-                if (coversAll && it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message)) seen++;
+                if (message instanceof TLRPC.TL_messageEmpty || topicId != 0 && topicId != scope) continue;
+                // The server lists actual target messages even when recent_reactions is missing.
+                fallback = message.id;
+                if (!it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message.id, message.reactions)) candidate = message.id;
             }
-            if (verifyOnly) {
-                callback.accept(coversAll ? size - seen : -1);
-            } else if (coversAll && seen == size) {
-                callback.accept(0);
-            } else if (candidate > 0) {
+            if (candidate != 0) {
                 callback.accept(candidate);
-            } else if (!coversAll && next != 0 && page < 3) {
-                requestGhostReactionPage(owner, dialogId, topicId, next, page + 1, false, active, callback);
+            } else if (!allReturned && next != 0 && page < 3) {
+                requestGhostReactionPage(owner, dialogId, topicId, next, page + 1, fallback, active, callback);
+            } else if (fallback != 0) {
+                callback.accept(fallback);
             } else {
-                callback.accept(null);
+                callback.accept(exactEmpty ? 0 : null);
             }
         });
         AndroidUtilities.runOnUIThread(timeout, 5000);
@@ -20220,7 +20204,21 @@ public class MessagesController extends BaseController implements NotificationCe
         return false;
     }
 
-    public void markReactionsAsRead(long dialogId, long topicId) {
+    /** Reconcile an exact empty jump result with the list, without sending a read request. */
+    public boolean clearEmptyReactionSearch(long dialogId, long topicId, int expectedCount) {
+        if (topicId == 0) {
+            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+            if (dialog == null || dialog.unread_reactions_count != expectedCount) return false;
+        } else {
+            TLRPC.TL_forumTopic topic = topicsController.findTopic(-dialogId, topicId);
+            if (topic == null || topic.unread_reactions_count != expectedCount) return false;
+        }
+        clearUnreadReactionCount(dialogId, topicId);
+        getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
+        return true;
+    }
+
+    private void clearUnreadReactionCount(long dialogId, long topicId) {
         pendingReactionCounts.keySet().removeIf(k -> k.dialogId == dialogId && (topicId == 0 || k.topicId == topicId));
         if (topicId == 0) {
             TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
@@ -20234,6 +20232,10 @@ public class MessagesController extends BaseController implements NotificationCe
             topicsController.markAllReactionsAsRead(-dialogId, topicId);
         }
         getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, 0);
+    }
+
+    public void markReactionsAsRead(long dialogId, long topicId) {
+        clearUnreadReactionCount(dialogId, topicId);
         TLRPC.TL_messages_readReactions req = new TLRPC.TL_messages_readReactions();
         req.peer = getInputPeer(dialogId);
 

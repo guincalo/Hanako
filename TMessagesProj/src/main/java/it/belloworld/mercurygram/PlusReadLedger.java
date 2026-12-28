@@ -239,16 +239,6 @@ public final class PlusReadLedger {
         edit.apply();
     }
 
-    /** Avoid a startup lookup if this account has never seen a reaction in the requested scope. */
-    public static boolean hasSeenReactionHistory(int account, long dialogId, long topicId) {
-        String scope = key(account, dialogId, topicId);
-        if (scope == null) return false;
-        for (String id : reactionPrefs().getAll().keySet()) {
-            if (id.startsWith(scope + ":") || topicId == 0 && id.startsWith(scope + "_t")) return true;
-        }
-        return false;
-    }
-
     /** A stale mentions row can point at an already-clamped message or only a truncated seen event. */
     public static boolean hasNewUnreadReaction(int account, long dialogId, long topicId, TLRPC.Message message) {
         String scope = key(account, dialogId, topicId);
@@ -261,11 +251,6 @@ public final class PlusReadLedger {
             if (id == null || p.getInt(id, 0) != event.date) return true;
         }
         return false;
-    }
-
-    /** A cached message may already be clamped, so prove identity independently of its unread bit. */
-    public static boolean onlySeenReactions(int account, long dialogId, long topicId, TLRPC.Message message) {
-        return onlySeenReactions(account, dialogId, topicId, message.id, message.reactions);
     }
 
     public static boolean onlySeenReactions(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
