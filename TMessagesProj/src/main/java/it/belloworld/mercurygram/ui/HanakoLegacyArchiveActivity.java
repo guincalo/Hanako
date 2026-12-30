@@ -112,7 +112,7 @@ public final class HanakoLegacyArchiveActivity extends BaseFragment {
     private void button(int id, Runnable click) {
         Button view = new Button(items.getContext());
         view.setAllCaps(false);
-        view.setText(id);
+        view.setText(text(id));
         view.setOnClickListener(v -> click.run());
         items.addView(view);
     }

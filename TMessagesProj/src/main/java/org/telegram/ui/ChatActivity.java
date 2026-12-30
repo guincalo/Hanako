@@ -7913,6 +7913,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
         };
         pagedownButtonCounter.setReverse(true);
+        pagedownButtonCounter.setCount(newUnreadMessageCount, false);
+        prevSetUnreadCount = newUnreadMessageCount;
         pagedownButton.addView(pagedownButtonCounter, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 28, Gravity.TOP | Gravity.LEFT));
 
         mentiondownButtonImage = new ImageView(context);
@@ -17682,9 +17684,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     }
                 }
                 if (inLayout) {
-                    AndroidUtilities.runOnUIThread(this::inlineUpdate1);
+                    AndroidUtilities.runOnUIThread(() -> updatePagedownCounter(openAnimationEnded));
                 } else {
-                    inlineUpdate1();
+                    updatePagedownCounter(openAnimationEnded);
                 }
                 if (!hanakoOfflineArchive) {
                     getMessagesController().markDialogAsRead(dialog_id, maxPositiveUnreadId, maxNegativeUnreadId, maxUnreadDate, false, threadId, counterDecrement, maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0], scheduledRead);
@@ -17694,9 +17696,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (chatLayoutManager.findFirstVisibleItemPosition() == 0) {
                     newUnreadMessageCount = 0;
                     if (inLayout) {
-                        AndroidUtilities.runOnUIThread(this::inlineUpdate2);
+                        AndroidUtilities.runOnUIThread(() -> updatePagedownCounter(true));
                     } else {
-                        inlineUpdate2();
+                        updatePagedownCounter(true);
                     }
                     if (!hanakoOfflineArchive) {
                         getMessagesController().markDialogAsRead(dialog_id, minMessageId[0], minMessageId[0], maxDate[0], false, threadId, 0, true, scheduledRead);
@@ -17742,17 +17744,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         return pinnedMessageIds.size() == 1 && topicStarterMessageObject != null && pinnedMessageIds.get(0) == topicStarterMessageObject.getId();
     }
 
-    private void inlineUpdate1() {
-        if (prevSetUnreadCount != newUnreadMessageCount) {
+    private void updatePagedownCounter(boolean animated) {
+        if (pagedownButtonCounter != null && prevSetUnreadCount != newUnreadMessageCount) {
+            pagedownButtonCounter.setCount(newUnreadMessageCount, animated);
             prevSetUnreadCount = newUnreadMessageCount;
-            pagedownButtonCounter.setCount(newUnreadMessageCount, openAnimationEnded);
-        }
-    }
-
-    private void inlineUpdate2() {
-        if (prevSetUnreadCount != newUnreadMessageCount) {
-            prevSetUnreadCount = newUnreadMessageCount;
-            pagedownButtonCounter.setCount(newUnreadMessageCount, true);
         }
     }
 
@@ -23012,12 +23007,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                                 canShowPagedownButton = true;
                                 updatePagedownButtonVisibility(true);
                                 if (unread_to_load != 0) {
-                                    if (pagedownButtonCounter != null) {
-                                        if (prevSetUnreadCount != newUnreadMessageCount) {
-                                            pagedownButtonCounter.setCount(newUnreadMessageCount = unread_to_load, openAnimationEnded);
-                                            prevSetUnreadCount = newUnreadMessageCount;
-                                        }
-                                    }
+                                    newUnreadMessageCount = unread_to_load;
+                                    updatePagedownCounter(openAnimationEnded);
                                 }
                             }
                             scrollToMessagePosition = -10000;
@@ -23671,12 +23662,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 if (newUnreadMessageCount < 0) {
                     newUnreadMessageCount = 0;
                 }
-                if (pagedownButtonCounter != null) {
-                    if (prevSetUnreadCount != newUnreadMessageCount) {
-                        prevSetUnreadCount = newUnreadMessageCount;
-                        pagedownButtonCounter.setCount(newUnreadMessageCount, true);
-                    }
-                }
+                updatePagedownCounter(true);
             }
             if (outbox != null) {
                 for (int b = 0, size = outbox.size(); b < size; b++) {
@@ -26395,10 +26381,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             newUnreadMessageCount = differenceTooLong.dialog.unread_count;
             if (prevSetUnreadCount != newUnreadMessageCount) {
-                if (pagedownButtonCounter != null) {
-                    pagedownButtonCounter.setCount(newUnreadMessageCount, openAnimationEnded);
-                }
-                prevSetUnreadCount = newUnreadMessageCount;
+                updatePagedownCounter(openAnimationEnded);
                 updatePagedownButtonVisibility(true);
             }
             applyUnreadMentionsCount(differenceTooLong.dialog.unread_mentions_count);
@@ -26888,10 +26871,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             if (newUnreadMessageCount != 0 && pagedownButtonCounter != null) {
                 pagedownButtonCounter.setVisibility(View.VISIBLE);
-                if (prevSetUnreadCount != newUnreadMessageCount) {
-                    prevSetUnreadCount = newUnreadMessageCount;
-                    pagedownButtonCounter.setCount(newUnreadMessageCount, true);
-                }
+                updatePagedownCounter(true);
             }
             if (newMentionsCount != 0 && mentiondownButtonCounter != null) {
                 mentiondownButtonCounter.setVisibility(View.VISIBLE);
@@ -27296,11 +27276,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                             }
                         }
                     } else {
-                        if (newUnreadMessageCount != 0 && pagedownButtonCounter != null) {
-                            if (prevSetUnreadCount != newUnreadMessageCount) {
-                                prevSetUnreadCount = newUnreadMessageCount;
-                                pagedownButtonCounter.setCount(newUnreadMessageCount, true);
-                            }
+                        if (newUnreadMessageCount != 0) {
+                            updatePagedownCounter(true);
                         }
                         canShowPagedownButton = true;
                         updatePagedownButtonVisibility(true);
