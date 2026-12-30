@@ -144,6 +144,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
+import it.belloworld.mercurygram.PlusReadLedger;
 import me.vkryl.core.BitwiseUtils;
 
 public class MessagesController extends BaseController implements NotificationCenter.NotificationCenterDelegate {
@@ -758,7 +759,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (message == null || message.id <= 0 || MessageObject.getDialogId(message) != dialogId) return false;
         long scope = getReactionTopicId(dialogId, message);
         return (topicId == 0 || topicId == scope)
-                && (!hidden || it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message));
+                && (!hidden || PlusReadLedger.hasNewUnreadReaction(currentAccount, dialogId, scope, message));
     }
 
     private TLRPC.TL_messages_getUnreadReactions unreadReactionRequest(long dialogId, long topicId) {
@@ -854,7 +855,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (message instanceof TLRPC.TL_messageEmpty || topicId != 0 && topicId != scope) continue;
                 // The server lists actual target messages even when recent_reactions is missing.
                 fallback = message.id;
-                if (!it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message.id, message.reactions)) candidate = message.id;
+                if (!PlusReadLedger.onlySeenReactions(currentAccount, dialogId, scope, message.id, message.reactions)) candidate = message.id;
             }
             if (candidate != 0) {
                 callback.accept(candidate);
@@ -2293,6 +2294,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 ImageLoader.saveMessagesThumbs(pinnedRemoteDialogs.messages);
                 for (int a = 0; a < pinnedRemoteDialogs.messages.size(); a++) {
                     TLRPC.Message message = pinnedRemoteDialogs.messages.get(a);
+                    restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
                     if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                         TLRPC.User user = usersDict.get(message.action.user_id);
                         if (user != null && user.bot) {
@@ -10168,6 +10170,8 @@ public class MessagesController extends BaseController implements NotificationCe
                             TLRPC.TL_messages_peerDialogs res = (TLRPC.TL_messages_peerDialogs) response;
                             if (!res.dialogs.isEmpty()) {
                                 TLRPC.Dialog dialog = res.dialogs.get(0);
+                                restorePeerBadges(dialog, res.messages);
+                                PlusReadLedger.clamp(currentAccount, dialog);
 
                                 if (dialog.top_message != 0) {
                                     TLRPC.TL_messages_dialogs dialogs = new TLRPC.TL_messages_dialogs();
@@ -10493,7 +10497,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 TLRPC.Message message = messagesRes.messages.get(i);
                 if (MessageObject.hasUnreadReactions(message.reactions)) {
                     long topicId = getReactionTopicId(dialogId, message, chatsDict::get, usersDict.get(dialogId));
-                    it.belloworld.mercurygram.PlusReadLedger.clampReactions(currentAccount, dialogId, topicId, message.id, message.reactions);
+                    PlusReadLedger.clampReactions(currentAccount, dialogId, topicId, message.id, message.reactions);
                 }
             }
         }
@@ -11316,6 +11320,32 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    private void restorePeerBadges(TLRPC.Dialog dialog, ArrayList<TLRPC.Message> messages) {
+        DialogObject.initDialog(dialog);
+        for (TLRPC.Message message : messages) {
+            restoreDialogBadges(dialog, message, this::getChat, null);
+        }
+    }
+
+    // Use only members supplied with this server snapshot. A total alone cannot identify
+    // a replay, and a new reaction can belong to a message below the inbox read point.
+    private void restoreDialogBadges(TLRPC.Dialog dialog, TLRPC.Message message,
+                                      Utilities.CallbackReturn<Long, TLRPC.Chat> findChat, TLRPC.User user) {
+        if (dialog == null || message.id <= 0 || dialog.id != MessageObject.getDialogId(message)) return;
+        if (PlusReadLedger.seenMention(currentAccount, dialog.id, message)) {
+            message.media_unread = false;
+            if (dialog.unread_mentions_count > 0) dialog.unread_mentions_count--;
+        }
+        if (MessageObject.hasUnreadReactions(message)) {
+            long topicId = getReactionTopicId(dialog.id, message, findChat, user);
+            if (dialog.unread_reactions_count > 0
+                    && PlusReadLedger.onlySeenReactions(currentAccount, dialog.id, topicId, message.id, message.reactions)) {
+                dialog.unread_reactions_count--;
+            }
+            PlusReadLedger.clampReactions(currentAccount, dialog.id, topicId, message.id, message.reactions);
+        }
+    }
+
     private void resetDialogs(boolean query, int seq, int newPts, int date, int qts) {
         if (query) {
             if (resetingDialogs) {
@@ -11422,7 +11452,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0; a < resetDialogsAll.dialogs.size(); a++) {
                 TLRPC.Dialog d = resetDialogsAll.dialogs.get(a);
                 DialogObject.initDialog(d);
-                it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d);
+                PlusReadLedger.clamp(currentAccount, d);
                 if (d.id == 0) {
                     continue;
                 }
@@ -11471,6 +11501,7 @@ public class MessagesController extends BaseController implements NotificationCe
             ImageLoader.saveMessagesThumbs(resetDialogsAll.messages);
             for (int a = 0; a < resetDialogsAll.messages.size(); a++) {
                 TLRPC.Message message = resetDialogsAll.messages.get(a);
+                restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
                 if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                     TLRPC.User user = usersDict.get(message.action.user_id);
                     if (user != null && user.bot) {
@@ -11974,7 +12005,7 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0; a < dialogsRes.dialogs.size(); a++) {
                 TLRPC.Dialog d = dialogsRes.dialogs.get(a);
                 DialogObject.initDialog(d);
-                it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, d, isCacheLoad || fromCache);
+                PlusReadLedger.clamp(currentAccount, d, isCacheLoad || fromCache);
                 if (d.id == 0) {
                     continue;
                 }
@@ -12046,6 +12077,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
                 for (int a = 0; a < dialogsRes.messages.size(); a++) {
                     TLRPC.Message message = dialogsRes.messages.get(a);
+                    if (!fromCache) restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
                     if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                         TLRPC.User user = usersDict.get(message.action.user_id);
                         if (user != null && user.bot) {
@@ -13220,7 +13252,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
         if (threadId != 0) {
             createReadTask = maxPositiveId != Integer.MAX_VALUE;
-            it.belloworld.mercurygram.PlusReadLedger.record(currentAccount, dialogId, threadId, maxPositiveId);
+            PlusReadLedger.record(currentAccount, dialogId, threadId, maxPositiveId);
         } else {
             boolean countMessages = getNotificationsController().showBadgeMessages;
             if (!DialogObject.isEncryptedDialog(dialogId)) {
@@ -13234,7 +13266,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, maxPositiveId));
 
                 getMessagesStorage().processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount);
-                it.belloworld.mercurygram.PlusReadLedger.record(currentAccount, dialogId, 0, maxPositiveId);
+                PlusReadLedger.record(currentAccount, dialogId, 0, maxPositiveId);
                 getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
                     TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
                     if (dialog != null) {
@@ -15353,8 +15385,10 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                             processChannelsUpdatesQueue(channelId, 1);
                             getMessagesStorage().saveChannelPts(channelId, res.pts);
-                        } else if (res instanceof TLRPC.TL_updates_channelDifferenceTooLong) {
+                        } else if (res instanceof TLRPC.TL_updates_channelDifferenceTooLong difference) {
                             long dialogId = -channelId;
+                            difference.dialog.id = dialogId;
+                            PlusReadLedger.clamp(currentAccount, difference.dialog);
 
                             Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
                             if (inboxValue == null) {
@@ -15370,11 +15404,11 @@ public class MessagesController extends BaseController implements NotificationCe
 
                             for (int a = 0; a < res.messages.size(); a++) {
                                 TLRPC.Message message = res.messages.get(a);
-                                message.dialog_id = -channelId;
+                                message.dialog_id = dialogId;
+                                restoreDialogBadges(difference.dialog, message, id -> id == channelId ? channelFinal : getChat(id), null);
                                 message.unread = !(message.action instanceof TLRPC.TL_messageActionChannelCreate || channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id);
                             }
-                            it.belloworld.mercurygram.PlusReadLedger.clamp(currentAccount, ((TLRPC.TL_updates_channelDifferenceTooLong) res).dialog);
-                            getMessagesStorage().overwriteChannel(channelId, (TLRPC.TL_updates_channelDifferenceTooLong) res, newDialogType, () -> AndroidUtilities.runOnUIThread(() -> {
+                            getMessagesStorage().overwriteChannel(channelId, difference, newDialogType, () -> AndroidUtilities.runOnUIThread(() -> {
                                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
                             }));
                             notifyAbountDifference = false;
@@ -15981,6 +16015,13 @@ public class MessagesController extends BaseController implements NotificationCe
                     TLRPC.Dialog d = newPinnedDialogs.get(a);
                     d.pinned = true;
                     DialogObject.initDialog(d);
+                    PlusReadLedger.clamp(currentAccount, d);
+                    ArrayList<MessageObject> messages = new_dialogMessage.get(d.id);
+                    if (messages != null) {
+                        for (MessageObject message : messages) {
+                            restoreDialogBadges(d, message.messageOwner, chatsDict::get, usersDict.get(d.id));
+                        }
+                    }
                     if (DialogObject.isChannel(d)) {
                         TLRPC.Chat chat = chatsDict.get(-d.id);
                         if (chat != null && chat.left) {
@@ -15993,7 +16034,6 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                     }
                     if (d.last_message_date == 0) {
-                        ArrayList<MessageObject> messages = new_dialogMessage.get(d.id);
                         if (messages != null) {
                             int maxDate = Integer.MIN_VALUE;
                             for (int i = 0; i < messages.size(); ++i) {
@@ -17930,7 +17970,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 markAsReadMessagesInbox.put(dialogId, update.max_id);
                 if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)
-                        || it.belloworld.mercurygram.PlusReadLedger.get(currentAccount, dialogId, 0) <= update.max_id) {
+                        || PlusReadLedger.get(currentAccount, dialogId, 0) <= update.max_id) {
                     stillUnreadMessagesCount.put(dialogId, update.still_unread_count);
                 }
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, update.max_id));
@@ -18205,9 +18245,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 // The exact same unread event can be replayed after relaunch. An unknown
                 // reaction never opts out of the usual unread-state reconciliation.
                 boolean locallySeen = update.updateUnreadState
-                        && (it.belloworld.mercurygram.PlusReadLedger.readOnlyReactionUpdate(currentAccount, dialogId, update.reactions)
-                        || it.belloworld.mercurygram.PlusReadLedger.onlySeenReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions));
-                it.belloworld.mercurygram.PlusReadLedger.clampReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions);
+                        && (PlusReadLedger.readOnlyReactionUpdate(currentAccount, dialogId, update.reactions)
+                        || PlusReadLedger.onlySeenReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions));
+                PlusReadLedger.clampReactions(currentAccount, dialogId, reactionTopicId, update.msg_id, update.reactions);
                 getMessagesStorage().updateMessageReactions(dialogId, update.msg_id, update.reactions);
 
                 if (update.updateUnreadState) {
@@ -20097,7 +20137,10 @@ public class MessagesController extends BaseController implements NotificationCe
                     Integer count = null;
                     if (error == null && response instanceof TLRPC.TL_messages_peerDialogs dialogs && dialogs.dialogs.size() == 1) {
                         TLRPC.Dialog d = dialogs.dialogs.get(0);
-                        if (d != null && DialogObject.getPeerDialogId(d.peer) == dialogId) count = d.unread_reactions_count;
+                        if (d != null && DialogObject.getPeerDialogId(d.peer) == dialogId) {
+                            restorePeerBadges(d, dialogs.messages);
+                            count = d.unread_reactions_count;
+                        }
                     }
                     finish.accept(count);
                 });

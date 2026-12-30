@@ -10278,6 +10278,9 @@ public class MessageObject {
     }
 
     public void setContentIsRead() {
+        if (messageOwner.mentioned && messageOwner.media_unread && !scheduled && !mgDeletedGhost) {
+            it.belloworld.mercurygram.PlusReadLedger.recordMention(currentAccount, getDialogId(), messageOwner);
+        }
         messageOwner.media_unread = false;
     }
 

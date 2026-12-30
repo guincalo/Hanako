@@ -193,8 +193,32 @@ public final class PlusReadLedger {
         if (get(k) == point) prefs().edit().remove(k).apply();
     }
 
-    private static SharedPreferences reactionPrefs() {
+    private static SharedPreferences eventPrefs() {
         return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions_v2", Context.MODE_PRIVATE);
+    }
+
+    // Mention and reaction receipts share the bounded, date-ordered event store.
+    private static String mentionKey(int account, long did, TLRPC.Message message) {
+        String scope = key(account, did, 0);
+        return scope == null ? null : scope + ":m:" + message.id + ":" + message.edit_date;
+    }
+
+    public static synchronized void recordMention(int account, long did, TLRPC.Message message) {
+        if (message.id <= 0 || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return;
+        String id = mentionKey(account, did, message);
+        SharedPreferences p = eventPrefs();
+        if (id == null || p.contains(id)) return;
+        SharedPreferences.Editor edit = p.edit().putInt(id, message.date);
+        Map<String, Object> seen = new java.util.HashMap<>(p.getAll());
+        seen.put(id, message.date);
+        if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
+        edit.apply();
+    }
+
+    public static boolean seenMention(int account, long did, TLRPC.Message message) {
+        if (!message.mentioned || !message.media_unread || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
+        String id = mentionKey(account, did, message);
+        return id != null && eventPrefs().getInt(id, 0) == message.date;
     }
 
     private static String reactionKey(String scope, int mid, TLRPC.MessagePeerReaction event) {
@@ -233,7 +257,7 @@ public final class PlusReadLedger {
         if (scope == null || reactions == null || reactions.recent_reactions == null) {
             return;
         }
-        SharedPreferences p = reactionPrefs();
+        SharedPreferences p = eventPrefs();
         Map<String, Object> seen = null;
         SharedPreferences.Editor edit = null;
         for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
@@ -260,7 +284,7 @@ public final class PlusReadLedger {
         String scope = key(account, dialogId, topicId);
         TLRPC.TL_messageReactions reactions = message.reactions;
         if (scope == null || reactions == null || reactions.recent_reactions == null) return false;
-        SharedPreferences p = reactionPrefs();
+        SharedPreferences p = eventPrefs();
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
             if (event == null || !event.unread) continue;
             String id = reactionIdentity(scope, message.id, event);
@@ -281,7 +305,7 @@ public final class PlusReadLedger {
             if (event == null) return false;
             hasUnread |= event.unread;
         }
-        SharedPreferences p = reactionPrefs();
+        SharedPreferences p = eventPrefs();
         HashSet<String> unique = new HashSet<>();
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
             String id = reactionIdentity(scope, mid, event);
@@ -330,7 +354,7 @@ public final class PlusReadLedger {
         if (scope == null) {
             return;
         }
-        SharedPreferences p = reactionPrefs();
+        SharedPreferences p = eventPrefs();
         for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
             String id = reactionKey(scope, mid, reaction);
             if (id != null && p.getInt(id, 0) == reaction.date) {
