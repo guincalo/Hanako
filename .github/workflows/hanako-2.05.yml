@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      rebuild_tag:
+        description: Rebuild the current version tag after a workflow-only fix (no draft)
+        type: boolean
+        default: false
 
 concurrency:
   group: hanako-2.05-${{ github.sha }}
@@ -14,6 +19,8 @@ jobs:
     name: Build APK
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    env:
+      TAG_BUILD: ${{ github.ref_type == 'tag' || inputs.rebuild_tag }}
     permissions:
       contents: read
     outputs:
@@ -23,6 +30,20 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Restore tagged source after a workflow fix
+        if: inputs.rebuild_tag
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/master ]]
+          tag="v$(sed -n 's/^HANAKO_VERSION=//p' gradle.properties)"
+          [[ "$tag" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]
+          git fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          [[ "$(git cat-file -t "refs/tags/$tag")" == tag ]]
+          source=$(git rev-parse "refs/tags/$tag^{commit}")
+          git diff --exit-code --stat "$GITHUB_SHA" "$source" -- . ':(exclude).github/workflows/hanako-2.05.yml'
+          git checkout --detach "$source"
+          echo "TAG_SOURCE=$source" >> "$GITHUB_ENV"
 
       - name: Free disk space
         run: |
@@ -94,13 +115,14 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "v${HV}" != "${GITHUB_REF_NAME}" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match HANAKO_VERSION=${HV} in gradle.properties"; exit 1
           fi
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then LABEL="${GITHUB_REF_NAME}"; else LABEL="v${HV}-${APP_VN}-r${GITHUB_RUN_NUMBER}"; fi
+          LABEL="v${HV}-${APP_VN}-r${GITHUB_RUN_NUMBER}"
+          if [[ "$TAG_BUILD" == true ]]; then LABEL="v${HV}"; fi
           echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
           if [[ "$TRUSTED_ACTOR" == true && "$HAS_KEY" == true &&
                 ( "$GITHUB_REF_TYPE" == tag || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/master ) ) ]]; then
             echo "private=true" >> "$GITHUB_OUTPUT"; echo "suffix=" >> "$GITHUB_OUTPUT"
           else
-            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::tag signing requires the repository owner and a configured release key"; exit 1; fi
+            if [[ "$TAG_BUILD" == true ]]; then echo "::error::tag signing requires the repository owner and a configured release key"; exit 1; fi
             echo "private=false" >> "$GITHUB_OUTPUT"; echo "suffix=-UNOFFICIAL-debugkey" >> "$GITHUB_OUTPUT"
           fi
 
@@ -189,23 +211,23 @@ jobs:
           mkdir -p dist
           cp "${APK}" "dist/${NAME}"
           (cd dist && sha256sum "${NAME}" > "${NAME}.sha256")
-          APKSIGNER=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
-          if [ -n "${APKSIGNER}" ]; then
-            CERT=$("${APKSIGNER}" verify --print-certs "dist/${NAME}" | grep -m1 'SHA-256 digest' | awk '{print $NF}' || true)
-            echo "Signing cert SHA-256: ${CERT}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "${RELEASE_SIGNED}" = "true" ] && [ -n "${EXPECTED_CERT}" ] && [ "${CERT,,}" != "${EXPECTED_CERT,,}" ]; then
-              echo "::error::Signing certificate ${CERT} is not the expected Hanako certificate."; exit 1
+          if [[ "$RELEASE_SIGNED" == true ]]; then
+            APKSIGNER=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -1)
+            CERT=$("$APKSIGNER" verify --verbose --print-certs "dist/$NAME" |
+              awk '/^Number of signers: 1$/ {single=1}
+                   /^(Signer #[0-9]+|V3\.0 Signer:) certificate SHA-256 digest:/ {print tolower($NF)}
+                   END {if (!single) exit 1}')
+            [[ "$CERT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Expected one signing certificate"; exit 1; }
+            echo "Signing cert SHA-256: $CERT" >> "$GITHUB_STEP_SUMMARY"
+            if [[ -n "$EXPECTED_CERT" && "$CERT" != "${EXPECTED_CERT,,}" ]]; then
+              echo "::error::Unexpected Hanako signing certificate"; exit 1
             fi
           fi
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$RELEASE_SIGNED" == true ]]
-            [[ "$EXPECTED_CERT" =~ ^[0-9a-fA-F]{64}$ ]]
-            test -x "$APKSIGNER"
-            CERTS=$("$APKSIGNER" verify --print-certs "dist/$NAME" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
-            [[ "$CERTS" == "${EXPECTED_CERT,,}" ]]
-            [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-            printf '%s\n' "$GITHUB_SHA" > dist/source-commit.txt
-            printf '%s\n' "$CERTS" > dist/signing-cert.sha256
+          if [[ "$TAG_BUILD" == true ]]; then
+            [[ "$RELEASE_SIGNED" == true && "$CERT" == "${EXPECTED_CERT,,}" ]]
+            [[ "$(git rev-parse HEAD)" == "${TAG_SOURCE:-$GITHUB_SHA}" ]]
+            printf '%s\n' "${TAG_SOURCE:-$GITHUB_SHA}" > dist/source-commit.txt
+            printf '%s\n' "$CERT" > dist/signing-cert.sha256
           fi
           SIGNED=()
           if [ "${RELEASE_SIGNED}" = "true" ]; then SIGNED=(--release-signed); fi
