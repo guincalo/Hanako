@@ -122,7 +122,6 @@ jobs:
           mkdir -p /home/runner/.cache/ccache
           CCACHE_DIR=/home/runner/.cache/ccache ccache --zero-stats || true
           sed -i -e 's/^APP_ID=.*/APP_ID=105810/' -e 's/^APP_HASH=.*/APP_HASH=3e7a52498eec003c5896a330e5d29397/' \
-                 -e "s/^ADDITIONAL_BUILD_NUMBER=.*/ADDITIONAL_BUILD_NUMBER=0/" \
                  -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g/' gradle.properties
           {
             echo "HANAKO_TELEMETRY_ENDPOINT=${HANAKO_TELEMETRY_ENDPOINT}"
