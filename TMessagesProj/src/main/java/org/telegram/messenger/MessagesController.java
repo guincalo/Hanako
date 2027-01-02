@@ -10184,7 +10184,10 @@ public class MessagesController extends BaseController implements NotificationCe
                                     dialogs.users = res.users;
                                     dialogs.dialogs = res.dialogs;
                                     dialogs.messages = res.messages;
-                                    getMessagesStorage().putDialogs(dialogs, 2);
+                                    // Opening around an unread message asks for a history anchor.
+                                    // Preserve a previously reconciled row when reads are hidden.
+                                    boolean hidden = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId);
+                                    getMessagesStorage().putDialogs(dialogs, hidden ? 1 : 2);
                                 }
 
                                 loadMessagesInternal(dialogId, mergeDialogId, loadInfo, count, max_id, offset_date, false, minDate, classGuid, load_type, dialog.top_message, 0, threadMessageId, loadIndex, first_unread, dialog.unread_count, last_date, queryFromServer, dialog.unread_mentions_count, false, processMessages, isTopic, null, 0L);
@@ -12715,7 +12718,9 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
                 new_dialogs_dict.put(d.id, d);
-                if (!historyOnly) dialogsToUpdate.put(d.id, d.unread_count);
+                // Even a cached max greater than the fetched last ID may be newer.
+                if (historyOnly) continue;
+                dialogsToUpdate.put(d.id, d.unread_count);
 
                 Integer value = dialogs_read_inbox_max.get(d.id);
                 if (value == null) {

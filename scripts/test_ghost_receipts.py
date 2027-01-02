@@ -165,6 +165,8 @@ tests=r'''
   check(stale.unread_count==0 && stale.unread_poll_votes_count==0 && stale.unread_mark && stale.read_inbox_max_id==150,"history preserves read progress");
   stale.unread_mentions_count=27;badges(false,present,stale);check(stale.unread_mentions_count==27,"normal server update unchanged");
   point=0;reset();
+  forum=true;record(msg(-7,1,1));forum=false;record(msg(44,1,1));
+  check(pending(-7)==0 && pending(44)==0,"excluded chats do not fill the pending queue");
   record(msg(5,1,1)); record(msg(5,2,1));record(msg(6,3,1));
   MessagesStorage.instance.cached.put("5:2",msg(5,2,2));
   MessagesStorage.instance.cached.put("5:4",msg(5,4,0)); // unseen, not recorded

@@ -274,6 +274,10 @@ public final class PlusReadLedger {
                 || message.date <= 0 || !PlusGhost.readsHidden(account, did)
                 || DialogObject.isEncryptedDialog(did)
                 || org.telegram.messenger.MessageObject.getDialogId(message) != did) return;
+        // These scopes have no automatic read-on-send path. Do not fill the
+        // bounded pending queue with entries that can never be acknowledged.
+        MessagesController mc = MessagesController.getInstance(account);
+        if (did == UserConfig.getInstance(account).getClientUserId() || mc.isForum(did) || mc.isMonoForum(did)) return;
         long owner = PlusUtil.archiveOwner(account);
         String scope = userKey(owner, did, 0);
         if (scope == null) return;
