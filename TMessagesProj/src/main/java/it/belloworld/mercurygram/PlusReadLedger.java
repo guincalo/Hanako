@@ -215,6 +215,96 @@ public final class PlusReadLedger {
         edit.apply();
     }
 
+    // Separate pending native acknowledgements from the bounded display-suppression history.
+    // Historical seen events are not migrated: messagesReadContent notifications also populate
+    // that store, so its entries cannot establish an intentional local content-read here.
+    private static SharedPreferences pendingMentionPrefs() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("plus_pending_mentions_v1", Context.MODE_PRIVATE);
+    }
+
+    public static final class PendingMention {
+        private final String key;
+        public final int id, editDate, date;
+        PendingMention(String key, int id, int editDate, int date) {
+            this.key = key;
+            this.id = id;
+            this.editDate = editDate;
+            this.date = date;
+        }
+        public boolean matches(TLRPC.Message message) {
+            return message != null && message.mentioned && message.id == id
+                    && message.edit_date == editDate && message.date == date;
+        }
+    }
+
+    /** Record explicit local content-read intent, not an incoming read notification.
+     * Disk writes are on storage queue, ordered before a later reconciliation scan.
+     */
+    public static void recordPendingMention(int account, long did, TLRPC.Message message) {
+        if (message == null || !message.mentioned || !message.media_unread || message.id <= 0
+                || message.date <= 0 || !PlusGhost.readsHidden(account, did)
+                || DialogObject.isEncryptedDialog(did)
+                || org.telegram.messenger.MessageObject.getDialogId(message) != did) return;
+        long owner = PlusUtil.archiveOwner(account);
+        String scope = userKey(owner, did, 0);
+        if (scope == null) return;
+        String id = scope + ":m:" + message.id + ":" + message.edit_date;
+        int date = message.date;
+        org.telegram.messenger.MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
+            if (!PlusUtil.ownsArchive(account, owner)) return;
+            synchronized (PlusReadLedger.class) {
+                SharedPreferences p = pendingMentionPrefs();
+                // Do not silently evict pending events. Saturation is a diagnostic, not remote authority.
+                if (!p.contains(id) && p.getAll().size() >= MAX_KEYS) {
+                    org.telegram.messenger.FileLog.e("Hanako pending mention ledger full");
+                    return;
+                }
+                if (!p.edit().putInt(id, date).commit()) {
+                    org.telegram.messenger.FileLog.e("Hanako pending mention ledger write failed");
+                }
+            }
+        });
+    }
+
+    // Storage queue only, with an owner check before reading this account's private state.
+    public static synchronized ArrayList<PendingMention> pendingMentions(int account, long owner, long did) {
+        ArrayList<PendingMention> result = new ArrayList<>();
+        if (!PlusUtil.ownsArchive(account, owner)) return result;
+        String scope = userKey(owner, did, 0);
+        if (scope == null) return result;
+        String prefix = scope + ":m:";
+        for (Map.Entry<String, ?> entry : pendingMentionPrefs().getAll().entrySet()) {
+            if (!entry.getKey().startsWith(prefix) || !(entry.getValue() instanceof Integer date) || date <= 0) continue;
+            String[] parts = entry.getKey().substring(prefix.length()).split(":", -1);
+            if (parts.length != 2) continue;
+            try {
+                int id = Integer.parseInt(parts[0]), edit = Integer.parseInt(parts[1]);
+                if (id > 0) result.add(new PendingMention(entry.getKey(), id, edit, date));
+            } catch (NumberFormatException ignored) { }
+        }
+        result.sort((a, b) -> Integer.compare(a.id, b.id));
+        return result;
+    }
+
+    public static synchronized boolean stillPendingMention(int account, long owner, PendingMention item) {
+        return PlusUtil.ownsArchive(account, owner) && pendingMentionPrefs().getInt(item.key, 0) == item.date;
+    }
+
+    /** Only after an actually admitted native message-content acknowledgement succeeds. */
+    public static void retirePendingMentions(int account, long owner, ArrayList<PendingMention> acknowledged) {
+        org.telegram.messenger.MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
+            if (!PlusUtil.ownsArchive(account, owner)) return;
+            synchronized (PlusReadLedger.class) {
+                SharedPreferences p = pendingMentionPrefs();
+                SharedPreferences.Editor edit = p.edit();
+                for (PendingMention item : acknowledged) {
+                    if (p.getInt(item.key, 0) == item.date) edit.remove(item.key);
+                }
+                if (!edit.commit()) org.telegram.messenger.FileLog.e("Hanako pending mention acknowledgement write failed");
+            }
+        });
+    }
+
     public static boolean seenMention(int account, long did, TLRPC.Message message) {
         if (!message.mentioned || !message.media_unread || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
         String id = mentionKey(account, did, message);

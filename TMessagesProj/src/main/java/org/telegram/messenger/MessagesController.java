@@ -12580,7 +12580,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     dialogs.dialogs.add(newDialog);
                     dialogs.messages.addAll(res.messages);
                     dialogs.count = 1;
-                    processDialogsUpdate(dialogs, null, false);
+                    processDialogsUpdate(dialogs, null, false, true);
                     getMessagesStorage().putMessages(res.messages, true, true, false, getDownloadController().getAutodownloadMask(), true, 0, 0);
                 } else {
                     AndroidUtilities.runOnUIThread(() -> {
@@ -12615,6 +12615,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void processDialogsUpdate(final TLRPC.messages_Dialogs dialogsRes, ArrayList<TLRPC.EncryptedChat> encChats, boolean fromCache) {
+        processDialogsUpdate(dialogsRes, encChats, fromCache, false);
+    }
+
+    private void processDialogsUpdate(final TLRPC.messages_Dialogs dialogsRes, ArrayList<TLRPC.EncryptedChat> encChats,
+                                      boolean fromCache, boolean historyOnly) {
         Utilities.stageQueue.postRunnable(() -> {
             if (!fromCache) {
                 applyDialogsSpam(dialogsRes.dialogs);
@@ -12694,7 +12699,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
                 new_dialogs_dict.put(d.id, d);
-                dialogsToUpdate.put(d.id, d.unread_count);
+                if (!historyOnly) dialogsToUpdate.put(d.id, d.unread_count);
 
                 Integer value = dialogs_read_inbox_max.get(d.id);
                 if (value == null) {
@@ -12726,6 +12731,17 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                     TLRPC.Dialog value = new_dialogs_dict.valueAt(a);
                     TLRPC.Dialog currentDialog = dialogs_dict.get(key);
+                    // getHistory(limit=1) supplies a message, not authoritative badge counters.
+                    // Preserve counters at the final UI commit, even if the dialog object changed.
+                    if (historyOnly && currentDialog != null) {
+                        value.unread_count = currentDialog.unread_count;
+                        value.unread_mark = currentDialog.unread_mark;
+                        value.read_inbox_max_id = currentDialog.read_inbox_max_id;
+                        value.read_outbox_max_id = currentDialog.read_outbox_max_id;
+                        value.unread_poll_votes_count = currentDialog.unread_poll_votes_count;
+                        value.unread_mentions_count = currentDialog.unread_mentions_count;
+                        value.unread_reactions_count = currentDialog.unread_reactions_count;
+                    }
                     ArrayList<MessageObject> newMsgs = new_dialogMessage.get(value.id);
                     if (currentDialog == null) {
                         if (BuildVars.LOGS_ENABLED) {
@@ -12891,7 +12907,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 sortDialogs(null);
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
-                getNotificationsController().processDialogsUpdateRead(dialogsToUpdate);
+                if (!historyOnly) getNotificationsController().processDialogsUpdateRead(dialogsToUpdate);
             });
         });
     }
@@ -12971,6 +12987,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         ArrayList<Integer> arrayList = new ArrayList<>();
         if (messageObject.messageOwner.mentioned) {
+            if (!messageObject.mgDeletedGhost && messageObject.getId() == messageObject.messageOwner.id) PlusReadLedger.recordPendingMention(currentAccount, messageObject.getDialogId(), messageObject.messageOwner);
             getMessagesStorage().markMentionMessageAsRead(messageObject.getDialogId(), messageObject.getId());
         }
         arrayList.add(messageObject.getId());

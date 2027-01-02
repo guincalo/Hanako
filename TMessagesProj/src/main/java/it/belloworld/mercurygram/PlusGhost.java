@@ -27,7 +27,9 @@ import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -104,6 +106,16 @@ public final class PlusGhost {
      * reached the server, and the real offline was then skipped, leaving us online.)
      */
     private static final Set<TLObject> ownStatusRequests = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    // A confirmed interaction permits only its particular recorded read acknowledgements.
+    private static final class ConfirmedRead {
+        final long owner;
+        volatile boolean admitted, rejected;
+        ConfirmedRead(long owner) { this.owner = owner; }
+    }
+    private static final Map<TLObject, ConfirmedRead> confirmedReads = Collections.synchronizedMap(new WeakHashMap<>());
+    // UI thread only; no concurrent duplicate of the same exact message revision.
+    private static final Map<String, Object> pendingMentionsInFlight = new HashMap<>();
+    private static final long MENTION_RECEIPT_LEASE_MS = 120_000L;
     private static final Runnable[] offlineRunnables = new Runnable[UserConfig.MAX_ACCOUNT_COUNT];
     private static final long[] lastActivityAt = new long[UserConfig.MAX_ACCOUNT_COUNT];
     private static final long[] lastForcedOfflineAt = new long[UserConfig.MAX_ACCOUNT_COUNT];
@@ -385,6 +397,21 @@ public final class PlusGhost {
         if (o != null && PlusStoryGuard.dropStoryView(account, o)) { // plus f06: "Open without being seen"
             return drop(o, onComplete);
         }
+        ConfirmedRead read = confirmedReads.get(o);
+        if (read != null) {
+            // Revalidate at dispatch. A second entry of the same request object is
+            // rejected (including debug connection reinitialization retry); its fake
+            // Bool callback cannot acknowledge an earlier failed admission.
+            synchronized (read) {
+                if (read.admitted || read.rejected || !PlusUtil.ownsArchive(account, read.owner)
+                        || !active(account, OPT_READS) || !isHidden(account, OPT_READ_ON_SEND)) {
+                    read.rejected = true;
+                    return drop(o, onComplete);
+                }
+                read.admitted = true;
+            }
+            return false;
+        }
         if (o == null || !validAccount(account) || !isEnabled(account)) {
             return false;
         }
@@ -445,11 +472,15 @@ public final class PlusGhost {
         if (!goOffline && readDialog == 0) {
             return onComplete;
         }
-        final long userId = UserConfig.getInstance(account).getClientUserId();
+        final long owner = PlusUtil.archiveOwner(account);
+        // Freeze the read intent at dispatch, not after a slow remote acknowledgement.
+        // The storage queue captures earlier local writes before later ones.
+        final ReadIntent intent = readDialog != 0 && onComplete != null
+                ? new ReadIntent(account, readDialog, owner) : null;
         Runnable sendReceipt = () -> {
-            if (userId > 0 && UserConfig.getInstance(account).getClientUserId() == userId
+            if (intent != null && PlusUtil.ownsArchive(account, owner)
                     && active(account, OPT_READS) && isHidden(account, OPT_READ_ON_SEND)) {
-                readNow(account, readDialog);
+                intent.confirm();
             }
         };
         if (goOffline) {
@@ -458,10 +489,7 @@ public final class PlusGhost {
         }
         if (onComplete == null) {
             // Never wrap a null callback: ConnectionsManager then routes Updates/timestamp
-            // callbacks itself. Act once the request has had time to land.
-            if (readDialog != 0) {
-                AndroidUtilities.runOnUIThread(sendReceipt, OFFLINE_DELAY_MS);
-            }
+            // callbacks itself. No response proof means no read acknowledgement.
             if (goOffline) {
                 scheduleOffline(account, OFFLINE_DELAY_MS * 2);
             }
@@ -474,7 +502,7 @@ public final class PlusGhost {
             try {
                 onComplete.run(response, error);
             } finally {
-                if (readDialog != 0 && error == null) {
+                if (readDialog != 0 && error == null && response != null) {
                     AndroidUtilities.runOnUIThread(sendReceipt);
                 }
                 if (goOffline) {
@@ -505,6 +533,162 @@ public final class PlusGhost {
             peer = ((TLRPC.TL_messages_sendVote) o).peer;
         }
         return peerDialogId(peer);
+    }
+
+    /** UI-owned join: dispatch-time snapshot and later native write confirmation. */
+    private static final class ReadIntent {
+        final int account, point;
+        final long did, owner;
+        boolean confirmed;
+        ArrayList<PlusReadLedger.PendingMention> snapshot;
+        ReadIntent(int account, long did, long owner) {
+            this.account = account;
+            this.did = did;
+            this.owner = owner;
+            point = PlusReadLedger.get(account, did, 0);
+            org.telegram.messenger.MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
+                ArrayList<PlusReadLedger.PendingMention> pending = PlusReadLedger.pendingMentions(account, owner, did);
+                AndroidUtilities.runOnUIThread(() -> {
+                    snapshot = pending;
+                    flushMentionsWhenReady();
+                });
+            });
+        }
+        void confirm() {
+            if (confirmed) return;
+            confirmed = true;
+            acknowledgeRecordedHistory(account, did, owner, point);
+            flushMentionsWhenReady();
+        }
+        private void flushMentionsWhenReady() {
+            if (!confirmed || snapshot == null) return;
+            ArrayList<PlusReadLedger.PendingMention> pending = snapshot;
+            snapshot = null;
+            acknowledgeRecordedMentions(account, did, owner, pending);
+        }
+    }
+
+    /**
+     * Reconcile a previously recorded read-through intent, never the current chat top.
+     * The ledger is retained until genuine server sync observes that inbox point.
+     */
+    private static void acknowledgeRecordedHistory(int account, long did, long owner, int point) {
+        if (!PlusUtil.ownsArchive(account, owner) || did == 0
+                || DialogObject.isEncryptedDialog(did)
+                || did == UserConfig.getInstance(account).getClientUserId()) return;
+        MessagesController mc = MessagesController.getInstance(account);
+        if (mc.isForum(did) || mc.isMonoForum(did)) return;
+        if (point <= 0 || point == Integer.MAX_VALUE) return;
+        TLRPC.InputPeer peer = mc.getInputPeer(did);
+        if (peer == null || peerDialogId(peer) != did) return;
+        TLObject req;
+        if (peer instanceof TLRPC.TL_inputPeerChannel) {
+            TLRPC.TL_channels_readHistory history = new TLRPC.TL_channels_readHistory();
+            history.channel = mc.getInputChannel(-did);
+            if (history.channel == null || history.channel.channel_id != -did) return;
+            history.max_id = point;
+            req = history;
+        } else {
+            if (!(peer instanceof TLRPC.TL_inputPeerUser || peer instanceof TLRPC.TL_inputPeerChat)) return;
+            TLRPC.TL_messages_readHistory history = new TLRPC.TL_messages_readHistory();
+            history.peer = peer;
+            history.max_id = point;
+            req = history;
+        }
+        ConfirmedRead read = new ConfirmedRead(owner);
+        confirmedReads.put(req, read);
+        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+            if (read.admitted && !read.rejected && PlusUtil.ownsArchive(account, owner) && error == null
+                    && response instanceof TLRPC.TL_messages_affectedMessages result && result.pts >= 0) {
+                mc.processNewDifferenceParams(-1, result.pts, -1, result.pts_count);
+            }
+        });
+    }
+
+    private static void acknowledgeRecordedMentions(int account, long did, long owner, ArrayList<PlusReadLedger.PendingMention> snapshot) {
+        if (snapshot.isEmpty() || !PlusUtil.ownsArchive(account, owner) || did == 0
+                || DialogObject.isEncryptedDialog(did)
+                || did == UserConfig.getInstance(account).getClientUserId()) return;
+        MessagesController mc = MessagesController.getInstance(account);
+        if (mc.isForum(did) || mc.isMonoForum(did)) return;
+        org.telegram.messenger.MessagesStorage.getInstance(account).matchPendingMentionReads(owner, did, snapshot, matched -> {
+            if (!PlusUtil.ownsArchive(account, owner) || !active(account, OPT_READS)
+                    || !isHidden(account, OPT_READ_ON_SEND) || mc.isForum(did) || mc.isMonoForum(did)) return;
+            TLRPC.InputPeer peer = mc.getInputPeer(did);
+            if (peer == null || peerDialogId(peer) != did) return;
+            final boolean channel = peer instanceof TLRPC.TL_inputPeerChannel;
+            if (!channel && !(peer instanceof TLRPC.TL_inputPeerUser || peer instanceof TLRPC.TL_inputPeerChat)) return;
+            for (int offset = 0; offset < matched.size(); offset += 100) {
+                ArrayList<PlusReadLedger.PendingMention> batch = new ArrayList<>();
+                ArrayList<Integer> ids = new ArrayList<>();
+                ArrayList<String> inFlight = new ArrayList<>();
+                Object lease = new Object();
+                for (int i = offset; i < Math.min(offset + 100, matched.size()); i++) {
+                    PlusReadLedger.PendingMention item = matched.get(i);
+                    // The disk validation is authoritative only for that local snapshot. Also
+                    // reject known newer in-memory revisions, and don't merge an unknown edit.
+                    boolean changed = false;
+                    ArrayList<org.telegram.messenger.MessageObject> current = mc.dialogMessage.get(did);
+                    if (current != null) for (org.telegram.messenger.MessageObject obj : current) {
+                        if (obj != null && obj.getId() == item.id && (obj.deleted || !item.matches(obj.messageOwner))) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                    if (changed || ids.contains(item.id)) continue;
+                    String key = owner + ":" + did + ":" + item.id;
+                    if (pendingMentionsInFlight.putIfAbsent(key, lease) != null) continue;
+                    ids.add(item.id);
+                    batch.add(item);
+                    inFlight.add(key);
+                }
+                if (batch.isEmpty()) continue;
+                TLObject request;
+                if (channel) {
+                    TLRPC.TL_channels_readMessageContents nativeRequest = new TLRPC.TL_channels_readMessageContents();
+                    nativeRequest.channel = mc.getInputChannel(-did);
+                    if (nativeRequest.channel == null || nativeRequest.channel.channel_id != -did) {
+                        for (String key : inFlight) pendingMentionsInFlight.remove(key, lease);
+                        return;
+                    }
+                    nativeRequest.id.addAll(ids);
+                    request = nativeRequest;
+                } else {
+                    TLRPC.TL_messages_readMessageContents nativeRequest = new TLRPC.TL_messages_readMessageContents();
+                    nativeRequest.id.addAll(ids);
+                    noteContentRead(did, nativeRequest);
+                    request = nativeRequest;
+                }
+                ConfirmedRead read = new ConfirmedRead(owner);
+                confirmedReads.put(request, read);
+                // Expiry releases only this local admission lease, never sends or retires.
+                // A later confirmed interaction may then reconcile still-pending exact IDs.
+                Runnable expireLease = () -> {
+                    boolean expired = false;
+                    for (String key : inFlight) expired |= pendingMentionsInFlight.remove(key, lease);
+                    if (expired) FileLog.e("Hanako mention acknowledgement unconfirmed");
+                };
+                AndroidUtilities.runOnUIThread(expireLease, MENTION_RECEIPT_LEASE_MS);
+                ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
+                    boolean accepted = read.admitted && !read.rejected && error == null && PlusUtil.ownsArchive(account, owner)
+                            && (channel ? response instanceof TLRPC.TL_boolTrue
+                            : response instanceof TLRPC.TL_messages_affectedMessages affected && affected.pts >= 0);
+                    try {
+                        if (accepted) {
+                            PlusReadLedger.retirePendingMentions(account, owner, batch);
+                            if (response instanceof TLRPC.TL_messages_affectedMessages result) {
+                                mc.processNewDifferenceParams(-1, result.pts, -1, result.pts_count);
+                            }
+                        }
+                    } finally {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            AndroidUtilities.cancelRunOnUIThread(expireLease);
+                            for (String key : inFlight) pendingMentionsInFlight.remove(key, lease);
+                        });
+                    }
+                });
+            }
+        });
     }
 
     /**

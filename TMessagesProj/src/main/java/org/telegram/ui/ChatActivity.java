@@ -7465,6 +7465,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     MessageObject messageObject = messages.get(a);
                     if (messageObject.messageOwner.mentioned && messageObject.isContentUnread()
                             && !messageObject.isVoice() && !messageObject.isRoundVideo()) {
+                        if (!messageObject.scheduled && !messageObject.mgDeletedGhost && messageObject.getId() == messageObject.messageOwner.id) {
+                            it.belloworld.mercurygram.PlusReadLedger.recordPendingMention(currentAccount, dialog_id, messageObject.messageOwner);
+                        }
                         messageObject.setContentIsRead();
                     }
                 }
@@ -31554,6 +31557,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                         } else {
                             mentiondownButtonCounter.setText(String.format(Locale.US, "%d", newMentionsCount));
                         }
+                        if (!message.scheduled && !message.mgDeletedGhost && message.getId() == message.messageOwner.id) {
+                            it.belloworld.mercurygram.PlusReadLedger.recordPendingMention(currentAccount, dialog_id, message.messageOwner);
+                        }
                         getMessagesController().markMentionMessageAsRead(message.getId(), ChatObject.isChannel(currentChat) ? currentChat.id : 0, dialog_id);
                         message.setContentIsRead();
                     }
@@ -39694,6 +39700,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                                 showMentionDownButton(false, true);
                             } else {
                                 mentiondownButtonCounter.setText(String.format("%d", newMentionsCount));
+                            }
+                            if (!message.scheduled && !message.mgDeletedGhost && message.getId() == message.messageOwner.id) {
+                                it.belloworld.mercurygram.PlusReadLedger.recordPendingMention(currentAccount, dialog_id, message.messageOwner);
                             }
                             getMessagesController().markMentionMessageAsRead(message.getId(), ChatObject.isChannel(currentChat) ? currentChat.id : 0, dialog_id);
                             message.setContentIsRead();

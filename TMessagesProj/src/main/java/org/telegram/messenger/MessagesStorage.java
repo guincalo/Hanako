@@ -8924,6 +8924,22 @@ public class MessagesStorage extends BaseController {
         return ref.get();
     }
 
+    /** Reconcile only exact cached versions of previously recorded local mention reads. */
+    public void matchPendingMentionReads(long owner, long did,
+            ArrayList<it.belloworld.mercurygram.PlusReadLedger.PendingMention> snapshot,
+            Consumer<ArrayList<it.belloworld.mercurygram.PlusReadLedger.PendingMention>> callback) {
+        storageQueue.postRunnable(() -> {
+            if (!it.belloworld.mercurygram.PlusUtil.ownsArchive(currentAccount, owner)) return;
+            ArrayList<it.belloworld.mercurygram.PlusReadLedger.PendingMention> matched = new ArrayList<>();
+            for (it.belloworld.mercurygram.PlusReadLedger.PendingMention item : snapshot) {
+                if (!it.belloworld.mercurygram.PlusReadLedger.stillPendingMention(currentAccount, owner, item)) continue;
+                TLRPC.Message message = getMessageInternal(did, item.id);
+                if (item.matches(message) && MessageObject.getDialogId(message) == did) matched.add(item);
+            }
+            AndroidUtilities.runOnUIThread(() -> callback.accept(matched));
+        });
+    }
+
     // Storage queue only. getMessage() posts to this same queue and would deadlock here.
     TLRPC.Message getMessageInternal(long dialogId, long msgId) {
         SQLiteCursor cursor = null;
