@@ -39,7 +39,7 @@ class Replay {
         static long archiveOwner(int a) { return owner; }
         static boolean ownsArchive(int a, long o) { return owner == o; }
     }
-    static class TLObject {}
+    static class TLObject { static final int FLAG_2 = 4; }
     static class TLRPC {
         static class InputPeer {}
         static class TL_inputPeerEmpty extends InputPeer {}
@@ -60,7 +60,7 @@ class Replay {
         static class TL_messageEmpty extends Message { TL_messageEmpty() { super(1); } }
         static class messages_Messages extends TLObject {
             ArrayList<Message> messages = new ArrayList<>();
-            int next_rate, offset_id_offset, count;
+            int next_rate, offset_id_offset, count, flags;
             Object search_flood;
             boolean inexact;
         }
@@ -221,6 +221,26 @@ class Replay {
         check(mc.net.pending.element().req.offset_id == 201, "recount consumes the already-returned first page");
         mc.net.reply(page(200, 3, 103, 9));
         check(verdict == 0, "pagination recount reduces only exact seen revisions");
+
+        // A slice may carry its absolute offset. Page two starts after the first 100.
+        mc = start(false, 9);
+        mc.net.reply(page(300, 100, 103, 9)); mc.db.q.run();
+        var last = page(200, 3, 103, 9);
+        last.flags |= 4; last.offset_id_offset = 100;
+        mc.net.reply(last);
+        check(verdict == -2 && mc.db.q.jobs.size() == 1, "contiguous explicit page position accepted");
+        mc.db.q.run();
+        check(verdict == 1 && seen.size() == 103, "all reactions persisted at explicit position");
+        GhostBadgeRead.count(mc, -5, 9, false, 301, page(300, 100, 103, 9), () -> true, c -> verdict = c);
+        mc.net.reply(last);
+        check(verdict == 0, "explicit position also accepted during recount");
+        for (int position : new int[]{0, 99, 101}) {
+            mc = start(true, 9);
+            mc.net.reply(page(300, 100, 103, 9)); mc.db.q.run();
+            last.offset_id_offset = position;
+            mc.net.reply(last);
+            check(verdict == 0 && writes == 1 && seen.size() == 100, "skip or overlap rejected before writing");
+        }
 
         mc = start(true, 8);
         mc.net.reply(page(300, 100, 103, 8)); mc.db.q.run();

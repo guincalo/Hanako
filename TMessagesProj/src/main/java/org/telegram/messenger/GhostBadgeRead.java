@@ -61,7 +61,9 @@ public final class GhostBadgeRead {
     private static Page checkedPage(TLRPC.messages_Messages result, long did, long topic, boolean mentions,
                                     int top, int offset, int consumed, int expected, ToLongFunction<TLRPC.Message> scope) {
         if (result == null || result instanceof TLRPC.TL_messages_messagesNotModified || result.messages == null
-                || result.inexact || result.next_rate != 0 || result.search_flood != null || result.offset_id_offset != 0) return null;
+                || result.inexact || result.next_rate != 0 || result.search_flood != null) return null;
+        // A slice may report the absolute position of its first member, including zero.
+        if ((result.flags & TLObject.FLAG_2) != 0 && result.offset_id_offset != consumed) return null;
         final int size = result.messages.size();
         if (size > PAGE_SIZE || consumed > Integer.MAX_VALUE - size) return null;
         final int covered = consumed + size;
