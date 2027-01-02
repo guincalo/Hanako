@@ -167,13 +167,13 @@ final class GhostReadRepair {
         } else if (key.topic == 0) {
             TLRPC.TL_messages_getHistory history = new TLRPC.TL_messages_getHistory();
             history.peer = peer;
-            history.limit = LIMIT;
+            history.limit = Math.min(LIMIT, s.top - s.point + 1);
             req = history;
         } else {
             TLRPC.TL_messages_getReplies replies = new TLRPC.TL_messages_getReplies();
             replies.peer = peer;
             replies.msg_id = (int) key.topic;
-            replies.limit = LIMIT;
+            replies.limit = Math.min(LIMIT, s.top - s.point + 1);
             req = replies;
         }
         boolean[] done = {false};

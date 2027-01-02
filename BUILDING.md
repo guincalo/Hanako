@@ -54,3 +54,13 @@ For CI-specific Google Play/ABI configuration and release signing, see [the buil
 The repository owner can run [Hanako debug APK](.github/workflows/hanako-debug.yml) manually from `master`, selecting the full source commit SHA. The workflow checks out that exact commit and records it in the artifact.
 
 The APK uses the separate package `moe.hanako.chan.test` and a disposable signing key. It installs alongside stable Hanako, but test APKs from different runs cannot update each other. The workflow does not publish a release.
+
+### Ghost counter regression tests
+
+From the repository root with Python 3 and JDK 21, run `python3 -m unittest discover scripts`. The Ghost tests compile and run Java fixtures during discovery. They print their own assertion counts separately from the Python test count.
+
+- `scripts/test_ghost_counters.py` runs the repair code with the app's SQLite schema, a simulated Telegram connection and local read records in the 2.07 format. It includes a refresh with 27 old mentions, message ID gaps, edited mentions, reactions on old messages, topics, timeouts and stale replies.
+- `scripts/test_ghost_receipts.py` exercises read-on-send, including failure and account changes, and checks history-only imports.
+- `scripts/test_ghost_reaction_order.py` replays delayed callbacks and topic changes.
+
+These checks require no Telegram account. For device testing, see [Releasing Hanako](RELEASING.md).

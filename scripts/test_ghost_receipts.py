@@ -226,6 +226,6 @@ with tempfile.TemporaryDirectory() as tmp:
     java=os.environ.get("JAVA","java")
     ecj=os.environ.get("ECJ_JAR")
     compiler=([java,"-jar",ecj,"-17","-nowarn"] if ecj else
-              [os.environ.get("JAVAC","javac"),"--release","17","-Xlint:none"])
+              [java,"-m","jdk.compiler/com.sun.tools.javac.Main","-source","17","-target","17","-Xlint:-options"])
     subprocess.run(compiler+[str(j)],check=True)
     subprocess.run([java,"-cp",tmp,"Witness"],check=True)

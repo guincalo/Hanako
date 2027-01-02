@@ -18347,10 +18347,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             if (!jump.active() || error != null || !(response instanceof TLRPC.messages_Messages) ||
                     response instanceof TLRPC.TL_messages_messagesNotModified) return;
             TLRPC.messages_Messages result = (TLRPC.messages_Messages) response;
-            if (result.messages == null) return;
+            if (result.messages == null || hidden != it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, jump.dialogId)) return;
             if (result.messages.isEmpty()) {
                 if (offset > 0) {
-                    requestUnreadMention(jump, 0);
+                    if (!hidden) requestUnreadMention(jump, 0);
                 } else if (!result.inexact && result.count == 0 && result.offset_id_offset == 0 &&
                         result.next_rate == 0 && result.search_flood == null && jump.countUnchanged()) {
                     getMessagesStorage().resetMentionsCount(jump.dialogId, jump.topicId, 0);
@@ -18360,7 +18360,6 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
             }
             TLRPC.Message message = result.messages.get(0);
             if (hidden) {
-                if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, jump.dialogId)) return;
                 message = null;
                 for (TLRPC.Message item : result.messages) {
                     if (item == null || MessageObject.getDialogId(item) != jump.dialogId) return;

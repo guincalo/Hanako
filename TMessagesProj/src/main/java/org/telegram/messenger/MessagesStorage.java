@@ -7807,6 +7807,14 @@ public class MessagesStorage extends BaseController {
                         int messageId = inbox.get(key);
                         int stillUnread = stillUnreadMessagesCount == null ? -2 : stillUnreadMessagesCount.get(key, -2);
 
+                        // A read from a second device can trail this device. Neither its
+                        // total nor a partial cache can replace the newer local count.
+                        int local = it.belloworld.mercurygram.PlusReadLedger.get(currentAccount, key, 0);
+                        boolean ahead = local > messageId && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, key);
+                        if (ahead) {
+                            messageId = local;
+                            stillUnread = -1;
+                        }
                         if (stillUnread >= 0) {
                             dialogsToUpdate.put(key, stillUnread);
                             if (BuildVars.DEBUG_VERSION) {
@@ -7815,7 +7823,7 @@ public class MessagesStorage extends BaseController {
                         } else {
                             boolean canCountByMessageId = true;
 
-                            if (stillUnreadMessagesCount != null && stillUnread != -2) {
+                            if (ahead || stillUnreadMessagesCount != null && stillUnread != -2) {
                                 SQLiteCursor checkHolesCursor = database.queryFinalized(String.format(Locale.US, "SELECT start, end FROM messages_holes WHERE uid = %d AND end > %d", key, messageId));
                                 while (checkHolesCursor.next()) {
                                     canCountByMessageId = false;
@@ -13333,7 +13341,11 @@ public class MessagesStorage extends BaseController {
                     MessageObject.getDialogId(message);
                     long topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(message.dialog_id));
 
-                    if (message.mentioned && message.media_unread) {
+                    // Filling a missing last message is history repair, never a new arrival.
+                    if (it.belloworld.mercurygram.PlusReadLedger.seenMention(currentAccount, message.dialog_id, message)) {
+                        message.media_unread = false;
+                    }
+                    if (!ifNoLastMessage && message.mentioned && message.media_unread) {
                         ArrayList<Integer> ids = dialogMentionsIdsMap.get(message.dialog_id);
                         if (ids == null) {
                             ids = new ArrayList<>();
@@ -13352,7 +13364,7 @@ public class MessagesStorage extends BaseController {
                         }
                     }
 
-                    if (!(message.action instanceof TLRPC.TL_messageActionHistoryClear) && (!MessageObject.isOut(message) || message.from_scheduled || topicId != 0) && (message.id > 0 || MessageObject.isUnread(message)) && !(isForum(message.dialog_id, FORUM_TYPE_CHAT) && topicId == 0)) {
+                    if (!ifNoLastMessage && !(message.action instanceof TLRPC.TL_messageActionHistoryClear) && (!MessageObject.isOut(message) || message.from_scheduled || topicId != 0) && (message.id > 0 || MessageObject.isUnread(message)) && !(isForum(message.dialog_id, FORUM_TYPE_CHAT) && topicId == 0)) {
                         int currentMaxId = dialogsReadMax.get(message.dialog_id, -1);
                         if (currentMaxId == -1) {
                             cursor = database.queryFinalized("SELECT inbox_max FROM dialogs WHERE did = " + message.dialog_id);

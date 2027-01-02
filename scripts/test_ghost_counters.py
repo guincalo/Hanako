@@ -1,0 +1,344 @@
+"""Run GhostReadRepair against deterministic Telegram replies and real SQLite.
+From the repository root, use Python 3 and JDK 21 (or JAVA and ECJ_JAR).
+The adapters supply queues, network, preferences and UI. No account is used.
+"""
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+
+src = Path("TMessagesProj/src/main/java")
+messenger = src / "org/telegram/messenger"
+storage = (messenger / "MessagesStorage.java").read_text()
+ledger = (src / "it/belloworld/mercurygram/PlusReadLedger.java").read_text()
+repair = (messenger / "GhostReadRepair.java").read_text()
+
+
+def method(source, name):
+    start = source.index(name)
+    return source[start:source.index("\n    }", start) + 6]
+
+
+# Exercise the exact production key format, membership and repair code.
+adapters = """
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.io.*;
+class Replay {
+    static boolean hidden = true;
+    static long owner = 42;
+    static int point = 100;
+    static int checks;
+    static void expect(boolean b, String name) {
+        if (!b) throw new AssertionError(name);
+        checks++;
+    }
+
+    static class PlusGhost { static boolean readsHidden(int a, long d) { return hidden; } }
+    static class PlusUtil {
+        static final long NO_OWNER = 0;
+        static long archiveOwner(int a) { return owner; }
+        static boolean ownsArchive(int a, long o) { return o == owner; }
+    }
+    static class UserConfig {
+        static UserConfig getInstance(int a) { return new UserConfig(); }
+        long getClientUserId() { return owner; }
+    }
+    static class SharedPreferences extends HashMap<String, Integer> {
+        Map<String, Integer> getAll() { return this; }
+        int getInt(String k, int v) { return getOrDefault(k, v); }
+    }
+    static class PlusReadLedger {
+        static SharedPreferences prefs = new SharedPreferences();
+        static SharedPreferences eventPrefs() { return prefs; }
+        static int get(int a, long d, long t) { return point; }
+        static int get(String k) { return point; }
+        static void forget(String k, int p) { point = 0; }
+        static HashSet<String> seenScopes;
+"""
+adapters += "\n".join(method(ledger, sig) for sig in (
+    "private static String key(", "private static String userKey(",
+    "public static synchronized boolean hasSeenEvents(",
+    "private static String mentionKey(", "public static boolean seenMentionRevision(",
+    "private static String reactionIdentity(", "private static boolean completeReactionList(",
+    "public static boolean onlySeenReactions(", "public static void clamp(int account, TLRPC.Dialog d, boolean"))
+adapters += """
+    }
+    static class TLObject {}
+    static class TLRPC {
+        static class Dialog {
+            long id = -5;
+            int top_message=110, read_inbox_max_id=100, unread_count, unread_mentions_count, unread_reactions_count;
+        }
+        static class TL_dialog extends Dialog {}
+        static class TL_forumTopic extends Dialog { boolean isShort; }
+        static class Peer { long user_id=12; }
+        static class InputPeer {}
+        static class TL_inputPeerEmpty extends InputPeer {}
+        static class TL_messageActionChatMigrateTo {}
+        static class TL_messageActionChannelCreate {}
+        static class TL_reactionEmoji { String emoticon = "heart"; }
+        static class TL_reactionCustomEmoji { long document_id; }
+        static class MessagePeerReaction {
+            boolean unread=true;
+            int date=234;
+            Peer peer_id=new Peer();
+            Object reaction=new TL_reactionEmoji();
+        }
+        static class ReactionCount { int count=1; }
+        static class TL_messageReactions {
+            boolean min, reactions_as_tags;
+            List<ReactionCount> results = List.of(new ReactionCount());
+            List<MessagePeerReaction> recent_reactions = List.of(new MessagePeerReaction());
+        }
+        static class Message {
+            long did=-5, topic;
+            int id, edit_date, date=123;
+            boolean mentioned, from_scheduled, out;
+            Object action;
+            TL_messageReactions reactions;
+            Message(int id) { this.id=id; }
+        }
+        static class TL_messageEmpty extends Message { TL_messageEmpty(){super(1);} }
+        static class messages_Messages extends TLObject {
+            int count, offset_id_offset, next_rate;
+            boolean inexact;
+            Object search_flood;
+            ArrayList<Message> messages=new ArrayList<>();
+            messages_Messages(Message... values) { messages.addAll(List.of(values)); count=values.length; }
+        }
+        static class TL_messages_messagesNotModified extends messages_Messages {}
+        static class TL_messages_messages extends messages_Messages {}
+        static class TL_messages_messages_layer215 extends messages_Messages {}
+        static class Request extends TLObject { InputPeer peer; int limit,flags,top_msg_id,msg_id; }
+        static class TL_messages_getUnreadMentions extends Request {}
+        static class TL_messages_getUnreadReactions extends Request {}
+        static class TL_messages_getHistory extends Request {}
+        static class TL_messages_getReplies extends Request {}
+    }
+    static class MessageObject {
+        static long getDialogId(TLRPC.Message m){return m.did;}
+        static boolean isOut(TLRPC.Message m){return m.out;}
+    }
+    static class DialogObject {
+        static boolean isEncryptedDialog(long d){return false;}
+        static long getPeerDialogId(TLRPC.Peer p){return p.user_id;}
+    }
+    static class AndroidUtilities {
+        static List<Runnable> timers=new ArrayList<>();
+        static void runOnUIThread(Runnable r){r.run();}
+        static void runOnUIThread(Runnable r,int delay){timers.add(r);}
+        static void cancelRunOnUIThread(Runnable r){timers.remove(r);}
+    }
+    static class SQLiteException extends Exception {}
+    static class FileLog {static void e(Exception e){throw new AssertionError(e);}}
+    static class SQLiteDatabase {
+        final Scanner input = new Scanner(System.in);
+        Integer executeInt(String sql, Object... args) throws SQLiteException {
+            System.out.print("SQL " + sql);
+            for (Object arg:args) System.out.print("\\t" + arg);
+            System.out.println();
+            String v=input.nextLine();
+            return v.equals("null") ? null : Integer.valueOf(v);
+        }
+        SQLiteDatabase executeFast(String sql) throws SQLiteException {executeInt(sql);return this;}
+        SQLiteDatabase stepThis(){return this;}
+        void dispose(){}
+    }
+    static class MessagesStorage {
+        final SQLiteDatabase db=new SQLiteDatabase();
+        SQLiteDatabase getDatabase(){return db;}
+        MessagesStorage getStorageQueue(){return this;}
+        void postRunnable(Runnable r){r.run();}
+        void resetAllUnreadCounters(boolean b){}
+    }
+    static class NotificationCenter {
+        static int dialogsUnreadReactionsCounterChanged,updateMentionsCount,updateInterfaces,ghostHistoryCountChanged;
+        void postNotificationName(Object... args){}
+    }
+    static class LongSparseIntArray extends HashMap<Long,Integer> {LongSparseIntArray(int n){}}
+    interface Reply {void deliver(TLObject response, Object error);}
+    static class MessagesController {
+        int currentAccount;
+        static int UPDATE_MASK_READ_DIALOG_MESSAGE;
+        Map<Long,Integer> dialogs_read_inbox_max=new HashMap<>();
+        MessagesController dialogs_dict=this;
+        TLRPC.Dialog d=new TLRPC.TL_dialog();
+        TLRPC.TL_forumTopic t=new TLRPC.TL_forumTopic();
+        MessagesStorage storage=new MessagesStorage();
+        Map<Class<?>,Reply> requests=new HashMap<>();
+        MessagesController getTopicsController(){return this;}
+        MessagesController getConnectionsManager(){return this;}
+        MessagesStorage getMessagesStorage(){return storage;}
+        NotificationCenter getNotificationCenter(){return new NotificationCenter();}
+        void sendRequest(TLObject req,Reply cb){
+            expect(req instanceof TLRPC.Request && requests.put(req.getClass(),cb)==null,"no duplicate or read RPC");
+        }
+        TLRPC.TL_messages_getUnreadReactions unreadReactionRequest(long d,long t){return new TLRPC.TL_messages_getUnreadReactions();}
+        int size(){return 1;}
+        long keyAt(int i){return -5;}
+        TLRPC.Dialog getDialog(long id){return id==-5 ? d:null;}
+        TLRPC.TL_forumTopic findTopic(long id, long topic){return t;}
+        TLRPC.InputPeer getInputPeer(long id){return new TLRPC.InputPeer();}
+        long getReactionTopicId(long did,TLRPC.Message m){return m.topic;}
+        boolean isForum(long id){return false;}
+        boolean isMonoForum(long id){return false;}
+        ArrayList<TLRPC.TL_forumTopic> getTopics(long id){return null;}
+        void updateReactionsUnread(long id,long topic,int n,boolean b){t.unread_reactions_count=n;}
+        void updateMaxReadId(long id,long topic,int read,int count,int mentions){t.unread_count=count;}
+        void updateMentionsUnread(long id,long topic,int count){t.unread_mentions_count=count;}
+        void applyDialogsUpdateRead(LongSparseIntArray counts,LongSparseIntArray mentions){
+            if (counts!=null) d.unread_count=counts.get(-5L);
+            if (mentions!=null) d.unread_mentions_count=mentions.get(-5L);
+        }
+    }
+"""
+production = "static " + repair[repair.index("final class GhostReadRepair"):]
+tests = """
+    static TLRPC.Message mention(int id){
+        TLRPC.Message m=new TLRPC.Message(id); m.mentioned=true; return m;
+    }
+    static final Class<?> mentions=TLRPC.TL_messages_getUnreadMentions.class;
+    static final Class<?> heart=TLRPC.TL_messages_getUnreadReactions.class;
+    static final Class<?> history=TLRPC.TL_messages_getHistory.class;
+    public static void main(String[] args) throws Exception {
+        MessagesController mc=new MessagesController();
+        GhostReadRepair repair=new GhostReadRepair(mc);
+        SQLiteDatabase db=mc.storage.db;
+        TLRPC.Dialog d=mc.d;
+        TLRPC.messages_Messages old=new TLRPC.messages_Messages();
+        for (int id=100;id>73;id--) {
+            old.messages.add(mention(id));
+            PlusReadLedger.prefs.put("u42_-5:m:"+id+":0",123);
+        }
+        old.count=27;
+        TLRPC.Message reaction=new TLRPC.Message(30);
+        reaction.reactions=new TLRPC.TL_messageReactions();
+        PlusReadLedger.prefs.put("u42_-5:30:12:234:eheart",234);
+        d.unread_count=28; d.unread_mentions_count=27; d.unread_reactions_count=1;
+        d.read_inbox_max_id=73;
+        PlusReadLedger.clamp(0,d,false);
+        expect(point==100 && d.read_inbox_max_id==100,"2.07 local read survives refresh");
+        db.executeInt("INSERT INTO dialogs(did,last_mid,inbox_max,unread_count,unread_count_i,unread_reactions) VALUES(-5,110,100,10,27,1)");
+        db.executeInt("INSERT INTO messages_v2(uid,mid,out,read_state) VALUES(-5,110,0,0)");
+        db.executeInt("INSERT INTO messages_holes VALUES(-5,0,110)");
+        repair.check(-5,0);
+        expect(mc.requests.size()==3,"target only conflicting counts");
+        mc.requests.remove(mentions).deliver(old,null);
+        mc.requests.remove(heart).deliver(new TLRPC.messages_Messages(reaction),null);
+        mc.requests.remove(history).deliver(new TLRPC.messages_Messages(new TLRPC.Message(110),mention(100)),null);
+        expect(d.unread_count==1 && d.unread_mentions_count==0 && d.unread_reactions_count==0,"27 old mentions, one new plain message");
+        expect(db.executeInt("SELECT unread_count+unread_count_i+unread_reactions FROM dialogs")==1,"disk agrees");
+        db.executeInt("DELETE FROM messages_holes");
+        db.executeInt("INSERT INTO messages_v2(uid,mid,out,read_state) VALUES(-5,100,0,1),(-5,101,0,0),(-5,103,1,1),(-5,105,0,2)");
+        db.executeInt("UPDATE dialogs SET unread_count=10, unread_count_i=28, unread_reactions=1");
+        d.unread_count=10; d.unread_mentions_count=28; d.unread_reactions_count=1;
+        PlusReadLedger.seenScopes=null;
+        repair=new GhostReadRepair(mc);
+        repair.check(-5,0);
+        expect(d.unread_count==3 && !mc.requests.containsKey(history),"restart, complete cache, three incoming");
+        old.messages.add(0,mention(110)); old.count++;
+        mc.requests.remove(mentions).deliver(old,null);
+        expect(d.unread_mentions_count==1,"one new mention");
+        reaction.reactions.recent_reactions.get(0).date++;
+        mc.requests.remove(heart).deliver(new TLRPC.messages_Messages(reaction),null);
+        expect(d.unread_reactions_count==1,"new reaction on old message");
+        d.unread_reactions_count=0;
+        db.executeInt("UPDATE dialogs SET unread_reactions=0");
+        var one=new TLRPC.messages_Messages(mention(100));
+        var edit=new TLRPC.messages_Messages(mention(100)); edit.messages.get(0).edit_date++;
+        repair.check(-5,0);
+        Reply stale=mc.requests.remove(mentions);
+        repair.check(-5,0);
+        stale.deliver(one,null);
+        mc.requests.remove(mentions).deliver(edit,null);
+        expect(d.unread_mentions_count==1,"same total, edited mention replaces seen item");
+        repair.check(-5,0);
+        db.executeInt("UPDATE dialogs SET unread_count_i=2");
+        mc.requests.remove(mentions).deliver(one,null);
+        expect(d.unread_mentions_count==1 && db.executeInt("SELECT unread_count_i FROM dialogs")==2,"stale disk write rejected");
+        db.executeInt("UPDATE dialogs SET unread_count_i=1");
+        repair.check(-5,0);
+        Reply late=mc.requests.remove(mentions);
+        AndroidUtilities.timers.remove(0).run();
+        repair.check(-5,0);
+        late.deliver(one,null);
+        mc.requests.remove(mentions).deliver(null,new Object());
+        expect(d.unread_mentions_count==1,"timeout, late callback and error preserve count");
+        Random rng=new Random(208);
+        for(int i=0;i<200;i++) {
+            repair.check(-5,0);
+            Reply cb=mc.requests.remove(mentions);
+            int kind=rng.nextInt(8);
+            var reply=new TLRPC.messages_Messages(mention(100));
+            switch(kind) {
+                case 0 -> owner++;
+                case 1 -> hidden=false;
+                case 2 -> point++;
+                case 3 -> d.top_message++;
+                case 4 -> reply.inexact=true;
+                case 5 -> reply.count=2;
+                case 6 -> reply.messages.get(0).did=-6;
+                case 7 -> {reply.messages.add(mention(100));reply.count++;}
+            }
+            cb.deliver(reply,null);
+            expect(d.unread_mentions_count==1 && db.executeInt("SELECT unread_count_i FROM dialogs")==1,"stale or incomplete reply "+kind);
+            hidden=true; point=100; owner=42; d.top_message=110;
+        }
+        db.executeInt("INSERT INTO topics(did,topic_id,top_message,max_read_id,unread_count,unread_mentions,unread_reactions) VALUES(-5,8,110,100,0,1,0)");
+        mc.t.unread_mentions_count=1;
+        repair.check(-5,8);
+        mc.requests.remove(mentions).deliver(one,null);
+        expect(mc.t.unread_mentions_count==1,"wrong topic");
+        one.messages.get(0).topic=8;
+        repair.check(-5,8);
+        mc.requests.remove(mentions).deliver(one,null);
+        expect(mc.t.unread_mentions_count==0 && d.unread_mentions_count==1 && db.executeInt("SELECT unread_mentions FROM topics")==0,"topic scoped");
+        var partial=new TLRPC.messages_Messages(new TLRPC.Message(110));
+        partial.count=500;
+        expect(GhostReadRepair.count(mc,-5,0,GhostReadRepair.Kind.HISTORY,110,100,partial)==-1,"history must reach boundary");
+        partial.messages.add(new TLRPC.Message(100));
+        expect(GhostReadRepair.count(mc,-5,0,GhostReadRepair.Kind.HISTORY,110,100,partial)==1,"history coverage despite older pages");
+        partial.messages.get(0).out=true;
+        expect(GhostReadRepair.count(mc,-5,0,GhostReadRepair.Kind.HISTORY,110,100,partial)==0,"outgoing top");
+        reaction.reactions.min=true;
+        expect(GhostReadRepair.count(mc,-5,0,GhostReadRepair.Kind.REACTIONS,110,100,new TLRPC.messages_Messages(reaction))==1,"partial reactions never hidden");
+        expect(GhostReadRepair.count(mc,-5,0,GhostReadRepair.Kind.MENTIONS,110,100,new TLRPC.TL_messages_messagesNotModified())==-1,"not modified is not empty");
+        hidden=false;
+        repair.settingsChanged();
+        expect(mc.requests.isEmpty(),"normal reading does not trigger Ghost lookups");
+        hidden=true;
+        repair.settingsChanged();
+        mc.requests.remove(mentions).deliver(new TLRPC.messages_Messages(),null);
+        expect(d.unread_mentions_count==0,"server caught up, deleted mentions");
+        PlusReadLedger.clamp(0,d,true);
+        expect(point==100,"cache is not an acknowledgement");
+        PlusReadLedger.clamp(0,d,false);
+        expect(point==0,"server read through local point");
+        System.out.println(checks+" counter checks passed");
+    }
+}
+"""
+
+with tempfile.TemporaryDirectory() as work, sqlite3.connect(":memory:") as db:
+    for name in ("dialogs", "messages_v2", "messages_holes", "topics", "messages_topics", "messages_holes_topics"):
+        ddl = storage[storage.index("CREATE TABLE " + name + "("):].split('"', 1)[0]
+        db.execute(ddl)
+    file = Path(work) / "Replay.java"
+    file.write_text(adapters + production + tests)
+    java = os.getenv("JAVA", "java")
+    ecj = os.getenv("ECJ_JAR")
+    compiler = [java, "-jar", ecj, "-17", "-nowarn"] if ecj else [java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-source", "17", "-target", "17", "-Xlint:-options"]
+    subprocess.run(compiler + [str(file)], check=True)
+    with subprocess.Popen([java, "-cp", work, "Replay"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as proc:
+        for line in proc.stdout:
+            if line.startswith("SQL "):
+                query, *params = line[4:].rstrip().split("\t")
+                row = db.execute(query, tuple(map(int, params))).fetchone()
+                print(row[0] if row else "null", file=proc.stdin, flush=True)
+            else:
+                print(line, end="")
+        if proc.wait():
+            raise SystemExit(1)

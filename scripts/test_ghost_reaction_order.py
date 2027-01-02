@@ -22,7 +22,7 @@ public class Run {
     static class Dialog { Peer peer; long id; int unread_reactions_count; }
     static class TL_messages_getPeerDialogs {ArrayList<TL_inputDialogPeer> peers=new ArrayList<>();}
     static class TL_inputDialogPeer {Peer peer;}
-    static class TL_messages_peerDialogs { ArrayList<Dialog> dialogs=new ArrayList<>(); }
+    static class TL_messages_peerDialogs { List<Object> messages=List.of(); ArrayList<Dialog> dialogs=new ArrayList<>(); }
     static class TL_messages_getSavedDialogsByID {Peer parent_peer;ArrayList<Peer> ids=new ArrayList<>();}
     static class savedDialog {Peer peer;int unread_reactions_count;}
     static class TL_messages_savedDialogs {ArrayList<savedDialog> dialogs=new ArrayList<>();}
@@ -46,6 +46,9 @@ public class Run {
   static class Net {ArrayList<BiConsumer<Object,Object>> pending=new ArrayList<>();
     void sendRequest(Object req,BiConsumer<Object,Object> cb){pending.add(cb);}}
   static final class ConnectionsManager {static Net getInstance(int a){throw new AssertionError();}}
+  static class Repair {void check(long did,long topic) {}}
+  final Repair ghostReadRepair=new Repair();
+  void restorePeerBadges(TLRPC.Dialog d,List<Object> messages){if(!messages.isEmpty())throw new AssertionError();}
   int currentAccount=0;Net net=new Net();Disk storage=new Disk();Topics topicsController=new Topics();Bus bus=new Bus();
   Map<Long,TLRPC.Dialog> dialogs_dict=new HashMap<>(); Net getConnectionsManager(){return net;}
   Disk getMessagesStorage(){return storage;} Topics getTopicsController(){return topicsController;}

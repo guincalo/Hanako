@@ -460,8 +460,7 @@ public final class PlusGhost {
      * - Stay offline: send one offline=true (debounced) after the server has processed a request
      *   that shows us online.
      * - Read on send (OPT_READ_ON_SEND): after a successful send/reaction/vote into a chat while
-     *   read receipts are hidden, read that chat once, the way a normal client does when you reply.
-     *   Replying while your messages stay unread is the easiest ghost-mode tell.
+     *   read receipts are hidden, acknowledge only local reads captured before the interaction.
      */
     public static RequestDelegate wrapCompletion(int account, TLObject o, RequestDelegate onComplete) {
         if (o == null || !validAccount(account) || !isEnabled(account)) {
