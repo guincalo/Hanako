@@ -3095,6 +3095,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         getNotificationCenter().addObserver(this, NotificationCenter.diceStickersDidLoad);
         getNotificationCenter().addObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().addObserver(this, NotificationCenter.chatAvailableReactionsUpdated);
+        getNotificationCenter().addObserver(this, NotificationCenter.ghostHistoryCountChanged);
         getNotificationCenter().addObserver(this, NotificationCenter.dialogsUnreadReactionsCounterChanged);
         getNotificationCenter().addObserver(this, NotificationCenter.dialogsUnreadPollVotesCounterChanged); // [classic] #95
         getNotificationCenter().addObserver(this, NotificationCenter.groupStickersDidLoad);
@@ -3645,6 +3646,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         getNotificationCenter().removeObserver(this, NotificationCenter.didLoadSponsoredMessages);
         getNotificationCenter().removeObserver(this, NotificationCenter.hanakoSponsoredAdsChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.didLoadSendAsPeers);
+        getNotificationCenter().removeObserver(this, NotificationCenter.ghostHistoryCountChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsUnreadReactionsCounterChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsUnreadPollVotesCounterChanged); // [classic] #95
         getNotificationCenter().removeObserver(this, NotificationCenter.groupStickersDidLoad);
@@ -7445,7 +7447,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         mentiondownButton.setOnClickListener(view -> {
             wasManualScroll = true;
             UnreadJump jump = new UnreadJump(view, false);
-            if (hasAllMentionsLocal) {
+            if (it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)
+                    && it.belloworld.mercurygram.PlusReadLedger.hasSeenEvents(currentAccount, dialog_id, jump.topicId, true)) {
+                requestUnreadMention(jump, 0);
+            } else if (hasAllMentionsLocal) {
                 getMessagesStorage().getUnreadMention(jump.dialogId, jump.topicId, messageId -> {
                     if (!jump.active()) return;
                     if (messageId > 0) {
@@ -18331,7 +18336,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (!jump.active() || (jump.topicId != 0 && (ChatObject.isMonoForum(currentChat) || jump.topicId > Integer.MAX_VALUE || jump.topicId < 1))) return;
         TLRPC.TL_messages_getUnreadMentions req = new TLRPC.TL_messages_getUnreadMentions();
         req.peer = getMessagesController().getInputPeer(jump.dialogId);
-        req.limit = 1;
+        boolean hidden = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, jump.dialogId);
+        req.limit = hidden ? 100 : 1;
         if (jump.topicId != 0) {
             req.top_msg_id = (int) jump.topicId;
             req.flags |= 1;
@@ -18353,6 +18359,20 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 return;
             }
             TLRPC.Message message = result.messages.get(0);
+            if (hidden) {
+                if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, jump.dialogId)) return;
+                message = null;
+                for (TLRPC.Message item : result.messages) {
+                    if (item == null || MessageObject.getDialogId(item) != jump.dialogId) return;
+                    if (!it.belloworld.mercurygram.PlusReadLedger.seenMentionRevision(currentAccount, jump.dialogId, item)) {
+                        message = item;
+                    }
+                }
+                if (message == null) {
+                    if (result.messages.size() == req.limit && offset < 300) requestUnreadMention(jump, offset + req.limit);
+                    return;
+                }
+            }
             if (message == null || message instanceof TLRPC.TL_messageEmpty || message.id <= 0 ||
                     MessageObject.getDialogId(message) != jump.dialogId) return;
             if (jump.topicId != 0) {
@@ -23009,6 +23029,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                                 updatePagedownButtonVisibility(true);
                                 if (unread_to_load != 0) {
                                     newUnreadMessageCount = unread_to_load;
+                                    if (loadIndex == 0 && usesDialogMentionCount()
+                                            && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
+                                        newUnreadMessageCount = Math.min(newUnreadMessageCount, getMessagesController().getDialog(dialog_id).unread_count);
+                                    }
                                     updatePagedownCounter(openAnimationEnded);
                                 }
                             }
@@ -23018,7 +23042,10 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                             addSponsoredMessages(!isFirstLoading);
                             moveScrollToLastMessage(true);
                         }
-                        if (loaded_mentions_count != 0) {
+                        if (loadIndex == 0 && usesDialogMentionCount()
+                                && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
+                            applyUnreadMentionsCount(getMessagesController().getDialog(dialog_id).unread_mentions_count);
+                        } else if (loaded_mentions_count != 0) {
                             showMentionDownButton(true, true);
                             if (mentiondownButtonCounter != null) {
                                 mentiondownButtonCounter.setVisibility(View.VISIBLE);
@@ -25519,6 +25546,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                     updateBottomOverlay();
                 }
             }
+        } else if (id == NotificationCenter.ghostHistoryCountChanged) {
+            if (dialog_id == (long) args[0] && getTopicId() == (long) args[1] && chatMode == MODE_DEFAULT
+                    && (threadMessageId == 0 || isTopic) && newUnreadMessageCount > (int) args[2]) {
+                newUnreadMessageCount = (int) args[2];
+                updatePagedownCounter(openAnimationEnded);
+                updatePagedownButtonVisibility(true);
+            }
         } else if (id == NotificationCenter.updateMentionsCount) {
             long dialogId = (Long) args[0];
             long topicId = (Long) args[1];
@@ -25638,8 +25672,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 // A counter update says nothing about whether the reaction itself is visible.
                 if (messages != null && !messages.isEmpty()) invalidateMessagesVisiblePart();
                 if (reactionsMentionCount <= 0) {
+                    // A count refresh is not a request to mark every reaction as read.
                     reactionsMentionCount = 0;
-                    getMessagesController().markReactionsAsRead(dialogId, getTopicId());
                 }
                 updateReactionsMentionButton(true);
             }

@@ -181,6 +181,15 @@ public final class PlusReadLedger {
             try { result.put(Long.parseLong(k.substring(prefix.length())), point); }
             catch (NumberFormatException ignored) { }
         }
+        // A reaction or mention can be the only pending local observation.
+        for (String id : eventPrefs().getAll().keySet()) {
+            int end = id.indexOf(':');
+            if (end <= prefix.length() || !id.startsWith(prefix)) continue;
+            try {
+                long did = Long.parseLong(id.substring(prefix.length(), end));
+                if (result.get(did) == null) result.put(did, 0);
+            } catch (NumberFormatException ignored) { }
+        }
         return result;
     }
 
@@ -195,6 +204,25 @@ public final class PlusReadLedger {
 
     private static SharedPreferences eventPrefs() {
         return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions_v2", Context.MODE_PRIVATE);
+    }
+
+    // Derived only from the bounded v2 event store, including upgrades from 2.07.
+    // Avoid copying all preferences for every row of a dialog page.
+    private static HashSet<String> seenScopes;
+
+    public static synchronized boolean hasSeenEvents(int account, long did, long topic, boolean mentions) {
+        String scope = key(account, did, mentions ? 0 : topic);
+        if (scope == null) return false;
+        if (seenScopes == null) {
+            seenScopes = new HashSet<>();
+            for (String id : eventPrefs().getAll().keySet()) {
+                int end = id.indexOf(':');
+                if (end < 0) continue;
+                String prefix = id.substring(0, end);
+                seenScopes.add(id.startsWith(":m:", end) ? prefix + ":m" : prefix);
+            }
+        }
+        return seenScopes.contains(mentions ? scope + ":m" : scope);
     }
 
     // Mention and reaction receipts share the bounded, date-ordered event store.
@@ -212,6 +240,7 @@ public final class PlusReadLedger {
         Map<String, Object> seen = new java.util.HashMap<>(p.getAll());
         seen.put(id, message.date);
         if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
+        seenScopes = null;
         edit.apply();
     }
 
@@ -306,7 +335,12 @@ public final class PlusReadLedger {
     }
 
     public static boolean seenMention(int account, long did, TLRPC.Message message) {
-        if (!message.mentioned || !message.media_unread || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
+        return message.media_unread && seenMentionRevision(account, did, message);
+    }
+
+    /** getUnreadMentions already establishes membership even without the media flag. */
+    public static boolean seenMentionRevision(int account, long did, TLRPC.Message message) {
+        if (!message.mentioned || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
         String id = mentionKey(account, did, message);
         return id != null && eventPrefs().getInt(id, 0) == message.date;
     }
@@ -366,6 +400,7 @@ public final class PlusReadLedger {
         }
         if (seen == null) return;
         if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
+        seenScopes = null;
         edit.apply();
     }
 
@@ -480,7 +515,7 @@ public final class PlusReadLedger {
         if (d.top_message <= 0) return;
         if (d.top_message <= local) {
             d.unread_count = 0;
-            d.unread_mentions_count = 0;
+            // A mention can be edited in below the read point. Match its revision separately.
         } else {
             // ids are monotonic per channel / per account, so this is an upper bound for every chat type
             d.unread_count = Math.min(d.unread_count, d.top_message - local);
@@ -540,7 +575,6 @@ public final class PlusReadLedger {
         if (t.top_message <= 0) return;
         if (t.top_message <= local) {
             t.unread_count = 0;
-            t.unread_mentions_count = 0;
         } else {
             t.unread_count = Math.min(t.unread_count, t.top_message - local);
         }

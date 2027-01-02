@@ -133,6 +133,7 @@ public class NotificationCenter {
     public static final int channelRightsUpdated = totalEvents++;
     public static final int openArticle = totalEvents++;
     public static final int articleClosed = totalEvents++;
+    public static final int ghostHistoryCountChanged = totalEvents++;
     public static final int updateMentionsCount = totalEvents++;
     public static final int didUpdatePollResults = totalEvents++;
     public static final int chatOnlineCountDidLoad = totalEvents++;

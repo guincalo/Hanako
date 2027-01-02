@@ -153,7 +153,7 @@ final class DialogReadRepair {
             TLRPC.Dialog d = mc.getDialog(ledger.keyAt(i));
             if (!(d instanceof TLRPC.TL_dialog) || DialogObject.isEncryptedDialog(d.id) || d.top_message <= 0) continue;
             int local = ledger.valueAt(i);
-            if (local <= 0 || attempted.contains(d.id) || Objects.equals(completed.get(d.id), local)
+            if (attempted.contains(d.id) || Objects.equals(completed.get(d.id), local)
                     || PlusGhost.readsHidden(account, d.id)) continue;
             TLRPC.InputPeer peer = mc.getInputPeer(d.id);
             if (peer == null || peer instanceof TLRPC.TL_inputPeerEmpty ||
@@ -232,6 +232,11 @@ final class DialogReadRepair {
                                         : mc.dialogs_read_inbox_max.replace(d.id, seen, d.read_inbox_max_id);
                                 if (!updated) continue;
                                 live.read_inbox_max_id = d.read_inbox_max_id;
+                                if (live.unread_reactions_count != d.unread_reactions_count) {
+                                    live.unread_reactions_count = d.unread_reactions_count;
+                                    mc.getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged,
+                                            d.id, 0L, d.unread_reactions_count, null);
+                                }
                                 java.util.ArrayList<MessageObject> liveMessages = mc.dialogMessage.get(d.id);
                                 if (liveMessages != null) {
                                     for (MessageObject m : liveMessages) {
@@ -269,12 +274,13 @@ final class DialogReadRepair {
         db.executeFast("SAVEPOINT hanako_read_repair").stepThis().dispose();
         boolean ok = false;
         try {
-            SQLitePreparedStatement s = db.executeFast("UPDATE dialogs SET inbox_max=?, unread_count=?, unread_count_i=? WHERE did=?");
+            SQLitePreparedStatement s = db.executeFast("UPDATE dialogs SET inbox_max=?, unread_count=?, unread_count_i=?, unread_reactions=? WHERE did=?");
             try {
                 s.bindInteger(1, d.read_inbox_max_id);
                 s.bindInteger(2, d.unread_count);
                 s.bindInteger(3, d.unread_mentions_count);
-                s.bindLong(4, d.id);
+                s.bindInteger(4, d.unread_reactions_count);
+                s.bindLong(5, d.id);
                 s.step();
             } finally { s.dispose(); }
             s = db.executeFast("UPDATE messages_v2 SET read_state=(read_state & ~1) | ? WHERE uid=? AND mid=? AND out=0");

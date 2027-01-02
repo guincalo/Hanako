@@ -346,6 +346,13 @@ public class TopicsController extends BaseController {
             }
         }
 
+        if (newTopics != null) {
+            for (TLRPC.TL_forumTopic topic : newTopics) {
+                if (!topic.isShort && !(topic instanceof TLRPC.TL_forumTopicDeleted))
+                    getMessagesController().ghostReadRepair.check(-chatId, topic.id);
+            }
+        }
+
         int pinnedTopics = 0;
         for (int i = 0; i < topics.size(); ++i) {
             TLRPC.TL_forumTopic topic = topics.get(i);
