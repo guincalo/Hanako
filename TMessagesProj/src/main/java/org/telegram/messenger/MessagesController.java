@@ -2293,9 +2293,13 @@ public class MessagesController extends BaseController implements NotificationCe
 
             if (pinnedRemoteDialogs != null && !pinnedRemoteDialogs.dialogs.isEmpty()) {
                 ImageLoader.saveMessagesThumbs(pinnedRemoteDialogs.messages);
+                HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(pinnedRemoteDialogs.messages);
                 for (int a = 0; a < pinnedRemoteDialogs.messages.size(); a++) {
                     TLRPC.Message message = pinnedRemoteDialogs.messages.get(a);
-                    restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
+                    TLRPC.Dialog remoteDialog = new_dialogs_dict.get(message.dialog_id);
+                    if (pinnedRemoteDialogs.dialogs.contains(remoteDialog)) {
+                        restoreDialogBadges(remoteDialog, message, chatsDict::get, usersDict.get(message.dialog_id), countedMentions);
+                    }
                     if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                         TLRPC.User user = usersDict.get(message.action.user_id);
                         if (user != null && user.bot) {
@@ -11331,19 +11335,44 @@ public class MessagesController extends BaseController implements NotificationCe
 
     private void restorePeerBadges(TLRPC.Dialog dialog, ArrayList<TLRPC.Message> messages) {
         DialogObject.initDialog(dialog);
+        HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(messages);
         for (TLRPC.Message message : messages) {
-            restoreDialogBadges(dialog, message, this::getChat, null);
+            restoreDialogBadges(dialog, message, this::getChat, null, countedMentions);
         }
     }
 
     // Use only members supplied with this server snapshot. A total alone cannot identify
     // a replay, and a new reaction can belong to a message below the inbox read point.
+    private record GhostBadgeMember(long did, int mid) {}
+
+    /** A reset can join multiple replies. An old edited member is not evidence
+     * against a newer total for that same message. Leave conflicts to recount. */
+    private static HashSet<GhostBadgeMember> conflictingMentionMembers(List<TLRPC.Message> messages) {
+        HashMap<GhostBadgeMember, TLRPC.Message> first = new HashMap<>();
+        HashSet<GhostBadgeMember> conflicts = new HashSet<>();
+        for (TLRPC.Message message : messages) {
+            if (message == null || message.id <= 0) continue;
+            long did = MessageObject.getDialogId(message);
+            if (did == 0) continue;
+            GhostBadgeMember key = new GhostBadgeMember(did, message.id);
+            TLRPC.Message previous = first.putIfAbsent(key, message);
+            if (previous != null && (previous.date != message.date || previous.edit_date != message.edit_date
+                    || previous.mentioned != message.mentioned || previous.media_unread != message.media_unread)) {
+                conflicts.add(key);
+            }
+        }
+        return conflicts;
+    }
+
     private void restoreDialogBadges(TLRPC.Dialog dialog, TLRPC.Message message,
-                                      Utilities.CallbackReturn<Long, TLRPC.Chat> findChat, TLRPC.User user) {
+                                      Utilities.CallbackReturn<Long, TLRPC.Chat> findChat, TLRPC.User user,
+                                      HashSet<GhostBadgeMember> countedMentions) {
         if (dialog == null || message.id <= 0 || dialog.id != MessageObject.getDialogId(message)) return;
-        if (PlusReadLedger.seenMention(currentAccount, dialog.id, message)) {
-            message.media_unread = false;
-            if (dialog.unread_mentions_count > 0) dialog.unread_mentions_count--;
+        if (message.media_unread && PlusReadLedger.seenMentionRevision(currentAccount, dialog.id, message)) {
+            if (dialog.unread_mentions_count > 0
+                    && countedMentions.add(new GhostBadgeMember(dialog.id, message.id))) dialog.unread_mentions_count--;
+            // A hidden badge read does not play an unread voice or video note.
+            if (PlusReadLedger.seenMention(currentAccount, dialog.id, message)) message.media_unread = false;
         }
         if (MessageObject.hasUnreadReactions(message)) {
             long topicId = getReactionTopicId(dialog.id, message, findChat, user);
@@ -11508,9 +11537,10 @@ public class MessagesController extends BaseController implements NotificationCe
             }
 
             ImageLoader.saveMessagesThumbs(resetDialogsAll.messages);
+            HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(resetDialogsAll.messages);
             for (int a = 0; a < resetDialogsAll.messages.size(); a++) {
                 TLRPC.Message message = resetDialogsAll.messages.get(a);
-                restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
+                restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id), countedMentions);
                 if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                     TLRPC.User user = usersDict.get(message.action.user_id);
                     if (user != null && user.bot) {
@@ -12085,9 +12115,10 @@ public class MessagesController extends BaseController implements NotificationCe
             if (!isCacheLoad) {
                 ImageLoader.saveMessagesThumbs(dialogsRes.messages);
 
+                HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(dialogsRes.messages);
                 for (int a = 0; a < dialogsRes.messages.size(); a++) {
                     TLRPC.Message message = dialogsRes.messages.get(a);
-                    if (!fromCache) restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id));
+                    if (!fromCache) restoreDialogBadges(new_dialogs_dict.get(message.dialog_id), message, chatsDict::get, usersDict.get(message.dialog_id), countedMentions);
                     if (message.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
                         TLRPC.User user = usersDict.get(message.action.user_id);
                         if (user != null && user.bot) {
@@ -12800,6 +12831,12 @@ public class MessagesController extends BaseController implements NotificationCe
                     } else {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d("processDialogsUpdate dialog not null");
+                        }
+                        // Same-top cache refreshes can retain this object while SQLite already
+                        // has a later inbox point. Import it with the counts: otherwise even
+                        // an exact hidden-mention/reaction recount fails its SQLite snapshot check.
+                        if (fromCache && !historyOnly && currentDialog.top_message == value.top_message) {
+                            currentDialog.read_inbox_max_id = Math.max(currentDialog.read_inbox_max_id, value.read_inbox_max_id);
                         }
                         currentDialog.unread_count = value.unread_count;
                         if (currentDialog.unread_mentions_count != value.unread_mentions_count) {
@@ -15443,10 +15480,11 @@ public class MessagesController extends BaseController implements NotificationCe
                                 dialogs_read_outbox_max.put(dialogId, outboxValue);
                             }
 
+                            HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(res.messages);
                             for (int a = 0; a < res.messages.size(); a++) {
                                 TLRPC.Message message = res.messages.get(a);
                                 message.dialog_id = dialogId;
-                                restoreDialogBadges(difference.dialog, message, id -> id == channelId ? channelFinal : getChat(id), null);
+                                restoreDialogBadges(difference.dialog, message, id -> id == channelId ? channelFinal : getChat(id), null, countedMentions);
                                 message.unread = !(message.action instanceof TLRPC.TL_messageActionChannelCreate || channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id);
                             }
                             getMessagesStorage().overwriteChannel(channelId, difference, newDialogType, () -> AndroidUtilities.runOnUIThread(() -> {
@@ -16052,6 +16090,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 //getFileLoader().checkMediaExistance(newMessages);
                 boolean firstIsFolder = !newPinnedDialogs.isEmpty() && newPinnedDialogs.get(0) instanceof TLRPC.TL_dialogFolder;
+                HashSet<GhostBadgeMember> countedMentions = conflictingMentionMembers(res.messages);
                 for (int a = 0, N = newPinnedDialogs.size(); a < N; a++) {
                     TLRPC.Dialog d = newPinnedDialogs.get(a);
                     d.pinned = true;
@@ -16060,7 +16099,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     ArrayList<MessageObject> messages = new_dialogMessage.get(d.id);
                     if (messages != null) {
                         for (MessageObject message : messages) {
-                            restoreDialogBadges(d, message.messageOwner, chatsDict::get, usersDict.get(d.id));
+                            restoreDialogBadges(d, message.messageOwner, chatsDict::get, usersDict.get(d.id), countedMentions);
                         }
                     }
                     if (DialogObject.isChannel(d)) {

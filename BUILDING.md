@@ -62,5 +62,9 @@ From the repository root with Python 3 and JDK 21, run `python3 -m unittest disc
 - `scripts/test_ghost_counters.py` runs the repair code with the app's SQLite schema, a simulated Telegram connection and local read records in the 2.07 format. It includes a refresh with 27 old mentions, message ID gaps, edited mentions, reactions on old messages, topics, timeouts and stale replies.
 - `scripts/test_ghost_receipts.py` exercises read-on-send, including failure and account changes, and checks history-only imports.
 - `scripts/test_ghost_reaction_order.py` replays delayed callbacks and topic changes.
+- `scripts/test_ghost_ledger_retention.py` replays over 500 locally seen events and read points, including a fresh JVM restoring persisted state and a later Telegram snapshot.
+- `scripts/test_ghost_ledger_startup.py` and `test_ghost_ledger_batch.py` cover still-loading accounts, exact bulk badge facts, failed persistence and a blocked disk write.
+- `scripts/test_ghost_read_all.py` and `test_ghost_reaction_delivery.py` cover paged Read All, late callbacks, cancellation and genuinely new revisions.
+- `scripts/test_scroll_button_stack.py` replays the scroll-button geometry across densities and animation progress.
 
 These checks require no Telegram account. For device testing, see [Releasing Hanako](RELEASING.md).

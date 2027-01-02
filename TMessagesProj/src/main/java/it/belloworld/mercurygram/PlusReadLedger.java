@@ -23,7 +23,7 @@ import java.util.Map;
  */
 public final class PlusReadLedger {
 
-    private static final int MAX_KEYS = 500;
+    private static final int MAX_PENDING_MENTIONS = 500;
     private static boolean pruned;
     private static volatile long commentRevision;
 
@@ -122,16 +122,19 @@ public final class PlusReadLedger {
     }
 
     /**
-     * Once per process: drop keys of accounts no longer signed in here, then keep at most
-     * MAX_KEYS entries, dropping the lowest read ids (roughly the oldest) first.
+     * Once per process: drop keys of accounts no longer signed in here.
+     * Message ids from different peers are not ages. Pending read points only
+     * expire when the server catches up, never because another peer was read.
      */
     private static void prune(SharedPreferences p) {
         if (pruned) {
             return;
         }
-        pruned = true;
         HashSet<String> signedIn = new HashSet<>();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            // Startup can initialize accounts sequentially. An unloaded stored
+            // account has no in-memory uid yet; that is not a logout.
+            if (UserConfig.hasStoredConfig(a) && !UserConfig.getInstance(a).isConfigLoaded()) return;
             long owner = PlusUtil.archiveOwner(a);
             if (owner != PlusUtil.NO_OWNER) {
                 signedIn.add("u" + owner + "_");
@@ -140,27 +143,17 @@ public final class PlusReadLedger {
         if (signedIn.isEmpty()) {
             return;
         }
+        pruned = true;
         SharedPreferences.Editor e = p.edit();
-        ArrayList<Map.Entry<String, ?>> kept = new ArrayList<>();
         for (Map.Entry<String, ?> en : p.getAll().entrySet()) {
             String k = en.getKey();
             int cut = k.indexOf('_');
             if (cut < 0 || !signedIn.contains(k.substring(0, cut + 1)) || !(en.getValue() instanceof Integer)) {
                 e.remove(k);
-            } else {
-                kept.add(en);
             }
         }
-        if (kept.size() > MAX_KEYS) trim(e, kept);
         e.apply();
         commentRevision++; // pruning the shared ledger can evict a comment marker
-    }
-
-    private static void trim(SharedPreferences.Editor edit, ArrayList<Map.Entry<String, ?>> entries) {
-        entries.sort((a, b) -> Integer.compare((Integer) a.getValue(), (Integer) b.getValue()));
-        for (int i = 0; i < entries.size() - MAX_KEYS; i++) {
-            edit.remove(entries.get(i).getKey());
-        }
     }
 
     /** Highest locally read inbox id that the server does not know about, or 0. */
@@ -206,9 +199,17 @@ public final class PlusReadLedger {
         return ApplicationLoader.applicationContext.getSharedPreferences("plus_read_reactions_v2", Context.MODE_PRIVATE);
     }
 
-    // Derived only from the bounded v2 event store, including upgrades from 2.07.
+    // Derived only from the v2 event store, including upgrades from 2.07.
     // Avoid copying all preferences for every row of a dialog page.
     private static HashSet<String> seenScopes;
+
+    // A peer-wide unread page includes all its topics. This only schedules a
+    // lookup: membership is still matched against the exact topic and event.
+    private static void indexReactionScope(String scope) {
+        seenScopes.add(scope);
+        int topic = scope.indexOf("_t");
+        if (topic >= 0) seenScopes.add(scope.substring(0, topic));
+    }
 
     public static synchronized boolean hasSeenEvents(int account, long did, long topic, boolean mentions) {
         String scope = key(account, did, mentions ? 0 : topic);
@@ -219,13 +220,14 @@ public final class PlusReadLedger {
                 int end = id.indexOf(':');
                 if (end < 0) continue;
                 String prefix = id.substring(0, end);
-                seenScopes.add(id.startsWith(":m:", end) ? prefix + ":m" : prefix);
+                if (id.startsWith(":m:", end)) seenScopes.add(prefix + ":m");
+                else indexReactionScope(prefix);
             }
         }
         return seenScopes.contains(mentions ? scope + ":m" : scope);
     }
 
-    // Mention and reaction receipts share the bounded, date-ordered event store.
+    // Mention and reaction receipts retain exact event identities across later imports.
     private static String mentionKey(int account, long did, TLRPC.Message message) {
         String scope = key(account, did, 0);
         return scope == null ? null : scope + ":m:" + message.id + ":" + message.edit_date;
@@ -236,15 +238,80 @@ public final class PlusReadLedger {
         String id = mentionKey(account, did, message);
         SharedPreferences p = eventPrefs();
         if (id == null || p.contains(id)) return;
-        SharedPreferences.Editor edit = p.edit().putInt(id, message.date);
-        Map<String, Object> seen = new java.util.HashMap<>(p.getAll());
-        seen.put(id, message.date);
-        if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
-        seenScopes = null;
-        edit.apply();
+        p.edit().putInt(id, message.date).apply();
+        if (seenScopes != null) seenScopes.add(id.substring(0, id.indexOf(':')) + ":m");
     }
 
-    // Separate pending native acknowledgements from the bounded display-suppression history.
+    /** Persist exact events collected by Read All before publishing its counter update.
+     * Call on storage queue. Page completeness belongs to the collector. Truncated reaction rows retain
+     * their usable exact events but return false, so no complete counter is published.
+     * A false commit may still update Android's in-memory preferences; retry must flush
+     * even if the same identities already exist. Never promote these to content-read intent.
+     */
+    public static boolean recordSeenPage(int account, long owner, long did, boolean mentions,
+                                                       ArrayList<TLRPC.Message> messages, ArrayList<Long> topics) {
+        if (!PlusUtil.ownsArchive(account, owner) || !PlusGhost.readsHidden(account, did)
+                || DialogObject.isEncryptedDialog(did) || messages == null || topics == null
+                || messages.size() != topics.size() || userKey(owner, did, 0) == null) return false;
+        SharedPreferences.Editor edit = eventPrefs().edit();
+        HashSet<Integer> ids = new HashSet<>();
+        HashSet<String> scopes = new HashSet<>();
+        boolean complete = true;
+        for (int i = 0; i < messages.size(); i++) {
+            TLRPC.Message m = messages.get(i);
+            Long topic = topics.get(i);
+            if (m == null || m instanceof TLRPC.TL_messageEmpty || m.id <= 0 || !ids.add(m.id)
+                    || topic == null || topic < 0
+                    || org.telegram.messenger.MessageObject.getDialogId(m) != did) return false;
+            String scope = userKey(owner, did, mentions ? 0 : topic);
+            if (mentions) {
+                if (!m.mentioned || m.date <= 0) return false;
+                // Viewing the mention badge is not playing its voice/round-video content.
+                edit.putInt(scope + ":m:" + m.id + ":" + m.edit_date + ":badge", m.date);
+                scopes.add(scope + ":m");
+            } else {
+                complete &= completeReactionList(m.reactions);
+                if (m.reactions == null || m.reactions.reactions_as_tags || m.reactions.recent_reactions == null) {
+                    complete = false;
+                    continue;
+                }
+                HashSet<String> events = new HashSet<>();
+                boolean hasUnread = false;
+                for (TLRPC.MessagePeerReaction event : m.reactions.recent_reactions) {
+                    String id = reactionIdentity(scope, m.id, event);
+                    if (id == null || !events.add(id)) {
+                        complete = false;
+                        continue;
+                    }
+                    if (event.unread) {
+                        hasUnread = true;
+                        edit.putInt(id, event.date);
+                        scopes.add(scope);
+                    }
+                }
+                // An unread-page row with no usable unread flags is not proof
+                // of which event was seen. Only prior exact facts can settle it.
+                if (!hasUnread && (m.reactions.recent_reactions.isEmpty()
+                        || !onlySeenReactions(account, did, topic, m.id, m.reactions))) complete = false;
+            }
+        }
+        if (!PlusUtil.ownsArchive(account, owner) || !PlusGhost.readsHidden(account, did)) return false;
+        boolean saved = edit.commit();
+        // SharedPreferences atomically merges this append-only batch. Do not
+        // hold the ledger monitor over disk I/O: UI readers use that monitor too.
+        // commit() updates the in-memory map even if disk writing fails.
+        synchronized (PlusReadLedger.class) {
+            if (seenScopes != null) {
+                for (String scope : scopes) {
+                    if (mentions) seenScopes.add(scope);
+                    else indexReactionScope(scope);
+                }
+            }
+        }
+        return saved && complete && PlusUtil.ownsArchive(account, owner) && PlusGhost.readsHidden(account, did);
+    }
+
+    // Separate pending native acknowledgements from the display-suppression history.
     // Historical seen events are not migrated: messagesReadContent notifications also populate
     // that store, so its entries cannot establish an intentional local content-read here.
     private static SharedPreferences pendingMentionPrefs() {
@@ -288,7 +355,7 @@ public final class PlusReadLedger {
             synchronized (PlusReadLedger.class) {
                 SharedPreferences p = pendingMentionPrefs();
                 // Do not silently evict pending events. Saturation is a diagnostic, not remote authority.
-                if (!p.contains(id) && p.getAll().size() >= MAX_KEYS) {
+                if (!p.contains(id) && p.getAll().size() >= MAX_PENDING_MENTIONS) {
                     org.telegram.messenger.FileLog.e("Hanako pending mention ledger full");
                     return;
                 }
@@ -339,14 +406,30 @@ public final class PlusReadLedger {
     }
 
     public static boolean seenMention(int account, long did, TLRPC.Message message) {
-        return message.media_unread && seenMentionRevision(account, did, message);
+        if (!message.media_unread || !seenMentionRevision(account, did, message)) return false;
+        // Read All clears mention badges, not unplayed voice/round-video content.
+        // The original key is an actual content-read fact, including older installs.
+        if (org.telegram.messenger.MessageObject.isVoiceMessage(message)
+                || org.telegram.messenger.MessageObject.isRoundVideoMessage(message)) {
+            String id = mentionKey(account, did, message);
+            return id != null && eventPrefs().getInt(id, 0) == message.date;
+        }
+        return true;
     }
 
     /** getUnreadMentions already establishes membership even without the media flag. */
     public static boolean seenMentionRevision(int account, long did, TLRPC.Message message) {
         if (!message.mentioned || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
         String id = mentionKey(account, did, message);
-        return id != null && eventPrefs().getInt(id, 0) == message.date;
+        return id != null && (eventPrefs().getInt(id, 0) == message.date
+                || eventPrefs().getInt(id + ":badge", 0) == message.date);
+    }
+
+    /** Actual playback must not consume a badge already cleared by Ghost Read All. */
+    public static boolean seenMentionBadgeRevision(int account, long did, TLRPC.Message message) {
+        if (message == null || !message.mentioned || message.date <= 0 || !PlusGhost.readsHidden(account, did)) return false;
+        String id = mentionKey(account, did, message);
+        return id != null && eventPrefs().getInt(id + ":badge", 0) == message.date;
     }
 
     private static String reactionKey(String scope, int mid, TLRPC.MessagePeerReaction event) {
@@ -386,37 +469,30 @@ public final class PlusReadLedger {
             return;
         }
         SharedPreferences p = eventPrefs();
-        Map<String, Object> seen = null;
         SharedPreferences.Editor edit = null;
         for (TLRPC.MessagePeerReaction reaction : reactions.recent_reactions) {
             String id = reactionKey(scope, mid, reaction);
-            if (id == null) continue;
-            // Read All visits every loaded message. Snapshot only on the first new event.
-            if (seen == null) {
-                if (p.contains(id)) continue;
-                seen = new java.util.HashMap<>(p.getAll());
-                edit = p.edit();
-            }
-            if (!seen.containsKey(id)) {
-                seen.put(id, reaction.date);
-                edit.putInt(id, reaction.date);
-            }
+            if (id == null || p.contains(id)) continue;
+            if (edit == null) edit = p.edit();
+            edit.putInt(id, reaction.date);
         }
-        if (seen == null) return;
-        if (seen.size() > MAX_KEYS) trim(edit, new ArrayList<>(seen.entrySet()));
-        seenScopes = null;
+        if (edit == null) return;
         edit.apply();
+        if (seenScopes != null) indexReactionScope(scope);
     }
 
     /** A stale mentions row can point at an already-clamped message or only a truncated seen event. */
     public static boolean hasNewUnreadReaction(int account, long dialogId, long topicId, TLRPC.Message message) {
+        return message != null && hasNewUnreadReaction(account, dialogId, topicId, message.id, message.reactions);
+    }
+
+    public static boolean hasNewUnreadReaction(int account, long dialogId, long topicId, int mid, TLRPC.TL_messageReactions reactions) {
         String scope = key(account, dialogId, topicId);
-        TLRPC.TL_messageReactions reactions = message.reactions;
         if (scope == null || reactions == null || reactions.recent_reactions == null) return false;
         SharedPreferences p = eventPrefs();
         for (TLRPC.MessagePeerReaction event : reactions.recent_reactions) {
             if (event == null || !event.unread) continue;
-            String id = reactionIdentity(scope, message.id, event);
+            String id = reactionIdentity(scope, mid, event);
             if (id == null || p.getInt(id, 0) != event.date) return true;
         }
         return false;

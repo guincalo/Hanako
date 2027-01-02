@@ -591,4 +591,5 @@
     <string name="HanakoIgnoreNoticesInfo">Не показывать предупреждения об ограничениях платформы для контента, который Telegram передаёт на устройство.</string>
     <string name="HanakoCannotCopy">Это сообщение нельзя отправить в виде копии.</string>
     <string name="HanakoPeekRow">Удержание чата открывает предпросмотр, удержание аватара выделяет чат</string>
+    <string name="HanakoGhostReadAllIncomplete">Не удалось подтвердить все непрочитанные отметки. Неподтверждённые отметки сохранены.</string>
 </resources>

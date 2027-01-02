@@ -526,6 +526,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     private int reactionsMentionCount;
     private int reactionJumpGeneration, reactionCountGeneration;
+    private Runnable cancelGhostReactionRead, cancelGhostMentionRead;
     private FrameLayout reactionsMentiondownButton;
     private CounterView reactionsMentiondownButtonCounter;
     private ImageView reactionsMentiondownButtonImage;
@@ -3527,6 +3528,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onFragmentDestroy() {
+        cancelGhostBadgeReads();
         closeShotSelectionOptions();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
@@ -7466,6 +7468,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         });
         mentiondownButton.setOnLongClickListener(view -> {
             scrimPopupWindow = ReadAllMentionsMenu.show(ReadAllMentionsMenu.TYPE_MENTIONS, getParentActivity(), getParentLayout(), contentView, view, getResourceProvider(), () -> {
+                if (readAllGhostBadges(true)) return;
                 for (int a = 0; a < messages.size(); a++) {
                     MessageObject messageObject = messages.get(a);
                     if (messageObject.messageOwner.mentioned && messageObject.isContentUnread()
@@ -7992,6 +7995,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         });
         reactionsMentiondownButton.setOnLongClickListener(view -> {
             scrimPopupWindow = ReadAllMentionsMenu.show(ReadAllMentionsMenu.TYPE_REACTIONS, getParentActivity(), getParentLayout(), contentView, view, getResourceProvider(), () -> {
+                if (readAllGhostBadges(false)) return;
                 for (int i = 0; i < messages.size(); i++) {
                     messages.get(i).markReactionsAsRead();
                 }
@@ -11515,9 +11519,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     }
 
     // A queued update can arrive after a live deletion, or for the same message id in another chat.
-    private static boolean applyReactionUpdate(MessageObject message, long dialogId, TLRPC.TL_messageReactions reactions) {
-        if (message == null || message.mgDeletedGhost || message.getDialogId() != dialogId) return false;
+    private boolean applyReactionUpdate(MessageObject message, long dialogId, TLRPC.TL_messageReactions reactions) {
+        if (message == null || message.deleted || message.mgDeletedGhost || message.getDialogId() != dialogId) return false;
         MessageObject.updateReactions(message.messageOwner, reactions);
+        // doOnIdle can run after a local read of the very same queued payload.
+        org.telegram.messenger.GhostBadgeRead.clampLoaded(getMessagesController(), dialogId, 0, false, message);
         message.forceUpdate = true;
         message.reactionsChanged = true;
         return true;
@@ -11764,14 +11770,17 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         if (searchDownButton != null) {
             searchDownButton.setTranslationY(baseTranslationY + dp(100) * (1f - searchUpDownEnterProgress));
         }
+        // All jump buttons reserve the same space for the pager, with or without its badge.
+        float pagedownStackOffset = pagedownButtonCounter == null ? 0f :
+                (dp(50) + dp(22) * pagedownButtonCounter.getEnterProgress()) * pagedownButtonEnterProgress;
         if (mentiondownButton != null) {
-            mentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - mentionsButtonEnterProgress) - (dp(72) * pagedownButtonEnterProgress) * mentionsButtonEnterProgress);
+            mentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - mentionsButtonEnterProgress) - pagedownStackOffset * mentionsButtonEnterProgress);
         }
         if (reactionsMentiondownButton != null) {
-            reactionsMentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - reactionsMentionButtonEnterProgress) - ((dp(50) + dp(22) * pagedownButtonCounter.getEnterProgress()) * pagedownButtonEnterProgress + dp(72) * mentionsButtonEnterProgress) * reactionsMentionButtonEnterProgress);
+            reactionsMentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - reactionsMentionButtonEnterProgress) - (pagedownStackOffset + dp(72) * mentionsButtonEnterProgress) * reactionsMentionButtonEnterProgress);
         }
         if (pollVotesMentiondownButton != null) { // [classic] #95: stacks one slot above the reactions button
-            pollVotesMentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - pollVotesMentionButtonEnterProgress) - ((dp(50) + dp(22) * pagedownButtonCounter.getEnterProgress()) * pagedownButtonEnterProgress + dp(72) * mentionsButtonEnterProgress + dp(72) * reactionsMentionButtonEnterProgress) * pollVotesMentionButtonEnterProgress);
+            pollVotesMentiondownButton.setTranslationY(baseTranslationY + dp(100) * (1f - pollVotesMentionButtonEnterProgress) - (pagedownStackOffset + dp(72) * mentionsButtonEnterProgress + dp(72) * reactionsMentionButtonEnterProgress) * pollVotesMentionButtonEnterProgress);
         }
         if (suggestEmojiPanel != null) {
             suggestEmojiPanel.setTranslationY(baseTranslationY);
@@ -18305,6 +18314,42 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
     }
 
+    private void cancelGhostBadgeReads() {
+        if (cancelGhostReactionRead != null) cancelGhostReactionRead.run();
+        if (cancelGhostMentionRead != null) cancelGhostMentionRead.run();
+        cancelGhostReactionRead = cancelGhostMentionRead = null;
+    }
+
+    private boolean readAllGhostBadges(boolean mentions) {
+        final long did = dialog_id, topic = getTopicId();
+        if (!it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, did)) return false;
+        final int account = currentAccount, guid = classGuid, mode = chatMode;
+        final int generation = mentions ? ++mentionJumpGeneration : ++reactionJumpGeneration;
+        final int revision = mentions ? mentionCountGeneration : reactionCountGeneration;
+        final Runnable previous = mentions ? cancelGhostMentionRead : cancelGhostReactionRead;
+        if (previous != null) previous.run();
+        final java.util.function.BooleanSupplier active = () -> !isPaused() && !isFinishing()
+                && account == currentAccount && guid == classGuid && mode == chatMode
+                && did == dialog_id && topic == getTopicId()
+                && generation == (mentions ? mentionJumpGeneration : reactionJumpGeneration);
+        if (scrimPopupWindow != null) scrimPopupWindow.dismiss();
+        Runnable cancel = org.telegram.messenger.GhostBadgeRead.readAll(getMessagesController(), did, topic, mentions,
+                () -> active.getAsBoolean() && revision == (mentions ? mentionCountGeneration : reactionCountGeneration), complete -> {
+            if (!active.getAsBoolean()) return;
+            if (!complete) {
+                BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.HanakoGhostReadAllIncomplete)).show();
+                return;
+            }
+            for (int i = 0; i < messages.size(); i++) {
+                org.telegram.messenger.GhostBadgeRead.clampLoaded(getMessagesController(), did, topic, mentions, messages.get(i));
+            }
+            updateVisibleRows();
+        });
+        if (mentions) cancelGhostMentionRead = cancel;
+        else cancelGhostReactionRead = cancel;
+        return true;
+    }
+
     private final class UnreadJump {
         final boolean poll;
         final View button;
@@ -24621,17 +24666,18 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 return;
             }
             long did = (Long) args[0];
+            int msgId = (Integer) args[1];
+            TLRPC.TL_messageReactions reactions = (TLRPC.TL_messageReactions) args[2];
             if (args.length > 4 && Boolean.TRUE.equals(args[3]) && did == dialog_id
                     && (getTopicId() == 0 || getTopicId() == (long) args[4])
-                    && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)) {
+                    && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialog_id)
+                    && it.belloworld.mercurygram.PlusReadLedger.hasNewUnreadReaction(currentAccount, did, (long) args[4], msgId, reactions)) {
                 // A fresh incoming reaction can replace an old one at the same raw total.
                 // A poll, our own click, or a clamped replay is not that evidence.
                 reactionsMentionCount = Math.max(1, reactionsMentionCount);
                 updateReactionsMentionButton(true);
             }
             doOnIdle(() -> {
-                int msgId = (Integer) args[1];
-                TLRPC.TL_messageReactions reactions = (TLRPC.TL_messageReactions) args[2];
                 MessageObject messageObject = messagesDict[did == dialog_id ? 0 : 1].get(msgId);
                 MessageObject filtered = filteredMessagesDict == null ? null : filteredMessagesDict.get(msgId);
                 if (filtered != messageObject) applyReactionUpdate(filtered, did, reactions);
@@ -25071,7 +25117,8 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 int mid = arrayList.get(a);
                 MessageObject currentMessage = messagesDict[0].get(mid);
                 if (currentMessage != null) {
-                    boolean wasUnreadMention = currentMessage.messageOwner.mentioned && currentMessage.isContentUnread();
+                    boolean wasUnreadMention = currentMessage.messageOwner.mentioned && currentMessage.isContentUnread()
+                            && !it.belloworld.mercurygram.PlusReadLedger.seenMentionBadgeRevision(currentAccount, dialog_id, currentMessage.messageOwner);
                     currentMessage.setContentIsRead();
                     if (wasUnreadMention) {
                         if (!usesDialogMentionCount()) setUnreadMentionsCount(newMentionsCount - 1);
@@ -31846,6 +31893,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void onPause() {
+        cancelGhostBadgeReads();
         reactionJumpGeneration++;
         mentionJumpGeneration++;
         pollJumpGeneration++;

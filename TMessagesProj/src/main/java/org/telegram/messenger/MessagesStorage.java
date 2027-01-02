@@ -6785,6 +6785,25 @@ public class MessagesStorage extends BaseController {
         });
     }
 
+    private boolean wasGhostMentionBadgeRead(long dialogId, NativeByteBuffer data) {
+        if (data == null) return false;
+        try {
+            TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+            return message != null && MessageObject.getDialogId(message) == dialogId
+                    && it.belloworld.mercurygram.PlusReadLedger.seenMentionBadgeRevision(currentAccount, dialogId, message);
+        } finally {
+            data.reuse();
+        }
+    }
+
+    // The deletion cursors both select uid,data,read_state,out,mention.
+    private boolean deletedMentionWasGhostRead(long dialogId, SQLiteCursor cursor) throws SQLiteException {
+        return cursor.intValue(4) != 0
+                && it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)
+                && it.belloworld.mercurygram.PlusReadLedger.hasSeenEvents(currentAccount, dialogId, 0, true)
+                && wasGhostMentionBadgeRead(dialogId, cursor.byteBufferValue(1));
+    }
+
     public void markMentionMessageAsRead(long dialogId, int messageId) {
         final long owner = it.belloworld.mercurygram.PlusUtil.archiveOwner(currentAccount);
         storageQueue.postRunnable(() -> {
@@ -6797,11 +6816,24 @@ public class MessagesStorage extends BaseController {
                 String match = String.format(Locale.US, "mid = %d AND uid = %d", messageId, dialogId);
                 database.executeFast("SAVEPOINT mention_read").stepThis().dispose();
                 savepoint = true;
-                Integer unread = database.executeInt("SELECT CASE WHEN mention = 1 AND read_state IN(0, 1) THEN 1 ELSE 0 END FROM messages_v2 WHERE " + match);
+                // A bulk badge read intentionally leaves an unplayed voice's
+                // media bit set. Do not spend an unrelated mention on playback.
+                boolean checkBadge = it.belloworld.mercurygram.PlusGhost.readsHidden(currentAccount, dialogId)
+                        && it.belloworld.mercurygram.PlusReadLedger.hasSeenEvents(currentAccount, dialogId, 0, true);
+                Integer unread = null;
+                cursor = database.queryFinalized("SELECT CASE WHEN mention = 1 AND read_state IN(0, 1) THEN 1 ELSE 0 END, data FROM messages_v2 WHERE " + match);
+                if (cursor.next()) {
+                    unread = cursor.intValue(0);
+                    if (unread != 0 && checkBadge && wasGhostMentionBadgeRead(dialogId, cursor.byteBufferValue(1))) unread = 0;
+                }
+                cursor.dispose();
+                cursor = null;
                 ArrayList<Long> unreadTopics = new ArrayList<>();
-                cursor = database.queryFinalized("SELECT topic_id FROM messages_topics WHERE mention = 1 AND read_state IN(0, 1) AND " + match);
+                cursor = database.queryFinalized("SELECT topic_id, data FROM messages_topics WHERE mention = 1 AND read_state IN(0, 1) AND " + match);
                 while (cursor.next()) {
-                    unreadTopics.add(cursor.longValue(0));
+                    if (!checkBadge || !wasGhostMentionBadgeRead(dialogId, cursor.byteBufferValue(1))) {
+                        unreadTopics.add(cursor.longValue(0));
+                    }
                 }
                 cursor.dispose();
                 cursor = null;
@@ -13345,7 +13377,8 @@ public class MessagesStorage extends BaseController {
                     if (it.belloworld.mercurygram.PlusReadLedger.seenMention(currentAccount, message.dialog_id, message)) {
                         message.media_unread = false;
                     }
-                    if (!ifNoLastMessage && message.mentioned && message.media_unread) {
+                    if (!ifNoLastMessage && message.mentioned && message.media_unread
+                            && !it.belloworld.mercurygram.PlusReadLedger.seenMentionRevision(currentAccount, message.dialog_id, message)) {
                         ArrayList<Integer> ids = dialogMentionsIdsMap.get(message.dialog_id);
                         if (ids == null) {
                             ids = new ArrayList<>();
@@ -15780,7 +15813,7 @@ public class MessagesStorage extends BaseController {
                                     unread_count = new Integer[]{0, 0};
                                     dialogsToUpdate.put(did, unread_count);
                                 }
-                                if (read_state < 2) {
+                                if (read_state < 2 && !deletedMentionWasGhostRead(did, cursor)) {
                                     unread_count[1]++;
                                 }
                                 if (read_state == 0 || read_state == 2) {
@@ -15834,6 +15867,7 @@ public class MessagesStorage extends BaseController {
                         long did = cursor.longValue(0);
                         int mid = cursor.intValue(5);
                         long topicId = 0;
+                        boolean ghostBadgeRead = false;
                         unknownMessagesInTopics.remove((Integer) mid);
 
                         NativeByteBuffer data = cursor.byteBufferValue(1);
@@ -15849,6 +15883,8 @@ public class MessagesStorage extends BaseController {
                                 topicsToDelete.add(TopicKey.of(did, message.id));
                             }
                             topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(did));
+                            ghostBadgeRead = cursor.intValue(4) != 0
+                                    && it.belloworld.mercurygram.PlusReadLedger.seenMentionBadgeRevision(currentAccount, did, message);
                         }
                         if (topicId != 0) {
                             TopicKey topicKey = TopicKey.of(did, topicId);
@@ -15861,7 +15897,7 @@ public class MessagesStorage extends BaseController {
                             }
                             count[2]++;
                             if (cursor.intValue(3) == 0) {
-                                if (read_state < 2) {
+                                if (read_state < 2 && !ghostBadgeRead) {
                                     count[1]++;
                                 }
                                 if (read_state == 0 || read_state == 2) {
@@ -16508,7 +16544,7 @@ public class MessagesStorage extends BaseController {
                                 unread_count = new Integer[]{0, 0};
                                 dialogsToUpdate.put(did, unread_count);
                             }
-                            if (read_state < 2) {
+                            if (read_state < 2 && !deletedMentionWasGhostRead(did, cursor)) {
                                 unread_count[1]++;
                             }
                             if (read_state == 0 || read_state == 2) {

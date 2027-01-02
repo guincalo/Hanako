@@ -590,4 +590,5 @@
     <string name="HanakoIgnoreNoticesInfo">Skip platform restriction notices for content Telegram delivers to this device.</string>
     <string name="HanakoCannotCopy">This message cannot be sent as a copy.</string>
     <string name="HanakoPeekRow">Hold a chat to preview, hold its avatar to select</string>
+    <string name="HanakoGhostReadAllIncomplete">Not all unread items could be verified. Unconfirmed badges were kept.</string>
 </resources>

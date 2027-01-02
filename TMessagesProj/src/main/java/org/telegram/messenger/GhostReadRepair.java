@@ -50,7 +50,11 @@ final class GhostReadRepair {
     }
 
     void recountMentions(long did) {
-        Key key = new Key(did, 0, Kind.MENTIONS);
+        recountBadge(did, 0, true);
+    }
+
+    void recountBadge(long did, long topic, boolean mentions) {
+        Key key = new Key(did, topic, mentions ? Kind.MENTIONS : Kind.REACTIONS);
         Snapshot s = snapshot(key);
         if (s == null || !PlusGhost.readsHidden(account, did)) return;
         queue.put(key, s);
@@ -190,7 +194,14 @@ final class GhostReadRepair {
                 finish(key, s);
                 return;
             }
-            accept(key, s, count(mc, key.did, key.topic, key.kind, s.top, s.point, result));
+            int count = count(mc, key.did, key.topic, key.kind, s.top, s.point, result);
+            if (count < 0 && key.kind != Kind.HISTORY && result.messages != null && !result.messages.isEmpty()
+                    && (result.count > result.messages.size() || result.messages.size() == LIMIT)) {
+                GhostBadgeRead.count(mc, key.did, key.topic, key.kind == Kind.MENTIONS, s.top, result,
+                        () -> current(key, s) && s.equals(snapshot(key)), value -> accept(key, s, value));
+                return;
+            }
+            accept(key, s, count);
         }));
     }
 
@@ -200,8 +211,9 @@ final class GhostReadRepair {
         if (result.inexact || result instanceof TLRPC.TL_messages_messagesNotModified || result.messages == null
                 || result.next_rate != 0 || result.search_flood != null || result.offset_id_offset != 0) return -1;
         int size = result.messages.size();
-        boolean complete = result instanceof TLRPC.TL_messages_messages
-                || result instanceof TLRPC.TL_messages_messages_layer215 || result.count == size;
+        boolean uncounted = result instanceof TLRPC.TL_messages_messages
+                || result instanceof TLRPC.TL_messages_messages_layer215;
+        boolean complete = uncounted ? (kind == Kind.HISTORY || size < LIMIT) : result.count == size;
         if (kind != Kind.HISTORY && !complete) return -1;
         if (kind == Kind.HISTORY && (size == 0 || point <= 0)) return -1;
         HashSet<Integer> ids = new HashSet<>();

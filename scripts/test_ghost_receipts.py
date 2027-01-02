@@ -74,7 +74,7 @@ public class Witness {
   }
  }
  static class PlusReadLedger {
-  static int MAX_KEYS=500;
+  static int MAX_PENDING_MENTIONS=500;
   static int get(int a,long d,long t){return d==did?(int)point:0;}
   static String userKey(long o,long d,long t){return d==0?null:"u"+o+"_"+d;}
 '''
