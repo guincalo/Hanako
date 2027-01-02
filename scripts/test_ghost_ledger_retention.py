@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import sys
 
-source = Path(sys.argv[1] if len(sys.argv) > 1 else
+source = Path(sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else
               "TMessagesProj/src/main/java/it/belloworld/mercurygram/PlusReadLedger.java").read_text()
 
 

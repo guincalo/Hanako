@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 default_source = Path(__file__).resolve().parents[1] / "TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java"
-source = Path(sys.argv[1] if len(sys.argv) > 1 else default_source).read_text()
+source = Path(sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else default_source).read_text()
 start = source.index("    private void updatePagedownButtonsPosition()")
 layout = source[start:source.index("\n    }", start) + len("\n    }")]
 tile_height = re.search(r"addView\(mentiondownButton, LayoutHelper\.createFrame\(\d+, (\d+),", source)[1]
@@ -77,4 +77,4 @@ LAYOUT_METHOD
 with tempfile.TemporaryDirectory() as work:
     stub = Path(work) / "ScrollStack.java"
     stub.write_text(java)
-    raise SystemExit(subprocess.run([os.environ.get("JAVA", "java"), str(stub)]).returncode)
+    subprocess.run([os.environ.get("JAVA", "java"), str(stub)], check=True)

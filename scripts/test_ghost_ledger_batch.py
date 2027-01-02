@@ -9,10 +9,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-source_path=Path(sys.argv[1] if len(sys.argv)>1 else 'TMessagesProj/src/main/java/it/belloworld/mercurygram/PlusReadLedger.java')
+source_path=Path(sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else 'TMessagesProj/src/main/java/it/belloworld/mercurygram/PlusReadLedger.java')
 prior=sys.argv
 sys.argv=['batch-test',str(source_path)]
-ns={}
+ns={"__name__": "__main__"}
 fixture=Path(__file__).with_name('test_ghost_ledger_retention.py').read_text()
 exec(compile(fixture.split('with tempfile.TemporaryDirectory() as work:')[0],str(Path(__file__)), 'exec'),ns)
 sys.argv=prior
